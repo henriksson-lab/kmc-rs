@@ -1,0 +1,1201 @@
+{
+  "schema_version": 3,
+  "language": "cpp",
+  "source_file": "KMC/kmc_dump_sample/kmc_dump_sample.cpp",
+  "source_hash": "b79c0d8bb253278c",
+  "functions": [
+    {
+      "name": "help_or_version",
+      "location": {
+        "file": "KMC/kmc_dump_sample/kmc_dump_sample.cpp",
+        "line_start": 21,
+        "line_end": 31,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 598,
+        "byte_end": 837
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "argc",
+            "ty": {
+              "text": "int"
+            }
+          },
+          {
+            "name": "argv",
+            "ty": {
+              "text": "char"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "bool"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 7,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 2,
+        "outputs": 1,
+        "branches": 2,
+        "loops": 1,
+        "max_loop_nesting": 1,
+        "max_if_nesting": 1,
+        "max_combined_nesting": 2,
+        "calls_unique": 0,
+        "calls_total": 0,
+        "cyclomatic": 4,
+        "cognitive": 4,
+        "halstead": {
+          "n1": 4,
+          "n2": 12,
+          "big_n1": 4,
+          "big_n2": 22,
+          "volume": 104.0,
+          "difficulty": 3.6666666666666665
+        },
+        "early_returns": 1,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "string",
+          "value": "--version",
+          "span": [
+            673,
+            684
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "--help",
+          "span": [
+            712,
+            720
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            736,
+            737
+          ]
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "span": [
+            812,
+            816
+          ]
+        },
+        {
+          "kind": "bool",
+          "value": false,
+          "span": [
+            829,
+            834
+          ]
+        }
+      ],
+      "calls": [],
+      "types_used": []
+    },
+    {
+      "name": "main",
+      "location": {
+        "file": "KMC/kmc_dump_sample/kmc_dump_sample.cpp",
+        "line_start": 33,
+        "line_end": 131,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 839,
+        "byte_end": 3092
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "argc",
+            "ty": {
+              "text": "int"
+            }
+          },
+          {
+            "name": "argv",
+            "ty": {
+              "text": "char"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "int"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 56,
+        "loc_comments": 6,
+        "loc_asm": 0,
+        "inputs": 2,
+        "outputs": 1,
+        "branches": 13,
+        "loops": 2,
+        "max_loop_nesting": 1,
+        "max_if_nesting": 3,
+        "max_combined_nesting": 3,
+        "calls_unique": 17,
+        "calls_total": 25,
+        "cyclomatic": 16,
+        "cognitive": 28,
+        "halstead": {
+          "n1": 22,
+          "n2": 57,
+          "big_n1": 23,
+          "big_n2": 152,
+          "volume": 1103.161630930993,
+          "difficulty": 29.333333333333332
+        },
+        "early_returns": 7,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            887,
+            888
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            949,
+            950
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            1019,
+            1020
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            1049,
+            1050
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 3,
+          "text": "3",
+          "span": [
+            1298,
+            1299
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            1356,
+            1357
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            1390,
+            1391
+          ]
+        },
+        {
+          "kind": "char",
+          "value": "-",
+          "span": [
+            1396,
+            1399
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "-ci",
+          "span": [
+            1429,
+            1434
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 3,
+          "text": "3",
+          "span": [
+            1436,
+            1437
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            1442,
+            1443
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 3,
+          "text": "3",
+          "span": [
+            1482,
+            1483
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "-cx",
+          "span": [
+            1515,
+            1520
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 3,
+          "text": "3",
+          "span": [
+            1522,
+            1523
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            1528,
+            1529
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 3,
+          "text": "3",
+          "span": [
+            1569,
+            1570
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 2,
+          "text": "2",
+          "span": [
+            1614,
+            1615
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "wb",
+          "span": [
+            1798,
+            1802
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            1893,
+            1894
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 24,
+          "text": "24",
+          "span": [
+            1898,
+            1900
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "%s\t%u\n",
+          "span": [
+            2979,
+            2989
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "print_info",
+          "count": 5,
+          "span": [
+            926,
+            938
+          ]
+        },
+        {
+          "callee": "atoi",
+          "count": 2,
+          "span": [
+            1468,
+            1485
+          ]
+        },
+        {
+          "callee": "c_str",
+          "count": 2,
+          "span": [
+            1773,
+            1797
+          ]
+        },
+        {
+          "callee": "std::string",
+          "count": 2,
+          "span": [
+            1683,
+            1705
+          ]
+        },
+        {
+          "callee": "strncmp",
+          "count": 2,
+          "span": [
+            1412,
+            1438
+          ]
+        },
+        {
+          "callee": "Close",
+          "count": 1,
+          "span": [
+            3040,
+            3062
+          ]
+        },
+        {
+          "callee": "Info",
+          "count": 1,
+          "span": [
+            2445,
+            2574
+          ]
+        },
+        {
+          "callee": "OpenForListing",
+          "count": 1,
+          "span": [
+            2157,
+            2203
+          ]
+        },
+        {
+          "callee": "ReadNextKmer",
+          "count": 1,
+          "span": [
+            2872,
+            2921
+          ]
+        },
+        {
+          "callee": "SetMaxCount",
+          "count": 1,
+          "span": [
+            2752,
+            2796
+          ]
+        },
+        {
+          "callee": "SetMinCount",
+          "count": 1,
+          "span": [
+            2649,
+            2693
+          ]
+        },
+        {
+          "callee": "fclose",
+          "count": 1,
+          "span": [
+            3020,
+            3036
+          ]
+        },
+        {
+          "callee": "fopen",
+          "count": 1,
+          "span": [
+            1766,
+            1803
+          ]
+        },
+        {
+          "callee": "fprintf",
+          "count": 1,
+          "span": [
+            2961,
+            3012
+          ]
+        },
+        {
+          "callee": "help_or_version",
+          "count": 1,
+          "span": [
+            892,
+            919
+          ]
+        },
+        {
+          "callee": "setvbuf",
+          "count": 1,
+          "span": [
+            1861,
+            1901
+          ]
+        },
+        {
+          "callee": "to_string",
+          "count": 1,
+          "span": [
+            2930,
+            2956
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "help_or_version",
+          "span": [
+            892,
+            919
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 0
+            },
+            {
+              "kind": "param",
+              "index": 1
+            }
+          ]
+        },
+        {
+          "callee": "print_info",
+          "span": [
+            926,
+            938
+          ],
+          "args": [],
+          "path_cond": {
+            "kind": "opaque",
+            "text": "(argc == 1 || help_or_version(argc, argv))"
+          }
+        },
+        {
+          "callee": "print_info",
+          "span": [
+            1306,
+            1318
+          ],
+          "args": [],
+          "path_cond": {
+            "kind": "opaque",
+            "text": "(argc < 3)"
+          }
+        },
+        {
+          "callee": "strncmp",
+          "span": [
+            1412,
+            1438
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "argv[i]"
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "-ci",
+                "span": [
+                  1429,
+                  1434
+                ]
+              }
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "int",
+                "value": 3,
+                "text": "3",
+                "span": [
+                  1436,
+                  1437
+                ]
+              }
+            }
+          ],
+          "in_loop": true,
+          "path_cond": {
+            "kind": "opaque",
+            "text": "(argv[i][0] == '-')"
+          }
+        },
+        {
+          "callee": "atoi",
+          "span": [
+            1468,
+            1485
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "&argv[i][3]"
+            }
+          ],
+          "in_loop": true,
+          "path_cond": {
+            "kind": "and",
+            "items": [
+              {
+                "kind": "opaque",
+                "text": "(argv[i][0] == '-')"
+              },
+              {
+                "kind": "opaque",
+                "text": "(strncmp(argv[i], \"-ci\", 3) == 0)"
+              }
+            ]
+          }
+        },
+        {
+          "callee": "strncmp",
+          "span": [
+            1498,
+            1524
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "argv[i]"
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "-cx",
+                "span": [
+                  1515,
+                  1520
+                ]
+              }
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "int",
+                "value": 3,
+                "text": "3",
+                "span": [
+                  1522,
+                  1523
+                ]
+              }
+            }
+          ],
+          "in_loop": true,
+          "path_cond": {
+            "kind": "and",
+            "items": [
+              {
+                "kind": "not",
+                "item": {
+                  "kind": "opaque",
+                  "text": "(strncmp(argv[i], \"-ci\", 3) == 0)"
+                }
+              },
+              {
+                "kind": "opaque",
+                "text": "(argv[i][0] == '-')"
+              }
+            ]
+          }
+        },
+        {
+          "callee": "atoi",
+          "span": [
+            1555,
+            1572
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "&argv[i][3]"
+            }
+          ],
+          "in_loop": true,
+          "path_cond": {
+            "kind": "and",
+            "items": [
+              {
+                "kind": "not",
+                "item": {
+                  "kind": "opaque",
+                  "text": "(strncmp(argv[i], \"-ci\", 3) == 0)"
+                }
+              },
+              {
+                "kind": "opaque",
+                "text": "(argv[i][0] == '-')"
+              },
+              {
+                "kind": "opaque",
+                "text": "(strncmp(argv[i], \"-cx\", 3) == 0)"
+              }
+            ]
+          }
+        },
+        {
+          "callee": "print_info",
+          "span": [
+            1623,
+            1635
+          ],
+          "args": [],
+          "path_cond": {
+            "kind": "opaque",
+            "text": "(argc - i < 2)"
+          }
+        },
+        {
+          "callee": "std::string",
+          "span": [
+            1683,
+            1705
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "argv[i++]"
+            }
+          ]
+        },
+        {
+          "callee": "std::string",
+          "span": [
+            1727,
+            1747
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "argv[i]"
+            }
+          ]
+        },
+        {
+          "callee": "fopen",
+          "span": [
+            1766,
+            1803
+          ],
+          "args": [
+            {
+              "kind": "nestedcall",
+              "callee": "c_str"
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "wb",
+                "span": [
+                  1798,
+                  1802
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "callee": "c_str",
+          "span": [
+            1773,
+            1797
+          ],
+          "args": []
+        },
+        {
+          "callee": "print_info",
+          "span": [
+            1819,
+            1831
+          ],
+          "args": [],
+          "path_cond": {
+            "kind": "opaque",
+            "text": "((out_file = fopen (output_file_name.c_str(),\"wb\")) == NULL)"
+          }
+        },
+        {
+          "callee": "setvbuf",
+          "span": [
+            1861,
+            1901
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "out_file"
+            },
+            {
+              "kind": "opaque",
+              "text": "NULL"
+            },
+            {
+              "kind": "opaque",
+              "text": "_IOFBF"
+            },
+            {
+              "kind": "opaque",
+              "text": "1 << 24"
+            }
+          ]
+        },
+        {
+          "callee": "OpenForListing",
+          "span": [
+            2157,
+            2203
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "input_file_name"
+            }
+          ]
+        },
+        {
+          "callee": "print_info",
+          "span": [
+            2210,
+            2222
+          ],
+          "args": [],
+          "path_cond": {
+            "kind": "opaque",
+            "text": "(!kmer_data_base.OpenForListing(input_file_name))"
+          }
+        },
+        {
+          "callee": "Info",
+          "span": [
+            2445,
+            2574
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "_kmer_length"
+            },
+            {
+              "kind": "opaque",
+              "text": "_mode"
+            },
+            {
+              "kind": "opaque",
+              "text": "_counter_size"
+            },
+            {
+              "kind": "opaque",
+              "text": "_lut_prefix_length"
+            },
+            {
+              "kind": "opaque",
+              "text": "_signature_len"
+            },
+            {
+              "kind": "opaque",
+              "text": "_min_count"
+            },
+            {
+              "kind": "opaque",
+              "text": "_max_count"
+            },
+            {
+              "kind": "opaque",
+              "text": "_total_kmers"
+            }
+          ],
+          "path_cond": {
+            "kind": "not",
+            "item": {
+              "kind": "opaque",
+              "text": "(!kmer_data_base.OpenForListing(input_file_name))"
+            }
+          }
+        },
+        {
+          "callee": "SetMinCount",
+          "span": [
+            2649,
+            2693
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "min_count_to_set"
+            }
+          ],
+          "path_cond": {
+            "kind": "and",
+            "items": [
+              {
+                "kind": "not",
+                "item": {
+                  "kind": "opaque",
+                  "text": "(!kmer_data_base.OpenForListing(input_file_name))"
+                }
+              },
+              {
+                "kind": "opaque",
+                "text": "(min_count_to_set)"
+              }
+            ]
+          }
+        },
+        {
+          "callee": "SetMaxCount",
+          "span": [
+            2752,
+            2796
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "max_count_to_set"
+            }
+          ],
+          "path_cond": {
+            "kind": "and",
+            "items": [
+              {
+                "kind": "not",
+                "item": {
+                  "kind": "opaque",
+                  "text": "(!kmer_data_base.OpenForListing(input_file_name))"
+                }
+              },
+              {
+                "kind": "opaque",
+                "text": "(max_count_to_set)"
+              }
+            ]
+          }
+        },
+        {
+          "callee": "ReadNextKmer",
+          "span": [
+            2872,
+            2921
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "kmer_object"
+            },
+            {
+              "kind": "opaque",
+              "text": "counter"
+            }
+          ],
+          "in_loop": true,
+          "path_cond": {
+            "kind": "not",
+            "item": {
+              "kind": "opaque",
+              "text": "(!kmer_data_base.OpenForListing(input_file_name))"
+            }
+          }
+        },
+        {
+          "callee": "to_string",
+          "span": [
+            2930,
+            2956
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "str"
+            }
+          ],
+          "in_loop": true,
+          "path_cond": {
+            "kind": "not",
+            "item": {
+              "kind": "opaque",
+              "text": "(!kmer_data_base.OpenForListing(input_file_name))"
+            }
+          }
+        },
+        {
+          "callee": "fprintf",
+          "span": [
+            2961,
+            3012
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "out_file"
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "%s\t%u\n",
+                "span": [
+                  2979,
+                  2989
+                ]
+              }
+            },
+            {
+              "kind": "nestedcall",
+              "callee": "c_str"
+            },
+            {
+              "kind": "opaque",
+              "text": "counter"
+            }
+          ],
+          "in_loop": true,
+          "path_cond": {
+            "kind": "not",
+            "item": {
+              "kind": "opaque",
+              "text": "(!kmer_data_base.OpenForListing(input_file_name))"
+            }
+          }
+        },
+        {
+          "callee": "c_str",
+          "span": [
+            2991,
+            3002
+          ],
+          "args": [],
+          "in_loop": true,
+          "path_cond": {
+            "kind": "not",
+            "item": {
+              "kind": "opaque",
+              "text": "(!kmer_data_base.OpenForListing(input_file_name))"
+            }
+          }
+        },
+        {
+          "callee": "fclose",
+          "span": [
+            3020,
+            3036
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "out_file"
+            }
+          ],
+          "path_cond": {
+            "kind": "not",
+            "item": {
+              "kind": "opaque",
+              "text": "(!kmer_data_base.OpenForListing(input_file_name))"
+            }
+          }
+        },
+        {
+          "callee": "Close",
+          "span": [
+            3040,
+            3062
+          ],
+          "args": [],
+          "path_cond": {
+            "kind": "not",
+            "item": {
+              "kind": "opaque",
+              "text": "(!kmer_data_base.OpenForListing(input_file_name))"
+            }
+          }
+        }
+      ],
+      "types_used": []
+    },
+    {
+      "name": "print_info",
+      "location": {
+        "file": "KMC/kmc_dump_sample/kmc_dump_sample.cpp",
+        "line_start": 135,
+        "line_end": 144,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 3275,
+        "byte_end": 3689
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "_",
+            "ty": {
+              "text": "void"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "void"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 8,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 1,
+        "outputs": 1,
+        "branches": 0,
+        "loops": 0,
+        "max_loop_nesting": 0,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 0,
+        "calls_unique": 0,
+        "calls_total": 0,
+        "cyclomatic": 1,
+        "cognitive": 0,
+        "halstead": {
+          "n1": 11,
+          "n2": 13,
+          "big_n1": 11,
+          "big_n2": 13,
+          "volume": 110.03910001730775,
+          "difficulty": 5.5
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "string",
+          "value": "KMC dump ver. ",
+          "span": [
+            3313,
+            3329
+          ]
+        },
+        {
+          "kind": "string",
+          "value": " (",
+          "span": [
+            3344,
+            3348
+          ]
+        },
+        {
+          "kind": "string",
+          "value": ")\n",
+          "span": [
+            3364,
+            3369
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "\nUsage:\nkmc_dump [options] <kmc_database> <output_file>\n",
+          "span": [
+            3378,
+            3439
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "Parameters:\n",
+          "span": [
+            3448,
+            3463
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "<kmc_database> - kmer_counter's output\n",
+          "span": [
+            3472,
+            3514
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "Options:\n",
+          "span": [
+            3523,
+            3535
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "-ci<value> - exclude k-mers occurring less than <value> times\n",
+          "span": [
+            3544,
+            3609
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "-cx<value> - exclude k-mers occurring more of than <value> times\n",
+          "span": [
+            3618,
+            3686
+          ]
+        }
+      ],
+      "calls": [],
+      "types_used": []
+    }
+  ]
+}

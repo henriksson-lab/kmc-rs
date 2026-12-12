@@ -1,0 +1,4 @@
+name,file,line_start,scc_id,scc_kind,translated
+help_or_version,KMC/kmc_dump_sample/kmc_dump_sample.cpp,21,,,FALSE
+print_info,KMC/kmc_dump_sample/kmc_dump_sample.cpp,135,,,FALSE
+main,KMC/kmc_dump_sample/kmc_dump_sample.cpp,33,,,FALSE

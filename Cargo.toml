@@ -1,0 +1,13 @@
+[package]
+name = "kmc-rs"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Rust translation scaffold for KMC"
+
+[lib]
+name = "kmc_rs"
+path = "src/lib.rs"
+
+[dependencies]
+flate2 = { version = "1.1.9", default-features = false, features = ["rust_backend"] }

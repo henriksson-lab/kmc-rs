@@ -1,0 +1,10 @@
+name,file,line_start,scc_id,scc_kind,translated
+usage,KMC/kmc_CLI/kmc.cpp,25,,,FALSE
+help_or_version,KMC/kmc_CLI/kmc.cpp,64,,,FALSE
+CanCreateFile,KMC/kmc_CLI/kmc.cpp,76,,,FALSE
+CanCreateFileInPath,KMC/kmc_CLI/kmc.cpp,86,,,FALSE
+parse_parameters,KMC/kmc_CLI/kmc.cpp,96,,,FALSE
+save_estimated_histogram,KMC/kmc_CLI/kmc.cpp,308,,,FALSE
+save_stats_in_json_file,KMC/kmc_CLI/kmc.cpp,323,,,FALSE
+print_summary,KMC/kmc_CLI/kmc.cpp,382,,,FALSE
+main,KMC/kmc_CLI/kmc.cpp,424,,,FALSE

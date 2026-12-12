@@ -1,0 +1,9 @@
+KMC license notice
+
+The upstream KMC README in this checkout states:
+
+KMC software distributed under GNU GPL 3 licence.
+
+No standalone top-level LICENSE file was present in the upstream checkout at
+00f126469e43762632edd33b9235be1777c8b1d2. Verify exact licensing terms against
+upstream before redistribution.

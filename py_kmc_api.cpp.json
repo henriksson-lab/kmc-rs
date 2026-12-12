@@ -1,0 +1,2323 @@
+{
+  "schema_version": 3,
+  "language": "cpp",
+  "source_file": "KMC/py_kmc_api/py_kmc_api.cpp",
+  "source_hash": "bb467ec5e795b1a4",
+  "functions": [
+    {
+      "name": "PYBIND11_MODULE",
+      "location": {
+        "file": "KMC/py_kmc_api/py_kmc_api.cpp",
+        "line_start": 24,
+        "line_end": 98,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 318,
+        "byte_end": 3669
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "_",
+            "ty": {
+              "text": "py_kmc_api"
+            }
+          },
+          {
+            "name": "_",
+            "ty": {
+              "text": "m"
+            }
+          }
+        ],
+        "outputs": []
+      },
+      "metrics": {
+        "loc_code": 62,
+        "loc_comments": 1,
+        "loc_asm": 0,
+        "inputs": 2,
+        "outputs": 0,
+        "branches": 0,
+        "loops": 0,
+        "max_loop_nesting": 0,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 0,
+        "calls_unique": 20,
+        "calls_total": 80,
+        "cyclomatic": 1,
+        "cognitive": 0,
+        "halstead": {
+          "n1": 35,
+          "n2": 107,
+          "big_n1": 36,
+          "big_n2": 264,
+          "volume": 2144.9241358514046,
+          "difficulty": 43.17757009345794
+        },
+        "early_returns": 8,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "string",
+          "value": "Python wrapper for KMC_API.",
+          "span": [
+            362,
+            391
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "LongKmerRepresentation",
+          "span": [
+            463,
+            487
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "value",
+          "span": [
+            527,
+            534
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "CountVec",
+          "span": [
+            595,
+            605
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "value",
+          "span": [
+            645,
+            652
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "Count",
+          "span": [
+            696,
+            703
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "value",
+          "span": [
+            745,
+            752
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "KMCFileInfo",
+          "span": [
+            800,
+            813
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "kmer_length",
+          "span": [
+            853,
+            866
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "mode",
+          "span": [
+            913,
+            919
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "counter_size",
+          "span": [
+            959,
+            973
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "counter_size",
+          "span": [
+            1021,
+            1035
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "lut_prefix_length",
+          "span": [
+            1083,
+            1102
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "signature_len",
+          "span": [
+            1155,
+            1170
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "min_count",
+          "span": [
+            1219,
+            1230
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "max_count",
+          "span": [
+            1275,
+            1286
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "both_strands",
+          "span": [
+            1331,
+            1345
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "total_kmers",
+          "span": [
+            1393,
+            1406
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "KmerAPI",
+          "span": [
+            1464,
+            1473
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "length",
+          "span": [
+            1510,
+            1518
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            1522,
+            1523
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "assign",
+          "span": [
+            1568,
+            1576
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "get_asci_symbol",
+          "span": [
+            1664,
+            1681
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "get_num_symbol",
+          "span": [
+            1718,
+            1734
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "to_string",
+          "span": [
+            1770,
+            1781
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "to_string",
+          "span": [
+            1836,
+            1847
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "__str__",
+          "span": [
+            1910,
+            1919
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "to_string",
+          "span": [
+            1974,
+            1985
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "to_long",
+          "span": [
+            2055,
+            2064
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "reverse",
+          "span": [
+            2148,
+            2157
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "get_signature",
+          "span": [
+            2186,
+            2201
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "from_string",
+          "span": [
+            2236,
+            2249
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "from_string",
+          "span": [
+            2327,
+            2340
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "KMCFile",
+          "span": [
+            2449,
+            2458
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "OpenForRA",
+          "span": [
+            2488,
+            2499
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "OpenForListing",
+          "span": [
+            2530,
+            2546
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "ReadNextKmer",
+          "span": [
+            2582,
+            2596
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "Close",
+          "span": [
+            2701,
+            2708
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "SetMinCount",
+          "span": [
+            2735,
+            2748
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "GetMinCount",
+          "span": [
+            2781,
+            2794
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "SetMaxCount",
+          "span": [
+            2827,
+            2840
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "GetMaxCount",
+          "span": [
+            2873,
+            2886
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "GetBothStrands",
+          "span": [
+            2919,
+            2935
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "KmerCount",
+          "span": [
+            2971,
+            2982
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "KmerLength",
+          "span": [
+            3013,
+            3025
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "RestartListing",
+          "span": [
+            3057,
+            3073
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "Eof",
+          "span": [
+            3109,
+            3114
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "CheckKmer",
+          "span": [
+            3139,
+            3150
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "IsKmer",
+          "span": [
+            3253,
+            3261
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "ResetMinMaxCounts",
+          "span": [
+            3289,
+            3308
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "Info",
+          "span": [
+            3347,
+            3353
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "Info",
+          "span": [
+            3427,
+            3433
+          ]
+        },
+        {
+          "kind": "string",
+          "value": "GetCountersForRead",
+          "span": [
+            3513,
+            3533
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "def",
+          "count": 40,
+          "span": [
+            425,
+            509
+          ]
+        },
+        {
+          "callee": "def_readwrite",
+          "count": 13,
+          "span": [
+            425,
+            567
+          ]
+        },
+        {
+          "callee": "py::init<>",
+          "count": 5,
+          "span": [
+            496,
+            508
+          ]
+        },
+        {
+          "callee": "to_string",
+          "count": 4,
+          "span": [
+            1809,
+            1824
+          ]
+        },
+        {
+          "callee": "Info",
+          "count": 2,
+          "span": [
+            3401,
+            3415
+          ]
+        },
+        {
+          "callee": "from_string",
+          "count": 2,
+          "span": [
+            2295,
+            2315
+          ]
+        },
+        {
+          "callee": "CheckKmer",
+          "count": 1,
+          "span": [
+            3209,
+            3241
+          ]
+        },
+        {
+          "callee": "GetCountersForRead",
+          "count": 1,
+          "span": [
+            3610,
+            3654
+          ]
+        },
+        {
+          "callee": "ReadNextKmer",
+          "count": 1,
+          "span": [
+            2654,
+            2689
+          ]
+        },
+        {
+          "callee": "doc",
+          "count": 1,
+          "span": [
+            352,
+            359
+          ]
+        },
+        {
+          "callee": "py::arg",
+          "count": 1,
+          "span": [
+            1502,
+            1519
+          ]
+        },
+        {
+          "callee": "py::class_<CKMCFile>",
+          "count": 1,
+          "span": [
+            2425,
+            2459
+          ]
+        },
+        {
+          "callee": "py::class_<CKMCFileInfo>",
+          "count": 1,
+          "span": [
+            772,
+            814
+          ]
+        },
+        {
+          "callee": "py::class_<CKmerAPI>",
+          "count": 1,
+          "span": [
+            1440,
+            1474
+          ]
+        },
+        {
+          "callee": "py::class_<Count>",
+          "count": 1,
+          "span": [
+            675,
+            704
+          ]
+        },
+        {
+          "callee": "py::class_<CountVec>",
+          "count": 1,
+          "span": [
+            571,
+            606
+          ]
+        },
+        {
+          "callee": "py::class_<LongKmerRepresentation>",
+          "count": 1,
+          "span": [
+            425,
+            488
+          ]
+        },
+        {
+          "callee": "py::init<const CKmerAPI&>",
+          "count": 1,
+          "span": [
+            1532,
+            1559
+          ]
+        },
+        {
+          "callee": "py::init<uint32>",
+          "count": 1,
+          "span": [
+            1482,
+            1500
+          ]
+        },
+        {
+          "callee": "to_long",
+          "count": 1,
+          "span": [
+            2114,
+            2136
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "doc",
+          "span": [
+            352,
+            359
+          ],
+          "args": []
+        },
+        {
+          "callee": "def_readwrite",
+          "span": [
+            425,
+            567
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "value",
+                "span": [
+                  527,
+                  534
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&LongKmerRepresentation::value"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            425,
+            509
+          ],
+          "args": [
+            {
+              "kind": "nestedcall",
+              "callee": "py::init<>"
+            }
+          ]
+        },
+        {
+          "callee": "py::class_<LongKmerRepresentation>",
+          "span": [
+            425,
+            488
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "m"
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "LongKmerRepresentation",
+                "span": [
+                  463,
+                  487
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "callee": "py::init<>",
+          "span": [
+            496,
+            508
+          ],
+          "args": []
+        },
+        {
+          "callee": "def_readwrite",
+          "span": [
+            571,
+            671
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "value",
+                "span": [
+                  645,
+                  652
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CountVec::value"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            571,
+            627
+          ],
+          "args": [
+            {
+              "kind": "nestedcall",
+              "callee": "py::init<>"
+            }
+          ]
+        },
+        {
+          "callee": "py::class_<CountVec>",
+          "span": [
+            571,
+            606
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "m"
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "CountVec",
+                "span": [
+                  595,
+                  605
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "callee": "py::init<>",
+          "span": [
+            614,
+            626
+          ],
+          "args": []
+        },
+        {
+          "callee": "def_readwrite",
+          "span": [
+            675,
+            768
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "value",
+                "span": [
+                  745,
+                  752
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&Count::value"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            675,
+            725
+          ],
+          "args": [
+            {
+              "kind": "nestedcall",
+              "callee": "py::init<>"
+            }
+          ]
+        },
+        {
+          "callee": "py::class_<Count>",
+          "span": [
+            675,
+            704
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "m"
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "Count",
+                "span": [
+                  696,
+                  703
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "callee": "py::init<>",
+          "span": [
+            712,
+            724
+          ],
+          "args": []
+        },
+        {
+          "callee": "def_readwrite",
+          "span": [
+            772,
+            1435
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "total_kmers",
+                "span": [
+                  1393,
+                  1406
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFileInfo::total_kmers"
+            }
+          ]
+        },
+        {
+          "callee": "def_readwrite",
+          "span": [
+            772,
+            1375
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "both_strands",
+                "span": [
+                  1331,
+                  1345
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFileInfo::both_strands"
+            }
+          ]
+        },
+        {
+          "callee": "def_readwrite",
+          "span": [
+            772,
+            1313
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "max_count",
+                "span": [
+                  1275,
+                  1286
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFileInfo::max_count"
+            }
+          ]
+        },
+        {
+          "callee": "def_readwrite",
+          "span": [
+            772,
+            1257
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "min_count",
+                "span": [
+                  1219,
+                  1230
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFileInfo::min_count"
+            }
+          ]
+        },
+        {
+          "callee": "def_readwrite",
+          "span": [
+            772,
+            1201
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "signature_len",
+                "span": [
+                  1155,
+                  1170
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFileInfo::signature_len"
+            }
+          ]
+        },
+        {
+          "callee": "def_readwrite",
+          "span": [
+            772,
+            1137
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "lut_prefix_length",
+                "span": [
+                  1083,
+                  1102
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFileInfo::lut_prefix_length"
+            }
+          ]
+        },
+        {
+          "callee": "def_readwrite",
+          "span": [
+            772,
+            1065
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "counter_size",
+                "span": [
+                  1021,
+                  1035
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFileInfo::counter_size"
+            }
+          ]
+        },
+        {
+          "callee": "def_readwrite",
+          "span": [
+            772,
+            1003
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "counter_size",
+                "span": [
+                  959,
+                  973
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFileInfo::counter_size"
+            }
+          ]
+        },
+        {
+          "callee": "def_readwrite",
+          "span": [
+            772,
+            941
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "mode",
+                "span": [
+                  913,
+                  919
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFileInfo::mode"
+            }
+          ]
+        },
+        {
+          "callee": "def_readwrite",
+          "span": [
+            772,
+            895
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "kmer_length",
+                "span": [
+                  853,
+                  866
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFileInfo::kmer_length"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            772,
+            835
+          ],
+          "args": [
+            {
+              "kind": "nestedcall",
+              "callee": "py::init<>"
+            }
+          ]
+        },
+        {
+          "callee": "py::class_<CKMCFileInfo>",
+          "span": [
+            772,
+            814
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "m"
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "KMCFileInfo",
+                "span": [
+                  800,
+                  813
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "callee": "py::init<>",
+          "span": [
+            822,
+            834
+          ],
+          "args": []
+        },
+        {
+          "callee": "def",
+          "span": [
+            1440,
+            2417
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "from_string",
+                "span": [
+                  2327,
+                  2340
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "[](CKmerAPI& ptr, const std::string& str) { return ptr.from_string(str); }"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            1440,
+            2319
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "from_string",
+                "span": [
+                  2236,
+                  2249
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "[](CKmerAPI& ptr, const char* str) { return ptr.from_string(str); }"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            1440,
+            2228
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "get_signature",
+                "span": [
+                  2186,
+                  2201
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKmerAPI::get_signature"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            1440,
+            2178
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "reverse",
+                "span": [
+                  2148,
+                  2157
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKmerAPI::reverse"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            1440,
+            2140
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "to_long",
+                "span": [
+                  2055,
+                  2064
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "[](CKmerAPI& ptr, LongKmerRepresentation& res) {ptr.to_long(res.value); }"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            1440,
+            2047
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "to_string",
+                "span": [
+                  1974,
+                  1985
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "[](CKmerAPI& ptr, std::string& str) { ptr.to_string(str); }"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            1440,
+            1966
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "__str__",
+                "span": [
+                  1910,
+                  1919
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "[](CKmerAPI& ptr) {return ptr.to_string(); }"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            1440,
+            1902
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "to_string",
+                "span": [
+                  1836,
+                  1847
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "[](CKmerAPI& ptr, char* str) { ptr.to_string(str); }"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            1440,
+            1828
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "to_string",
+                "span": [
+                  1770,
+                  1781
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "[](CKmerAPI& ptr) {return ptr.to_string(); }"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            1440,
+            1762
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "get_num_symbol",
+                "span": [
+                  1718,
+                  1734
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKmerAPI::get_num_symbol"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            1440,
+            1710
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "get_asci_symbol",
+                "span": [
+                  1664,
+                  1681
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKmerAPI::get_asci_symbol"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            1440,
+            1656
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "py::self < py::self"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            1440,
+            1628
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "py::self == py::self"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            1440,
+            1599
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "assign",
+                "span": [
+                  1568,
+                  1576
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKmerAPI::operator="
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            1440,
+            1560
+          ],
+          "args": [
+            {
+              "kind": "nestedcall",
+              "callee": "py::init<const CKmerAPI&>"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            1440,
+            1524
+          ],
+          "args": [
+            {
+              "kind": "nestedcall",
+              "callee": "py::init<uint32>"
+            },
+            {
+              "kind": "opaque",
+              "text": "py::arg(\"length\") = 1"
+            }
+          ]
+        },
+        {
+          "callee": "py::class_<CKmerAPI>",
+          "span": [
+            1440,
+            1474
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "m"
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "KmerAPI",
+                "span": [
+                  1464,
+                  1473
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "callee": "py::init<uint32>",
+          "span": [
+            1482,
+            1500
+          ],
+          "args": []
+        },
+        {
+          "callee": "py::arg",
+          "span": [
+            1502,
+            1519
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "length",
+                "span": [
+                  1510,
+                  1518
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "callee": "py::init<const CKmerAPI&>",
+          "span": [
+            1532,
+            1559
+          ],
+          "args": []
+        },
+        {
+          "callee": "to_string",
+          "span": [
+            1809,
+            1824
+          ],
+          "args": []
+        },
+        {
+          "callee": "to_string",
+          "span": [
+            1880,
+            1898
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "str"
+            }
+          ]
+        },
+        {
+          "callee": "to_string",
+          "span": [
+            1947,
+            1962
+          ],
+          "args": []
+        },
+        {
+          "callee": "to_string",
+          "span": [
+            2025,
+            2043
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "str"
+            }
+          ]
+        },
+        {
+          "callee": "to_long",
+          "span": [
+            2114,
+            2136
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "res.value"
+            }
+          ]
+        },
+        {
+          "callee": "from_string",
+          "span": [
+            2295,
+            2315
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "str"
+            }
+          ]
+        },
+        {
+          "callee": "from_string",
+          "span": [
+            2393,
+            2413
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "str"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            2425,
+            3660
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "GetCountersForRead",
+                "span": [
+                  3513,
+                  3533
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "[](CKMCFile& ptr, const std::string& read, CountVec& counters) {\n\t\t\treturn ptr.GetCountersForRead(read, counters.value);\n\t\t}"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            2425,
+            3505
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "Info",
+                "span": [
+                  3427,
+                  3433
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "[](CKMCFile& ptr) { CKMCFileInfo info; ptr.Info(info); return info; }"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            2425,
+            3419
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "Info",
+                "span": [
+                  3347,
+                  3353
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "[](CKMCFile& ptr, CKMCFileInfo& info) {return ptr.Info(info); }"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            2425,
+            3339
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "ResetMinMaxCounts",
+                "span": [
+                  3289,
+                  3308
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFile::ResetMinMaxCounts"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            2425,
+            3281
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "IsKmer",
+                "span": [
+                  3253,
+                  3261
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFile::IsKmer"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            2425,
+            3245
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "CheckKmer",
+                "span": [
+                  3139,
+                  3150
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "[](CKMCFile& ptr, CKmerAPI& kmer, Count& count) { return ptr.CheckKmer(kmer, count.value); }"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            2425,
+            3131
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "Eof",
+                "span": [
+                  3109,
+                  3114
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFile::Eof"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            2425,
+            3101
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "RestartListing",
+                "span": [
+                  3057,
+                  3073
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFile::RestartListing"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            2425,
+            3049
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "KmerLength",
+                "span": [
+                  3013,
+                  3025
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFile::KmerLength"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            2425,
+            3005
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "KmerCount",
+                "span": [
+                  2971,
+                  2982
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFile::KmerCount"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            2425,
+            2963
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "GetBothStrands",
+                "span": [
+                  2919,
+                  2935
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFile::GetBothStrands"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            2425,
+            2911
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "GetMaxCount",
+                "span": [
+                  2873,
+                  2886
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFile::GetMaxCount"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            2425,
+            2865
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "SetMaxCount",
+                "span": [
+                  2827,
+                  2840
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFile::SetMaxCount"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            2425,
+            2819
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "GetMinCount",
+                "span": [
+                  2781,
+                  2794
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFile::GetMinCount"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            2425,
+            2773
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "SetMinCount",
+                "span": [
+                  2735,
+                  2748
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFile::SetMinCount"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            2425,
+            2727
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "Close",
+                "span": [
+                  2701,
+                  2708
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFile::Close"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            2425,
+            2693
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "ReadNextKmer",
+                "span": [
+                  2582,
+                  2596
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "[](CKMCFile& ptr, CKmerAPI& kmer, Count& count) {return ptr.ReadNextKmer(kmer, count.value); }"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            2425,
+            2574
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "OpenForListing",
+                "span": [
+                  2530,
+                  2546
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFile::OpenForListing"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            2425,
+            2522
+          ],
+          "args": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "OpenForRA",
+                "span": [
+                  2488,
+                  2499
+                ]
+              }
+            },
+            {
+              "kind": "opaque",
+              "text": "&CKMCFile::OpenForRA"
+            }
+          ]
+        },
+        {
+          "callee": "def",
+          "span": [
+            2425,
+            2480
+          ],
+          "args": [
+            {
+              "kind": "nestedcall",
+              "callee": "py::init<>"
+            }
+          ]
+        },
+        {
+          "callee": "py::class_<CKMCFile>",
+          "span": [
+            2425,
+            2459
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "m"
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "KMCFile",
+                "span": [
+                  2449,
+                  2458
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "callee": "py::init<>",
+          "span": [
+            2467,
+            2479
+          ],
+          "args": []
+        },
+        {
+          "callee": "ReadNextKmer",
+          "span": [
+            2654,
+            2689
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "kmer"
+            },
+            {
+              "kind": "opaque",
+              "text": "count.value"
+            }
+          ]
+        },
+        {
+          "callee": "CheckKmer",
+          "span": [
+            3209,
+            3241
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "kmer"
+            },
+            {
+              "kind": "opaque",
+              "text": "count.value"
+            }
+          ]
+        },
+        {
+          "callee": "Info",
+          "span": [
+            3401,
+            3415
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "info"
+            }
+          ]
+        },
+        {
+          "callee": "Info",
+          "span": [
+            3474,
+            3488
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "info"
+            }
+          ]
+        },
+        {
+          "callee": "GetCountersForRead",
+          "span": [
+            3610,
+            3654
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "read"
+            },
+            {
+              "kind": "opaque",
+              "text": "counters.value"
+            }
+          ]
+        }
+      ],
+      "types_used": []
+    }
+  ],
+  "structs": [
+    {
+      "name": "Count",
+      "kind": "struct",
+      "location": {
+        "file": "KMC/py_kmc_api/py_kmc_api.cpp",
+        "line_start": 9,
+        "line_end": 12,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 169,
+        "byte_end": 201
+      },
+      "fields": [
+        {
+          "name": "value",
+          "ty": {
+            "text": "uint64"
+          },
+          "category": "other"
+        }
+      ],
+      "metrics": {
+        "field_count": 1,
+        "int_count": 0,
+        "float_count": 0,
+        "bool_count": 0,
+        "char_count": 0,
+        "string_count": 0,
+        "pointer_count": 0,
+        "array_count": 0,
+        "collection_count": 0,
+        "other_count": 1
+      }
+    },
+    {
+      "name": "CountVec",
+      "kind": "struct",
+      "location": {
+        "file": "KMC/py_kmc_api/py_kmc_api.cpp",
+        "line_start": 14,
+        "line_end": 17,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 204,
+        "byte_end": 251
+      },
+      "fields": [
+        {
+          "name": "value",
+          "ty": {
+            "text": "std::vector<uint32>"
+          },
+          "category": "collection"
+        }
+      ],
+      "metrics": {
+        "field_count": 1,
+        "int_count": 0,
+        "float_count": 0,
+        "bool_count": 0,
+        "char_count": 0,
+        "string_count": 0,
+        "pointer_count": 0,
+        "array_count": 0,
+        "collection_count": 1,
+        "other_count": 0
+      }
+    },
+    {
+      "name": "LongKmerRepresentation",
+      "kind": "struct",
+      "location": {
+        "file": "KMC/py_kmc_api/py_kmc_api.cpp",
+        "line_start": 19,
+        "line_end": 22,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 254,
+        "byte_end": 315
+      },
+      "fields": [
+        {
+          "name": "value",
+          "ty": {
+            "text": "std::vector<uint64>"
+          },
+          "category": "collection"
+        }
+      ],
+      "metrics": {
+        "field_count": 1,
+        "int_count": 0,
+        "float_count": 0,
+        "bool_count": 0,
+        "char_count": 0,
+        "string_count": 0,
+        "pointer_count": 0,
+        "array_count": 0,
+        "collection_count": 1,
+        "other_count": 0
+      }
+    }
+  ]
+}

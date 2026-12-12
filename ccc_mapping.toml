@@ -1,0 +1,2888 @@
+# Generated mapping from Rust scaffold stubs to original KMC C++ functions.
+# Path fields are suffix constraints for CCC disambiguation.
+
+[[entries]]
+rust = "CpuInfoImplState"
+rust_path = "src/kmc_core.rs"
+other = "CpuInfoImpl"
+other_path = "KMC/kmc_core/cpu_info.cpp"
+
+[[entries]]
+rust = "runner_impl"
+rust_path = "src/kmc_core.rs"
+other = "Runner::RunnerImpl"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "capplication_core"
+rust_path = "src/kmc_core.rs"
+other = "CApplication"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "capplication_core_1"
+rust_path = "src/kmc_core.rs"
+other = "CApplication<1>"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "fastq_to_fastq_helper"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqFilter::FastqToFastqHelper"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "fastq_to_fasta_helper"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqFilter::FastqToFastaHelper"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "fasta_to_fasta_helper"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqFilter::FastaToFastaHelper"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "trim_fastq_to_fastq_helper"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqFilter::TrimFastqToFastqHelper"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "trim_fastq_to_fasta_helper"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqFilter::TrimFastqToFastaHelper"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "trim_fasta_to_fasta_helper"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqFilter::TrimFastaToFastaHelper"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "hard_mask_fastq_to_fastq_helper"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqFilter::HardMaskFastqToFastqHelper"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "hard_mask_fastq_to_fasta_helper"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqFilter::HardMaskFastqToFastaHelper"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "hard_mask_fasta_to_fasta_helper"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqFilter::HardMaskFastaToFastaHelper"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "cfastq_reader_cfastq_reader"
+rust_path = "src/kmc_core.rs"
+other = "CFastqReader::CFastqReader"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_destructor_cfastq_reader"
+rust_path = "src/kmc_core.rs"
+other = "CFastqReader::~CFastqReader"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_set_part_size"
+rust_path = "src/kmc_core.rs"
+other = "CFastqReader::SetPartSize"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_process_bam_binary_part"
+rust_path = "src/kmc_core.rs"
+other = "CFastqReader::ProcessBamBinaryPart"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_prepare_part_for_splitter"
+rust_path = "src/kmc_core.rs"
+other = "CFastqReader::PreparePartForSplitter"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_process_bam"
+rust_path = "src/kmc_core.rs"
+other = "CFastqReader::ProcessBam"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_get_part_from_multilne_fasta"
+rust_path = "src/kmc_core.rs"
+other = "CFastqReader::GetPartFromMultilneFasta"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_fix_eolif_needed"
+rust_path = "src/kmc_core.rs"
+other = "CFastqReader::FixEOLIfNeeded"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_get_next_symb_of_long_read_record"
+rust_path = "src/kmc_core.rs"
+other = "CFastqReader::GetNextSymbOfLongReadRecord"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_clean_up_after_long_fasta_read"
+rust_path = "src/kmc_core.rs"
+other = "CFastqReader::CleanUpAfterLongFastaRead"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_clean_up_after_long_fastq_read"
+rust_path = "src/kmc_core.rs"
+other = "CFastqReader::CleanUpAfterLongFastqRead"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_get_part_new"
+rust_path = "src/kmc_core.rs"
+other = "CFastqReader::GetPartNew"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_skip_next_eol"
+rust_path = "src/kmc_core.rs"
+other = "CFastqReader::SkipNextEOL"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_get_full_line_from_end"
+rust_path = "src/kmc_core.rs"
+other = "CFastqReader::GetFullLineFromEnd"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_data_src_init_stream"
+rust_path = "src/kmc_core.rs"
+other = "CFastqReaderDataSrc::init_stream"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_data_src_pop_pack"
+rust_path = "src/kmc_core.rs"
+other = "CFastqReaderDataSrc::pop_pack"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_data_src_set_queue"
+rust_path = "src/kmc_core.rs"
+other = "CFastqReaderDataSrc::SetQueue"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_data_src_finished"
+rust_path = "src/kmc_core.rs"
+other = "CFastqReaderDataSrc::Finished"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_data_src_read_a4fca284"
+rust_path = "src/kmc_core.rs"
+other = "CFastqReaderDataSrc::read"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cwfastq_reader_cwfastq_reader"
+rust_path = "src/kmc_core.rs"
+other = "CWFastqReader::CWFastqReader"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cwfastq_reader_destructor_cwfastq_reader"
+rust_path = "src/kmc_core.rs"
+other = "CWFastqReader::~CWFastqReader"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cwfastq_reader_operator"
+rust_path = "src/kmc_core.rs"
+other = "CWFastqReader::operator()"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cwstats_fastq_reader_cwstats_fastq_reader"
+rust_path = "src/kmc_core.rs"
+other = "CWStatsFastqReader::CWStatsFastqReader"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cwstats_fastq_reader_destructor_cwstats_fastq_reader"
+rust_path = "src/kmc_core.rs"
+other = "CWStatsFastqReader::~CWStatsFastqReader"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "cwstats_fastq_reader_operator"
+rust_path = "src/kmc_core.rs"
+other = "CWStatsFastqReader::operator()"
+other_path = "KMC/kmc_core/fastq_reader.cpp"
+
+[[entries]]
+rust = "map_log"
+rust_path = "src/kmc_core.rs"
+other = "map_log"
+other_path = "KMC/kmc_core/develop.cpp"
+
+[[entries]]
+rust = "save_bins_stats"
+rust_path = "src/kmc_core.rs"
+other = "save_bins_stats"
+other_path = "KMC/kmc_core/develop.cpp"
+
+[[entries]]
+rust = "csplitter_csplitter"
+rust_path = "src/kmc_core.rs"
+other = "CSplitter::CSplitter"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "csplitter_init_bins"
+rust_path = "src/kmc_core.rs"
+other = "CSplitter::InitBins"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "csplitter_get_seq_long_read"
+rust_path = "src/kmc_core.rs"
+other = "CSplitter::GetSeqLongRead"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "csplitter_get_seq"
+rust_path = "src/kmc_core.rs"
+other = "CSplitter::GetSeq"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "csplitter_homopolymer_compress_seq"
+rust_path = "src/kmc_core.rs"
+other = "CSplitter::HomopolymerCompressSeq"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "csplitter_calc_stats"
+rust_path = "src/kmc_core.rs"
+other = "CSplitter::CalcStats"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "csplitter_process_reads_only_estimate"
+rust_path = "src/kmc_core.rs"
+other = "CSplitter::ProcessReadsOnlyEstimate"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "csplitter_process_reads"
+rust_path = "src/kmc_core.rs"
+other = "CSplitter::ProcessReads"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "csplitter_process_reads_small_k"
+rust_path = "src/kmc_core.rs"
+other = "CSplitter::ProcessReadsSmallK"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "csplitter_complete"
+rust_path = "src/kmc_core.rs"
+other = "CSplitter::Complete"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "cwsplitter_cwsplitter"
+rust_path = "src/kmc_core.rs"
+other = "CWSplitter::CWSplitter"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "cwsplitter_operator"
+rust_path = "src/kmc_core.rs"
+other = "CWSplitter::operator()"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "cwsplitter_destructor_cwsplitter"
+rust_path = "src/kmc_core.rs"
+other = "CWSplitter::~CWSplitter"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "cwsplitter_get_total"
+rust_path = "src/kmc_core.rs"
+other = "CWSplitter::GetTotal"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "cwstats_splitter_cwstats_splitter"
+rust_path = "src/kmc_core.rs"
+other = "CWStatsSplitter::CWStatsSplitter"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "cwstats_splitter_destructor_cwstats_splitter"
+rust_path = "src/kmc_core.rs"
+other = "CWStatsSplitter::~CWStatsSplitter"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "cwstats_splitter_operator"
+rust_path = "src/kmc_core.rs"
+other = "CWStatsSplitter::operator()"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "cwstats_splitter_get_stats"
+rust_path = "src/kmc_core.rs"
+other = "CWStatsSplitter::GetStats"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "cwsmall_ksplitter_counter_type_cwsmall_ksplitter"
+rust_path = "src/kmc_core.rs"
+other = "CWSmallKSplitter<COUNTER_TYPE>::CWSmallKSplitter"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "cwsmall_ksplitter_counter_type_destructor_cwsmall_ksplitter"
+rust_path = "src/kmc_core.rs"
+other = "CWSmallKSplitter<COUNTER_TYPE>::~CWSmallKSplitter"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "cwsmall_ksplitter_counter_type_operator"
+rust_path = "src/kmc_core.rs"
+other = "CWSmallKSplitter<COUNTER_TYPE>::operator()"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "cwsmall_ksplitter_counter_type_get_total"
+rust_path = "src/kmc_core.rs"
+other = "CWSmallKSplitter<COUNTER_TYPE>::GetTotal"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "cwestimate_only_splitter_cwestimate_only_splitter"
+rust_path = "src/kmc_core.rs"
+other = "CWEstimateOnlySplitter::CWEstimateOnlySplitter"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "cwestimate_only_splitter_operator"
+rust_path = "src/kmc_core.rs"
+other = "CWEstimateOnlySplitter::operator()"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "cwestimate_only_splitter_destructor_cwestimate_only_splitter"
+rust_path = "src/kmc_core.rs"
+other = "CWEstimateOnlySplitter::~CWEstimateOnlySplitter"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "cwestimate_only_splitter_get_total"
+rust_path = "src/kmc_core.rs"
+other = "CWEstimateOnlySplitter::GetTotal"
+other_path = "KMC/kmc_core/splitter.cpp"
+
+[[entries]]
+rust = "cmem_disk_file_cmem_disk_file"
+rust_path = "src/kmc_core.rs"
+other = "CMemDiskFile::CMemDiskFile"
+other_path = "KMC/kmc_core/mem_disk_file.cpp"
+
+[[entries]]
+rust = "cmem_disk_file_open"
+rust_path = "src/kmc_core.rs"
+other = "CMemDiskFile::Open"
+other_path = "KMC/kmc_core/mem_disk_file.cpp"
+
+[[entries]]
+rust = "cmem_disk_file_rewind"
+rust_path = "src/kmc_core.rs"
+other = "CMemDiskFile::Rewind"
+other_path = "KMC/kmc_core/mem_disk_file.cpp"
+
+[[entries]]
+rust = "cmem_disk_file_close"
+rust_path = "src/kmc_core.rs"
+other = "CMemDiskFile::Close"
+other_path = "KMC/kmc_core/mem_disk_file.cpp"
+
+[[entries]]
+rust = "cmem_disk_file_remove"
+rust_path = "src/kmc_core.rs"
+other = "CMemDiskFile::Remove"
+other_path = "KMC/kmc_core/mem_disk_file.cpp"
+
+[[entries]]
+rust = "cmem_disk_file_read"
+rust_path = "src/kmc_core.rs"
+other = "CMemDiskFile::Read"
+other_path = "KMC/kmc_core/mem_disk_file.cpp"
+
+[[entries]]
+rust = "cmem_disk_file_write"
+rust_path = "src/kmc_core.rs"
+other = "CMemDiskFile::Write"
+other_path = "KMC/kmc_core/mem_disk_file.cpp"
+
+[[entries]]
+rust = "cmem_disk_file_destructor_cmem_disk_file"
+rust_path = "src/kmc_core.rs"
+other = "CMemDiskFile::~CMemDiskFile"
+other_path = "KMC/kmc_core/mem_disk_file.cpp"
+
+[[entries]]
+rust = "rol1"
+rust_path = "src/kmc_core.rs"
+other = "rol1"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "rolx"
+rust_path = "src/kmc_core.rs"
+other = "rolx"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ror1"
+rust_path = "src/kmc_core.rs"
+other = "ror1"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "rol31"
+rust_path = "src/kmc_core.rs"
+other = "rol31"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "rol33"
+rust_path = "src/kmc_core.rs"
+other = "rol33"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "swapbits033"
+rust_path = "src/kmc_core.rs"
+other = "swapbits033"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "swapbits3263"
+rust_path = "src/kmc_core.rs"
+other = "swapbits3263"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "swapxbits033"
+rust_path = "src/kmc_core.rs"
+other = "swapxbits033"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntf64"
+rust_path = "src/kmc_core.rs"
+other = "NTF64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntr64"
+rust_path = "src/kmc_core.rs"
+other = "NTR64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntf64_5e26dc65"
+rust_path = "src/kmc_core.rs"
+other = "NTF64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntr64_a09f6fc6"
+rust_path = "src/kmc_core.rs"
+other = "NTR64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntc64"
+rust_path = "src/kmc_core.rs"
+other = "NTC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntc64_11f7b5f3"
+rust_path = "src/kmc_core.rs"
+other = "NTC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntc64_8c067bd0"
+rust_path = "src/kmc_core.rs"
+other = "NTC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntf64_l"
+rust_path = "src/kmc_core.rs"
+other = "NTF64L"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntr64_l"
+rust_path = "src/kmc_core.rs"
+other = "NTR64L"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntc64_l"
+rust_path = "src/kmc_core.rs"
+other = "NTC64L"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntf64_5a81c8dd"
+rust_path = "src/kmc_core.rs"
+other = "NTF64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntc64_0cf7cab2"
+rust_path = "src/kmc_core.rs"
+other = "NTC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntm64"
+rust_path = "src/kmc_core.rs"
+other = "NTM64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "nte64"
+rust_path = "src/kmc_core.rs"
+other = "NTE64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntm64_9012f426"
+rust_path = "src/kmc_core.rs"
+other = "NTM64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntmc64"
+rust_path = "src/kmc_core.rs"
+other = "NTMC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntmc64_aa8163b8"
+rust_path = "src/kmc_core.rs"
+other = "NTMC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntmc64_845f1c85"
+rust_path = "src/kmc_core.rs"
+other = "NTMC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntc64_4fc20c93"
+rust_path = "src/kmc_core.rs"
+other = "NTC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntmc64_e2c408f2"
+rust_path = "src/kmc_core.rs"
+other = "NTMC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntc64_d66ec8a1"
+rust_path = "src/kmc_core.rs"
+other = "NTC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntmc64_14105543"
+rust_path = "src/kmc_core.rs"
+other = "NTMC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntmc64_b84772b9"
+rust_path = "src/kmc_core.rs"
+other = "NTMC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntmc64_e0204be9"
+rust_path = "src/kmc_core.rs"
+other = "NTMC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "mask_hash"
+rust_path = "src/kmc_core.rs"
+other = "maskHash"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "nts64"
+rust_path = "src/kmc_core.rs"
+other = "NTS64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "nts64_9d87464f"
+rust_path = "src/kmc_core.rs"
+other = "NTS64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntms64"
+rust_path = "src/kmc_core.rs"
+other = "NTMS64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntms64_899053a8"
+rust_path = "src/kmc_core.rs"
+other = "NTMS64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntmsm64"
+rust_path = "src/kmc_core.rs"
+other = "NTMSM64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntmsm64_08d25c67"
+rust_path = "src/kmc_core.rs"
+other = "NTMSM64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "cpu_info_impl"
+rust_path = "src/kmc_core.rs"
+other = "CpuInfoImpl"
+other_path = "KMC/kmc_core/cpu_info.cpp"
+
+[[entries]]
+rust = "get_vendor"
+rust_path = "src/kmc_core.rs"
+other = "GetVendor"
+other_path = "KMC/kmc_core/cpu_info.cpp"
+
+[[entries]]
+rust = "get_brand"
+rust_path = "src/kmc_core.rs"
+other = "GetBrand"
+other_path = "KMC/kmc_core/cpu_info.cpp"
+
+[[entries]]
+rust = "cpuid"
+rust_path = "src/kmc_core.rs"
+other = "cpuid"
+other_path = "KMC/kmc_core/cpu_info.cpp"
+
+[[entries]]
+rust = "cpu_info_impl_a8f6d2d6"
+rust_path = "src/kmc_core.rs"
+other = "CpuInfoImpl"
+other_path = "KMC/kmc_core/cpu_info.cpp"
+
+[[entries]]
+rust = "get_vendor_5e0caf00"
+rust_path = "src/kmc_core.rs"
+other = "GetVendor"
+other_path = "KMC/kmc_core/cpu_info.cpp"
+
+[[entries]]
+rust = "get_brand_d7f31fa6"
+rust_path = "src/kmc_core.rs"
+other = "GetBrand"
+other_path = "KMC/kmc_core/cpu_info.cpp"
+
+[[entries]]
+rust = "ccpu_info_get_vendor"
+rust_path = "src/kmc_core.rs"
+other = "CCpuInfo::GetVendor"
+other_path = "KMC/kmc_core/cpu_info.cpp"
+
+[[entries]]
+rust = "ccpu_info_get_brand"
+rust_path = "src/kmc_core.rs"
+other = "CCpuInfo::GetBrand"
+other_path = "KMC/kmc_core/cpu_info.cpp"
+
+[[entries]]
+rust = "ccpu_info_sse_enabled"
+rust_path = "src/kmc_core.rs"
+other = "CCpuInfo::SSE_Enabled"
+other_path = "KMC/kmc_core/cpu_info.cpp"
+
+[[entries]]
+rust = "ccpu_info_sse2_enabled"
+rust_path = "src/kmc_core.rs"
+other = "CCpuInfo::SSE2_Enabled"
+other_path = "KMC/kmc_core/cpu_info.cpp"
+
+[[entries]]
+rust = "ccpu_info_sse3_enabled"
+rust_path = "src/kmc_core.rs"
+other = "CCpuInfo::SSE3_Enabled"
+other_path = "KMC/kmc_core/cpu_info.cpp"
+
+[[entries]]
+rust = "ccpu_info_sse41_enabled"
+rust_path = "src/kmc_core.rs"
+other = "CCpuInfo::SSE41_Enabled"
+other_path = "KMC/kmc_core/cpu_info.cpp"
+
+[[entries]]
+rust = "ccpu_info_sse42_enabled"
+rust_path = "src/kmc_core.rs"
+other = "CCpuInfo::SSE42_Enabled"
+other_path = "KMC/kmc_core/cpu_info.cpp"
+
+[[entries]]
+rust = "ccpu_info_avx_enabled"
+rust_path = "src/kmc_core.rs"
+other = "CCpuInfo::AVX_Enabled"
+other_path = "KMC/kmc_core/cpu_info.cpp"
+
+[[entries]]
+rust = "ccpu_info_avx2_enabled"
+rust_path = "src/kmc_core.rs"
+other = "CCpuInfo::AVX2_Enabled"
+other_path = "KMC/kmc_core/cpu_info.cpp"
+
+[[entries]]
+rust = "ccpu_info_neon_enabled"
+rust_path = "src/kmc_core.rs"
+other = "CCpuInfo::NEON_Enabled"
+other_path = "KMC/kmc_core/cpu_info.cpp"
+
+[[entries]]
+rust = "cbig_kmer_bin_writer_cbig_kmer_bin_writer"
+rust_path = "src/kmc_core.rs"
+other = "CBigKmerBinWriter::CBigKmerBinWriter"
+other_path = "KMC/kmc_core/bkb_writer.cpp"
+
+[[entries]]
+rust = "cbig_kmer_bin_writer_process"
+rust_path = "src/kmc_core.rs"
+other = "CBigKmerBinWriter::Process"
+other_path = "KMC/kmc_core/bkb_writer.cpp"
+
+[[entries]]
+rust = "cbig_kmer_bin_writer_get_name"
+rust_path = "src/kmc_core.rs"
+other = "CBigKmerBinWriter::GetName"
+other_path = "KMC/kmc_core/bkb_writer.cpp"
+
+[[entries]]
+rust = "cwbig_kmer_bin_writer_cwbig_kmer_bin_writer"
+rust_path = "src/kmc_core.rs"
+other = "CWBigKmerBinWriter::CWBigKmerBinWriter"
+other_path = "KMC/kmc_core/bkb_writer.cpp"
+
+[[entries]]
+rust = "cwbig_kmer_bin_writer_operator"
+rust_path = "src/kmc_core.rs"
+other = "CWBigKmerBinWriter::operator()"
+other_path = "KMC/kmc_core/bkb_writer.cpp"
+
+[[entries]]
+rust = "cstop_watch_lito_secs"
+rust_path = "src/kmc_core.rs"
+other = "CStopWatch::LIToSecs"
+other_path = "KMC/kmc_core/timer.cpp"
+
+[[entries]]
+rust = "cstop_watch_cstop_watch"
+rust_path = "src/kmc_core.rs"
+other = "CStopWatch::CStopWatch"
+other_path = "KMC/kmc_core/timer.cpp"
+
+[[entries]]
+rust = "cstop_watch_start_timer"
+rust_path = "src/kmc_core.rs"
+other = "CStopWatch::startTimer"
+other_path = "KMC/kmc_core/timer.cpp"
+
+[[entries]]
+rust = "cstop_watch_stop_timer"
+rust_path = "src/kmc_core.rs"
+other = "CStopWatch::stopTimer"
+other_path = "KMC/kmc_core/timer.cpp"
+
+[[entries]]
+rust = "cstop_watch_get_elapsed_time"
+rust_path = "src/kmc_core.rs"
+other = "CStopWatch::getElapsedTime"
+other_path = "KMC/kmc_core/timer.cpp"
+
+[[entries]]
+rust = "cthread_watch_lito_secs"
+rust_path = "src/kmc_core.rs"
+other = "CThreadWatch::LIToSecs"
+other_path = "KMC/kmc_core/timer.cpp"
+
+[[entries]]
+rust = "cthread_watch_cthread_watch"
+rust_path = "src/kmc_core.rs"
+other = "CThreadWatch::CThreadWatch"
+other_path = "KMC/kmc_core/timer.cpp"
+
+[[entries]]
+rust = "cthread_watch_start_timer"
+rust_path = "src/kmc_core.rs"
+other = "CThreadWatch::startTimer"
+other_path = "KMC/kmc_core/timer.cpp"
+
+[[entries]]
+rust = "cthread_watch_stop_timer"
+rust_path = "src/kmc_core.rs"
+other = "CThreadWatch::stopTimer"
+other_path = "KMC/kmc_core/timer.cpp"
+
+[[entries]]
+rust = "cthread_watch_get_elapsed_time"
+rust_path = "src/kmc_core.rs"
+other = "CThreadWatch::getElapsedTime"
+other_path = "KMC/kmc_core/timer.cpp"
+
+[[entries]]
+rust = "cstop_watch_cstop_watch_c738208b"
+rust_path = "src/kmc_core.rs"
+other = "CStopWatch::CStopWatch"
+other_path = "KMC/kmc_core/timer.cpp"
+
+[[entries]]
+rust = "cstop_watch_start_timer_10c706a4"
+rust_path = "src/kmc_core.rs"
+other = "CStopWatch::startTimer"
+other_path = "KMC/kmc_core/timer.cpp"
+
+[[entries]]
+rust = "cstop_watch_stop_timer_b2a41530"
+rust_path = "src/kmc_core.rs"
+other = "CStopWatch::stopTimer"
+other_path = "KMC/kmc_core/timer.cpp"
+
+[[entries]]
+rust = "cstop_watch_get_elapsed_time_c63b2d13"
+rust_path = "src/kmc_core.rs"
+other = "CStopWatch::getElapsedTime"
+other_path = "KMC/kmc_core/timer.cpp"
+
+[[entries]]
+rust = "cthread_watch_cthread_watch_b8058dde"
+rust_path = "src/kmc_core.rs"
+other = "CThreadWatch::CThreadWatch"
+other_path = "KMC/kmc_core/timer.cpp"
+
+[[entries]]
+rust = "cthread_watch_start_timer_0f3fcf2e"
+rust_path = "src/kmc_core.rs"
+other = "CThreadWatch::startTimer"
+other_path = "KMC/kmc_core/timer.cpp"
+
+[[entries]]
+rust = "cthread_watch_stop_timer_4a44f4dd"
+rust_path = "src/kmc_core.rs"
+other = "CThreadWatch::stopTimer"
+other_path = "KMC/kmc_core/timer.cpp"
+
+[[entries]]
+rust = "cthread_watch_get_elapsed_time_5163aa85"
+rust_path = "src/kmc_core.rs"
+other = "CThreadWatch::getElapsedTime"
+other_path = "KMC/kmc_core/timer.cpp"
+
+[[entries]]
+rust = "ckmer_bin_storer_ckmer_bin_storer"
+rust_path = "src/kmc_core.rs"
+other = "CKmerBinStorer::CKmerBinStorer"
+other_path = "KMC/kmc_core/kb_storer.cpp"
+
+[[entries]]
+rust = "ckmer_bin_storer_destructor_ckmer_bin_storer"
+rust_path = "src/kmc_core.rs"
+other = "CKmerBinStorer::~CKmerBinStorer"
+other_path = "KMC/kmc_core/kb_storer.cpp"
+
+[[entries]]
+rust = "ckmer_bin_storer_release"
+rust_path = "src/kmc_core.rs"
+other = "CKmerBinStorer::Release"
+other_path = "KMC/kmc_core/kb_storer.cpp"
+
+[[entries]]
+rust = "ckmer_bin_storer_release_buffer"
+rust_path = "src/kmc_core.rs"
+other = "CKmerBinStorer::ReleaseBuffer"
+other_path = "KMC/kmc_core/kb_storer.cpp"
+
+[[entries]]
+rust = "ckmer_bin_storer_get_name"
+rust_path = "src/kmc_core.rs"
+other = "CKmerBinStorer::GetName"
+other_path = "KMC/kmc_core/kb_storer.cpp"
+
+[[entries]]
+rust = "ckmer_bin_storer_check_buffer"
+rust_path = "src/kmc_core.rs"
+other = "CKmerBinStorer::CheckBuffer"
+other_path = "KMC/kmc_core/kb_storer.cpp"
+
+[[entries]]
+rust = "ckmer_bin_storer_put_bin_to_tmp_file"
+rust_path = "src/kmc_core.rs"
+other = "CKmerBinStorer::PutBinToTmpFile"
+other_path = "KMC/kmc_core/kb_storer.cpp"
+
+[[entries]]
+rust = "ckmer_bin_storer_open_files"
+rust_path = "src/kmc_core.rs"
+other = "CKmerBinStorer::OpenFiles"
+other_path = "KMC/kmc_core/kb_storer.cpp"
+
+[[entries]]
+rust = "ckmer_bin_storer_process_queue"
+rust_path = "src/kmc_core.rs"
+other = "CKmerBinStorer::ProcessQueue"
+other_path = "KMC/kmc_core/kb_storer.cpp"
+
+[[entries]]
+rust = "cwkmer_bin_storer_cwkmer_bin_storer"
+rust_path = "src/kmc_core.rs"
+other = "CWKmerBinStorer::CWKmerBinStorer"
+other_path = "KMC/kmc_core/kb_storer.cpp"
+
+[[entries]]
+rust = "cwkmer_bin_storer_operator"
+rust_path = "src/kmc_core.rs"
+other = "CWKmerBinStorer::operator()"
+other_path = "KMC/kmc_core/kb_storer.cpp"
+
+[[entries]]
+rust = "capplication_a2f83d74"
+rust_path = "src/kmc_core.rs"
+other = "CApplication"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "process_stage1"
+rust_path = "src/kmc_core.rs"
+other = "ProcessStage1"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "process_stage2"
+rust_path = "src/kmc_core.rs"
+other = "ProcessStage2"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "capplication_d03bb1aa"
+rust_path = "src/kmc_core.rs"
+other = "CApplication"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "process_stage1_fdccd021"
+rust_path = "src/kmc_core.rs"
+other = "ProcessStage1"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "process_stage2_d6a97e92"
+rust_path = "src/kmc_core.rs"
+other = "ProcessStage2"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "cerr_percent_progress_observer_set_label"
+rust_path = "src/kmc_core.rs"
+other = "CerrPercentProgressObserver::SetLabel"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "cerr_percent_progress_observer_progress_changed"
+rust_path = "src/kmc_core.rs"
+other = "CerrPercentProgressObserver::ProgressChanged"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "null_percent_progress_observer_set_label"
+rust_path = "src/kmc_core.rs"
+other = "NullPercentProgressObserver::SetLabel"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "null_percent_progress_observer_progress_changed"
+rust_path = "src/kmc_core.rs"
+other = "NullPercentProgressObserver::ProgressChanged"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "cerr_progress_observer_start"
+rust_path = "src/kmc_core.rs"
+other = "CerrProgressObserver::Start"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "cerr_progress_observer_step"
+rust_path = "src/kmc_core.rs"
+other = "CerrProgressObserver::Step"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "cerr_progress_observer_end"
+rust_path = "src/kmc_core.rs"
+other = "CerrProgressObserver::End"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "null_progress_observer_start"
+rust_path = "src/kmc_core.rs"
+other = "NullProgressObserver::Start"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "null_progress_observer_step"
+rust_path = "src/kmc_core.rs"
+other = "NullProgressObserver::Step"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "null_progress_observer_end"
+rust_path = "src/kmc_core.rs"
+other = "NullProgressObserver::End"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "null_logger_log"
+rust_path = "src/kmc_core.rs"
+other = "NullLogger::Log"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "cerr_verbose_logger_log"
+rust_path = "src/kmc_core.rs"
+other = "CerrVerboseLogger::Log"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "cerr_warning_logger_log"
+rust_path = "src/kmc_core.rs"
+other = "CerrWarningLogger::Log"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage1_params_set_input_files"
+rust_path = "src/kmc_core.rs"
+other = "Stage1Params::SetInputFiles"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage1_params_set_tmp_path"
+rust_path = "src/kmc_core.rs"
+other = "Stage1Params::SetTmpPath"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage1_params_set_kmer_len"
+rust_path = "src/kmc_core.rs"
+other = "Stage1Params::SetKmerLen"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage1_params_set_nthreads"
+rust_path = "src/kmc_core.rs"
+other = "Stage1Params::SetNThreads"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage1_params_set_max_ram_gb"
+rust_path = "src/kmc_core.rs"
+other = "Stage1Params::SetMaxRamGB"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage1_params_set_signature_len"
+rust_path = "src/kmc_core.rs"
+other = "Stage1Params::SetSignatureLen"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage1_params_set_homopolymer_compressed"
+rust_path = "src/kmc_core.rs"
+other = "Stage1Params::SetHomopolymerCompressed"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage1_params_set_input_file_type"
+rust_path = "src/kmc_core.rs"
+other = "Stage1Params::SetInputFileType"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage1_params_set_canonical_kmers"
+rust_path = "src/kmc_core.rs"
+other = "Stage1Params::SetCanonicalKmers"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage1_params_set_ram_only_mode"
+rust_path = "src/kmc_core.rs"
+other = "Stage1Params::SetRamOnlyMode"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage1_params_set_nbins"
+rust_path = "src/kmc_core.rs"
+other = "Stage1Params::SetNBins"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage1_params_set_nreaders"
+rust_path = "src/kmc_core.rs"
+other = "Stage1Params::SetNReaders"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage1_params_set_nsplitters"
+rust_path = "src/kmc_core.rs"
+other = "Stage1Params::SetNSplitters"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage1_params_set_verbose_logger"
+rust_path = "src/kmc_core.rs"
+other = "Stage1Params::SetVerboseLogger"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage1_params_set_percent_progress_observer"
+rust_path = "src/kmc_core.rs"
+other = "Stage1Params::SetPercentProgressObserver"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage1_params_set_warnings_logger"
+rust_path = "src/kmc_core.rs"
+other = "Stage1Params::SetWarningsLogger"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage1_params_set_estimate_histogram_cfg"
+rust_path = "src/kmc_core.rs"
+other = "Stage1Params::SetEstimateHistogramCfg"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage1_params_set_progress_observer"
+rust_path = "src/kmc_core.rs"
+other = "Stage1Params::SetProgressObserver"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage1_params_set_develop_verbose"
+rust_path = "src/kmc_core.rs"
+other = "Stage1Params::SetDevelopVerbose"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage2_params_set_max_ram_gb"
+rust_path = "src/kmc_core.rs"
+other = "Stage2Params::SetMaxRamGB"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage2_params_set_nthreads"
+rust_path = "src/kmc_core.rs"
+other = "Stage2Params::SetNThreads"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage2_params_set_strict_memory_mode"
+rust_path = "src/kmc_core.rs"
+other = "Stage2Params::SetStrictMemoryMode"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage2_params_set_cutoff_min"
+rust_path = "src/kmc_core.rs"
+other = "Stage2Params::SetCutoffMin"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage2_params_set_counter_max"
+rust_path = "src/kmc_core.rs"
+other = "Stage2Params::SetCounterMax"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage2_params_set_cutoff_max"
+rust_path = "src/kmc_core.rs"
+other = "Stage2Params::SetCutoffMax"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage2_params_set_output_file_name"
+rust_path = "src/kmc_core.rs"
+other = "Stage2Params::SetOutputFileName"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage2_params_set_output_file_type"
+rust_path = "src/kmc_core.rs"
+other = "Stage2Params::SetOutputFileType"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage2_params_set_without_output"
+rust_path = "src/kmc_core.rs"
+other = "Stage2Params::SetWithoutOutput"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage2_params_set_strict_memory_nsorting_threads_per_sorters"
+rust_path = "src/kmc_core.rs"
+other = "Stage2Params::SetStrictMemoryNSortingThreadsPerSorters"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage2_params_set_strict_memory_nuncompactors"
+rust_path = "src/kmc_core.rs"
+other = "Stage2Params::SetStrictMemoryNUncompactors"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "stage2_params_set_strict_memory_nmergers"
+rust_path = "src/kmc_core.rs"
+other = "Stage2Params::SetStrictMemoryNMergers"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "run_stage1"
+rust_path = "src/kmc_core.rs"
+other = "RunStage1"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "run_stage2"
+rust_path = "src/kmc_core.rs"
+other = "RunStage2"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "runner_runner"
+rust_path = "src/kmc_core.rs"
+other = "Runner::Runner"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "runner_destructor_runner"
+rust_path = "src/kmc_core.rs"
+other = "Runner::~Runner"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "runner_run_stage1"
+rust_path = "src/kmc_core.rs"
+other = "Runner::RunStage1"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "runner_run_stage2"
+rust_path = "src/kmc_core.rs"
+other = "Runner::RunStage2"
+other_path = "KMC/kmc_core/kmc_runner.cpp"
+
+[[entries]]
+rust = "ckffwriter_ckffwriter"
+rust_path = "src/kmc_core.rs"
+other = "CKFFWriter::CKFFWriter"
+other_path = "KMC/kmc_core/kff_writer.cpp"
+
+[[entries]]
+rust = "ckffwriter_store_whole_section"
+rust_path = "src/kmc_core.rs"
+other = "CKFFWriter::StoreWholeSection"
+other_path = "KMC/kmc_core/kff_writer.cpp"
+
+[[entries]]
+rust = "ckffwriter_init_section"
+rust_path = "src/kmc_core.rs"
+other = "CKFFWriter::InitSection"
+other_path = "KMC/kmc_core/kff_writer.cpp"
+
+[[entries]]
+rust = "ckffwriter_store_section_part"
+rust_path = "src/kmc_core.rs"
+other = "CKFFWriter::StoreSectionPart"
+other_path = "KMC/kmc_core/kff_writer.cpp"
+
+[[entries]]
+rust = "ckffwriter_finish_section"
+rust_path = "src/kmc_core.rs"
+other = "CKFFWriter::FinishSection"
+other_path = "KMC/kmc_core/kff_writer.cpp"
+
+[[entries]]
+rust = "ckffwriter_store_index_pair"
+rust_path = "src/kmc_core.rs"
+other = "CKFFWriter::storeIndexPair"
+other_path = "KMC/kmc_core/kff_writer.cpp"
+
+[[entries]]
+rust = "ckffwriter_destructor_ckffwriter"
+rust_path = "src/kmc_core.rs"
+other = "CKFFWriter::~CKFFWriter"
+other_path = "KMC/kmc_core/kff_writer.cpp"
+
+[[entries]]
+rust = "ckmer_bin_completer_ckmer_bin_completer"
+rust_path = "src/kmc_core.rs"
+other = "CKmerBinCompleter::CKmerBinCompleter"
+other_path = "KMC/kmc_core/kb_completer.cpp"
+
+[[entries]]
+rust = "ckmer_bin_completer_process_bins_first_stage"
+rust_path = "src/kmc_core.rs"
+other = "CKmerBinCompleter::ProcessBinsFirstStage"
+other_path = "KMC/kmc_core/kb_completer.cpp"
+
+[[entries]]
+rust = "ckmer_bin_completer_process_bins_second_stage"
+rust_path = "src/kmc_core.rs"
+other = "CKmerBinCompleter::ProcessBinsSecondStage"
+other_path = "KMC/kmc_core/kb_completer.cpp"
+
+[[entries]]
+rust = "ckmer_bin_completer_get_total"
+rust_path = "src/kmc_core.rs"
+other = "CKmerBinCompleter::GetTotal"
+other_path = "KMC/kmc_core/kb_completer.cpp"
+
+[[entries]]
+rust = "ckmer_bin_completer_store_uint"
+rust_path = "src/kmc_core.rs"
+other = "CKmerBinCompleter::store_uint"
+other_path = "KMC/kmc_core/kb_completer.cpp"
+
+[[entries]]
+rust = "ckmer_bin_completer_init_stage2"
+rust_path = "src/kmc_core.rs"
+other = "CKmerBinCompleter::InitStage2"
+other_path = "KMC/kmc_core/kb_completer.cpp"
+
+[[entries]]
+rust = "cwkmer_bin_completer_cwkmer_bin_completer"
+rust_path = "src/kmc_core.rs"
+other = "CWKmerBinCompleter::CWKmerBinCompleter"
+other_path = "KMC/kmc_core/kb_completer.cpp"
+
+[[entries]]
+rust = "cwkmer_bin_completer_init_stage2"
+rust_path = "src/kmc_core.rs"
+other = "CWKmerBinCompleter::InitStage2"
+other_path = "KMC/kmc_core/kb_completer.cpp"
+
+[[entries]]
+rust = "cwkmer_bin_completer_operator"
+rust_path = "src/kmc_core.rs"
+other = "CWKmerBinCompleter::operator()"
+other_path = "KMC/kmc_core/kb_completer.cpp"
+
+[[entries]]
+rust = "cwkmer_bin_completer_get_total"
+rust_path = "src/kmc_core.rs"
+other = "CWKmerBinCompleter::GetTotal"
+other_path = "KMC/kmc_core/kb_completer.cpp"
+
+[[entries]]
+rust = "ckmer_bin_collector_ckmer_bin_collector"
+rust_path = "src/kmc_core.rs"
+other = "CKmerBinCollector::CKmerBinCollector"
+other_path = "KMC/kmc_core/kb_collector.cpp"
+
+[[entries]]
+rust = "ckmer_bin_collector_put_extended_kmer"
+rust_path = "src/kmc_core.rs"
+other = "CKmerBinCollector::PutExtendedKmer"
+other_path = "KMC/kmc_core/kb_collector.cpp"
+
+[[entries]]
+rust = "ckmer_bin_collector_flush"
+rust_path = "src/kmc_core.rs"
+other = "CKmerBinCollector::Flush"
+other_path = "KMC/kmc_core/kb_collector.cpp"
+
+[[entries]]
+rust = "cbig_kmer_bin_reader_cbig_kmer_bin_reader"
+rust_path = "src/kmc_core.rs"
+other = "CBigKmerBinReader::CBigKmerBinReader"
+other_path = "KMC/kmc_core/bkb_reader.cpp"
+
+[[entries]]
+rust = "cbig_kmer_bin_reader_process_big_bin"
+rust_path = "src/kmc_core.rs"
+other = "CBigKmerBinReader::ProcessBigBin"
+other_path = "KMC/kmc_core/bkb_reader.cpp"
+
+[[entries]]
+rust = "cbig_kmer_bin_reader_destructor_cbig_kmer_bin_reader"
+rust_path = "src/kmc_core.rs"
+other = "CBigKmerBinReader::~CBigKmerBinReader"
+other_path = "KMC/kmc_core/bkb_reader.cpp"
+
+[[entries]]
+rust = "cwbig_kmer_bin_reader_cwbig_kmer_bin_reader"
+rust_path = "src/kmc_core.rs"
+other = "CWBigKmerBinReader::CWBigKmerBinReader"
+other_path = "KMC/kmc_core/bkb_reader.cpp"
+
+[[entries]]
+rust = "cwbig_kmer_bin_reader_operator"
+rust_path = "src/kmc_core.rs"
+other = "CWBigKmerBinReader::operator()"
+other_path = "KMC/kmc_core/bkb_reader.cpp"
+
+[[entries]]
+rust = "cmmer_cmmer"
+rust_path = "src/kmc_api.rs"
+other = "CMmer::CMmer"
+other_path = "KMC/kmc_api/mmer.cpp"
+
+[[entries]]
+rust = "ckmcfile_open_for_ra"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::OpenForRA"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_open_for_listing"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::OpenForListing"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_ckmcfile"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::CKMCFile"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_destructor_ckmcfile"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::~CKMCFile"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_open_asingle_file"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::OpenASingleFile"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_read_params_from_prefix_file_buf"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::ReadParamsFrom_prefix_file_buf"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_check_kmer"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::CheckKmer"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_check_kmer_1fb8c5b3"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::CheckKmer"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_eof"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::Eof"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_read_next_kmer"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::ReadNextKmer"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_read_next_kmer_88daf4e6"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::ReadNextKmer"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_reload_sufix_file_buf"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::Reload_sufix_file_buf"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_close"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::Close"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_restart_listing"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::RestartListing"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_set_min_count"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::SetMinCount"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_get_min_count"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::GetMinCount"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_set_max_count"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::SetMaxCount"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_get_max_count"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::GetMaxCount"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_get_both_strands"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::GetBothStrands"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_reset_min_max_counts"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::ResetMinMaxCounts"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_kmer_length"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::KmerLength"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_is_kmer"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::IsKmer"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_kmer_count"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::KmerCount"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_info_c766f25d"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::Info"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_info_6c4f9571"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::Info"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_get_counters_for_read"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::GetCountersForRead"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_count_for_kmer_kmc1"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::count_for_kmer_kmc1"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_count_for_kmer_kmc2"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::count_for_kmer_kmc2"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_get_counters_for_read_kmc1_both_strands"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::GetCountersForRead_kmc1_both_strands"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_get_counters_for_read_kmc1"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::GetCountersForRead_kmc1"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_get_super_kmers"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::GetSuperKmers"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_get_counters_for_read_kmc2_both_strands"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::GetCountersForRead_kmc2_both_strands"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_get_counters_for_read_kmc2"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::GetCountersForRead_kmc2"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "ckmcfile_binary_search"
+rust_path = "src/kmc_api.rs"
+other = "CKMCFile::BinarySearch"
+other_path = "KMC/kmc_api/kmc_file.cpp"
+
+[[entries]]
+rust = "cfastq_reader_cfastq_reader"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqReader::CFastqReader"
+other_path = "KMC/kmc_tools/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_destructor_cfastq_reader"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqReader::~CFastqReader"
+other_path = "KMC/kmc_tools/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_set_names"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqReader::SetNames"
+other_path = "KMC/kmc_tools/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_set_part_size"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqReader::SetPartSize"
+other_path = "KMC/kmc_tools/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_open_files"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqReader::OpenFiles"
+other_path = "KMC/kmc_tools/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_get_part"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqReader::GetPart"
+other_path = "KMC/kmc_tools/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_skip_next_eol"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqReader::SkipNextEOL"
+other_path = "KMC/kmc_tools/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_get_full_line_from_end"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqReader::GetFullLineFromEnd"
+other_path = "KMC/kmc_tools/fastq_reader.cpp"
+
+[[entries]]
+rust = "cfastq_reader_is_eof"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqReader::IsEof"
+other_path = "KMC/kmc_tools/fastq_reader.cpp"
+
+[[entries]]
+rust = "cwfastq_reader_cwfastq_reader"
+rust_path = "src/kmc_tools.rs"
+other = "CWFastqReader::CWFastqReader"
+other_path = "KMC/kmc_tools/fastq_reader.cpp"
+
+[[entries]]
+rust = "cwfastq_reader_destructor_cwfastq_reader"
+rust_path = "src/kmc_tools.rs"
+other = "CWFastqReader::~CWFastqReader"
+other_path = "KMC/kmc_tools/fastq_reader.cpp"
+
+[[entries]]
+rust = "cwfastq_reader_operator"
+rust_path = "src/kmc_tools.rs"
+other = "CWFastqReader::operator()"
+other_path = "KMC/kmc_tools/fastq_reader.cpp"
+
+[[entries]]
+rust = "cthread_watch_impl_lito_secs"
+rust_path = "src/kmc_tools.rs"
+other = "CThreadWatchImpl::LIToSecs"
+other_path = "KMC/kmc_tools/thread_watch.cpp"
+
+[[entries]]
+rust = "cthread_watch_impl_cthread_watch_impl"
+rust_path = "src/kmc_tools.rs"
+other = "CThreadWatchImpl::CThreadWatchImpl"
+other_path = "KMC/kmc_tools/thread_watch.cpp"
+
+[[entries]]
+rust = "cthread_watch_impl_start_timer"
+rust_path = "src/kmc_tools.rs"
+other = "CThreadWatchImpl::StartTimer"
+other_path = "KMC/kmc_tools/thread_watch.cpp"
+
+[[entries]]
+rust = "cthread_watch_impl_stop_timer"
+rust_path = "src/kmc_tools.rs"
+other = "CThreadWatchImpl::StopTimer"
+other_path = "KMC/kmc_tools/thread_watch.cpp"
+
+[[entries]]
+rust = "cthread_watch_impl_get_elapsed_time"
+rust_path = "src/kmc_tools.rs"
+other = "CThreadWatchImpl::GetElapsedTime"
+other_path = "KMC/kmc_tools/thread_watch.cpp"
+
+[[entries]]
+rust = "cthread_watch_cthread_watch"
+rust_path = "src/kmc_tools.rs"
+other = "CThreadWatch::CThreadWatch"
+other_path = "KMC/kmc_tools/thread_watch.cpp"
+
+[[entries]]
+rust = "cthread_watch_start_timer"
+rust_path = "src/kmc_tools.rs"
+other = "CThreadWatch::StartTimer"
+other_path = "KMC/kmc_tools/thread_watch.cpp"
+
+[[entries]]
+rust = "cthread_watch_stop_timer"
+rust_path = "src/kmc_tools.rs"
+other = "CThreadWatch::StopTimer"
+other_path = "KMC/kmc_tools/thread_watch.cpp"
+
+[[entries]]
+rust = "cthread_watch_get_elapsed_time"
+rust_path = "src/kmc_tools.rs"
+other = "CThreadWatch::GetElapsedTime"
+other_path = "KMC/kmc_tools/thread_watch.cpp"
+
+[[entries]]
+rust = "cthread_watch_destructor_cthread_watch"
+rust_path = "src/kmc_tools.rs"
+other = "CThreadWatch::~CThreadWatch"
+other_path = "KMC/kmc_tools/thread_watch.cpp"
+
+[[entries]]
+rust = "cthread_watch_cthread_watch_3b02c36e"
+rust_path = "src/kmc_tools.rs"
+other = "CThreadWatch::CThreadWatch"
+other_path = "KMC/kmc_tools/thread_watch.cpp"
+
+[[entries]]
+rust = "cthread_watch_start_timer_bb5ee708"
+rust_path = "src/kmc_tools.rs"
+other = "CThreadWatch::StartTimer"
+other_path = "KMC/kmc_tools/thread_watch.cpp"
+
+[[entries]]
+rust = "cthread_watch_stop_timer_6ac8156b"
+rust_path = "src/kmc_tools.rs"
+other = "CThreadWatch::StopTimer"
+other_path = "KMC/kmc_tools/thread_watch.cpp"
+
+[[entries]]
+rust = "cthread_watch_get_elapsed_time_b3a9d551"
+rust_path = "src/kmc_tools.rs"
+other = "CThreadWatch::GetElapsedTime"
+other_path = "KMC/kmc_tools/thread_watch.cpp"
+
+[[entries]]
+rust = "cfastq_writer_cfastq_writer"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqWriter::CFastqWriter"
+other_path = "KMC/kmc_tools/fastq_writer.cpp"
+
+[[entries]]
+rust = "cfastq_writer_process"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqWriter::Process"
+other_path = "KMC/kmc_tools/fastq_writer.cpp"
+
+[[entries]]
+rust = "cwfastq_writer_cwfastq_writer"
+rust_path = "src/kmc_tools.rs"
+other = "CWFastqWriter::CWFastqWriter"
+other_path = "KMC/kmc_tools/fastq_writer.cpp"
+
+[[entries]]
+rust = "cwfastq_writer_operator"
+rust_path = "src/kmc_tools.rs"
+other = "CWFastqWriter::operator()"
+other_path = "KMC/kmc_tools/fastq_writer.cpp"
+
+[[entries]]
+rust = "ckmer_file_header_ckmer_file_header"
+rust_path = "src/kmc_tools.rs"
+other = "CKmerFileHeader::CKmerFileHeader"
+other_path = "KMC/kmc_tools/kmer_file_header.cpp"
+
+[[entries]]
+rust = "ckmer_file_header_is_kff_file"
+rust_path = "src/kmc_tools.rs"
+other = "CKmerFileHeader::is_kff_file"
+other_path = "KMC/kmc_tools/kmer_file_header.cpp"
+
+[[entries]]
+rust = "ckmer_file_header_read_from_kff_file"
+rust_path = "src/kmc_tools.rs"
+other = "CKmerFileHeader::read_from_kff_file"
+other_path = "KMC/kmc_tools/kmer_file_header.cpp"
+
+[[entries]]
+rust = "cparser_cparser"
+rust_path = "src/kmc_tools.rs"
+other = "CParser::CParser"
+other_path = "KMC/kmc_tools/parser.cpp"
+
+[[entries]]
+rust = "cparser_parse_inputs"
+rust_path = "src/kmc_tools.rs"
+other = "CParser::ParseInputs"
+other_path = "KMC/kmc_tools/parser.cpp"
+
+[[entries]]
+rust = "cparser_parse_output"
+rust_path = "src/kmc_tools.rs"
+other = "CParser::ParseOutput"
+other_path = "KMC/kmc_tools/parser.cpp"
+
+[[entries]]
+rust = "cparser_parse_input_line"
+rust_path = "src/kmc_tools.rs"
+other = "CParser::parseInputLine"
+other_path = "KMC/kmc_tools/parser.cpp"
+
+[[entries]]
+rust = "cparser_parse_output_line"
+rust_path = "src/kmc_tools.rs"
+other = "CParser::parseOutputLine"
+other_path = "KMC/kmc_tools/parser.cpp"
+
+[[entries]]
+rust = "cparser_parse_otuput_params_line"
+rust_path = "src/kmc_tools.rs"
+other = "CParser::parseOtuputParamsLine"
+other_path = "KMC/kmc_tools/parser.cpp"
+
+[[entries]]
+rust = "cparser_next_line"
+rust_path = "src/kmc_tools.rs"
+other = "CParser::nextLine"
+other_path = "KMC/kmc_tools/parser.cpp"
+
+[[entries]]
+rust = "ctokenizer_ctokenizer"
+rust_path = "src/kmc_tools.rs"
+other = "CTokenizer::CTokenizer"
+other_path = "KMC/kmc_tools/tokenizer.cpp"
+
+[[entries]]
+rust = "ctokenizer_get_keywords"
+rust_path = "src/kmc_tools.rs"
+other = "CTokenizer::GetKeywords"
+other_path = "KMC/kmc_tools/tokenizer.cpp"
+
+[[entries]]
+rust = "ctokenizer_tokenize"
+rust_path = "src/kmc_tools.rs"
+other = "CTokenizer::Tokenize"
+other_path = "KMC/kmc_tools/tokenizer.cpp"
+
+[[entries]]
+rust = "ctokenizer_left_trim_string"
+rust_path = "src/kmc_tools.rs"
+other = "CTokenizer::leftTrimString"
+other_path = "KMC/kmc_tools/tokenizer.cpp"
+
+[[entries]]
+rust = "cparameters_parser_replace_zero"
+rust_path = "src/kmc_tools.rs"
+other = "CParametersParser::replace_zero"
+other_path = "KMC/kmc_tools/parameters_parser.cpp"
+
+[[entries]]
+rust = "cparameters_parser_parse_int_or_float"
+rust_path = "src/kmc_tools.rs"
+other = "CParametersParser::parse_int_or_float"
+other_path = "KMC/kmc_tools/parameters_parser.cpp"
+
+[[entries]]
+rust = "cparameters_parser_parse_global_params"
+rust_path = "src/kmc_tools.rs"
+other = "CParametersParser::parse_global_params"
+other_path = "KMC/kmc_tools/parameters_parser.cpp"
+
+[[entries]]
+rust = "cparameters_parser_read_input_fastq_desc"
+rust_path = "src/kmc_tools.rs"
+other = "CParametersParser::read_input_fastq_desc"
+other_path = "KMC/kmc_tools/parameters_parser.cpp"
+
+[[entries]]
+rust = "cparameters_parser_read_output_fastq_desc"
+rust_path = "src/kmc_tools.rs"
+other = "CParametersParser::read_output_fastq_desc"
+other_path = "KMC/kmc_tools/parameters_parser.cpp"
+
+[[entries]]
+rust = "cparameters_parser_read_filter_params"
+rust_path = "src/kmc_tools.rs"
+other = "CParametersParser::read_filter_params"
+other_path = "KMC/kmc_tools/parameters_parser.cpp"
+
+[[entries]]
+rust = "cparameters_parser_read_check_params"
+rust_path = "src/kmc_tools.rs"
+other = "CParametersParser::read_check_params"
+other_path = "KMC/kmc_tools/parameters_parser.cpp"
+
+[[entries]]
+rust = "cparameters_parser_read_input_desc"
+rust_path = "src/kmc_tools.rs"
+other = "CParametersParser::read_input_desc"
+other_path = "KMC/kmc_tools/parameters_parser.cpp"
+
+[[entries]]
+rust = "cparameters_parser_read_output_for_transform"
+rust_path = "src/kmc_tools.rs"
+other = "CParametersParser::read_output_for_transform"
+other_path = "KMC/kmc_tools/parameters_parser.cpp"
+
+[[entries]]
+rust = "cparameters_parser_read_output_desc_for_simple"
+rust_path = "src/kmc_tools.rs"
+other = "CParametersParser::read_output_desc_for_simple"
+other_path = "KMC/kmc_tools/parameters_parser.cpp"
+
+[[entries]]
+rust = "cparameters_parser_usage"
+rust_path = "src/kmc_tools.rs"
+other = "CParametersParser::Usage"
+other_path = "KMC/kmc_tools/parameters_parser.cpp"
+
+[[entries]]
+rust = "cparameters_parser_cparameters_parser"
+rust_path = "src/kmc_tools.rs"
+other = "CParametersParser::CParametersParser"
+other_path = "KMC/kmc_tools/parameters_parser.cpp"
+
+[[entries]]
+rust = "cparameters_parser_parse"
+rust_path = "src/kmc_tools.rs"
+other = "CParametersParser::Parse"
+other_path = "KMC/kmc_tools/parameters_parser.cpp"
+
+[[entries]]
+rust = "cparameters_parser_get_min_cutoff_min"
+rust_path = "src/kmc_tools.rs"
+other = "CParametersParser::get_min_cutoff_min"
+other_path = "KMC/kmc_tools/parameters_parser.cpp"
+
+[[entries]]
+rust = "cparameters_parser_get_max_cutoff_max"
+rust_path = "src/kmc_tools.rs"
+other = "CParametersParser::get_max_cutoff_max"
+other_path = "KMC/kmc_tools/parameters_parser.cpp"
+
+[[entries]]
+rust = "cparameters_parser_get_max_counter_max"
+rust_path = "src/kmc_tools.rs"
+other = "CParametersParser::get_max_counter_max"
+other_path = "KMC/kmc_tools/parameters_parser.cpp"
+
+[[entries]]
+rust = "cparameters_parser_validate_input_dbs"
+rust_path = "src/kmc_tools.rs"
+other = "CParametersParser::validate_input_dbs"
+other_path = "KMC/kmc_tools/parameters_parser.cpp"
+
+[[entries]]
+rust = "cparameters_parser_set_threads"
+rust_path = "src/kmc_tools.rs"
+other = "CParametersParser::SetThreads"
+other_path = "KMC/kmc_tools/parameters_parser.cpp"
+
+[[entries]]
+rust = "cfastq_filter_cfastq_filter"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqFilter::CFastqFilter"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "cwfastq_filter_cwfastq_filter"
+rust_path = "src/kmc_tools.rs"
+other = "CWFastqFilter::CWFastqFilter"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "cfastq_filter_process"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqFilter::Process"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "cwfastq_filter_operator"
+rust_path = "src/kmc_tools.rs"
+other = "CWFastqFilter::operator()"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "cfastq_filter_filter_read"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqFilter::FilterRead"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "cfastq_filter_filter_read_trim"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqFilter::FilterReadTrim"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "cfastq_filter_hard_mask"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqFilter::HardMask"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "cfastq_filter_next_seq_fasta"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqFilter::NextSeqFasta"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "cfastq_filter_next_seq_fastq"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqFilter::NextSeqFastq"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "cfastq_filter_process_impl"
+rust_path = "src/kmc_tools.rs"
+other = "CFastqFilter::ProcessImpl"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "fastq_to_fastq_helper_165e06af"
+rust_path = "src/kmc_tools.rs"
+other = "FastqToFastqHelper"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "get_req_size"
+rust_path = "src/kmc_tools.rs"
+other = "GetReqSize"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "send_to_out_buf"
+rust_path = "src/kmc_tools.rs"
+other = "SendToOutBuf"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "next_seq"
+rust_path = "src/kmc_tools.rs"
+other = "NextSeq"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "filter_read"
+rust_path = "src/kmc_tools.rs"
+other = "FilterRead"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "fastq_to_fasta_helper_cf75665e"
+rust_path = "src/kmc_tools.rs"
+other = "FastqToFastaHelper"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "get_req_size_cbc867d2"
+rust_path = "src/kmc_tools.rs"
+other = "GetReqSize"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "send_to_out_buf_6824673c"
+rust_path = "src/kmc_tools.rs"
+other = "SendToOutBuf"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "next_seq_74135cbb"
+rust_path = "src/kmc_tools.rs"
+other = "NextSeq"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "filter_read_d88737de"
+rust_path = "src/kmc_tools.rs"
+other = "FilterRead"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "fasta_to_fasta_helper_0a2775a6"
+rust_path = "src/kmc_tools.rs"
+other = "FastaToFastaHelper"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "get_req_size_bb897d00"
+rust_path = "src/kmc_tools.rs"
+other = "GetReqSize"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "send_to_out_buf_85e06033"
+rust_path = "src/kmc_tools.rs"
+other = "SendToOutBuf"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "next_seq_7eb828c5"
+rust_path = "src/kmc_tools.rs"
+other = "NextSeq"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "filter_read_4fcbe21b"
+rust_path = "src/kmc_tools.rs"
+other = "FilterRead"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "trim_fastq_to_fastq_helper_5c17cab1"
+rust_path = "src/kmc_tools.rs"
+other = "TrimFastqToFastqHelper"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "get_req_size_5c1b02ae"
+rust_path = "src/kmc_tools.rs"
+other = "GetReqSize"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "send_to_out_buf_6bbcb823"
+rust_path = "src/kmc_tools.rs"
+other = "SendToOutBuf"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "next_seq_0a4133d7"
+rust_path = "src/kmc_tools.rs"
+other = "NextSeq"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "filter_read_b9f03d38"
+rust_path = "src/kmc_tools.rs"
+other = "FilterRead"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "trim_fastq_to_fasta_helper_9f8c90a1"
+rust_path = "src/kmc_tools.rs"
+other = "TrimFastqToFastaHelper"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "get_req_size_20d77d5b"
+rust_path = "src/kmc_tools.rs"
+other = "GetReqSize"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "send_to_out_buf_dc59c274"
+rust_path = "src/kmc_tools.rs"
+other = "SendToOutBuf"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "next_seq_aed5782c"
+rust_path = "src/kmc_tools.rs"
+other = "NextSeq"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "filter_read_698edbda"
+rust_path = "src/kmc_tools.rs"
+other = "FilterRead"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "trim_fasta_to_fasta_helper_3b2db6e0"
+rust_path = "src/kmc_tools.rs"
+other = "TrimFastaToFastaHelper"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "get_req_size_64797e9c"
+rust_path = "src/kmc_tools.rs"
+other = "GetReqSize"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "send_to_out_buf_7504d90d"
+rust_path = "src/kmc_tools.rs"
+other = "SendToOutBuf"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "next_seq_a1197dfa"
+rust_path = "src/kmc_tools.rs"
+other = "NextSeq"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "filter_read_6390e730"
+rust_path = "src/kmc_tools.rs"
+other = "FilterRead"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "hard_mask_fastq_to_fastq_helper_29cf30ad"
+rust_path = "src/kmc_tools.rs"
+other = "HardMaskFastqToFastqHelper"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "get_req_size_2e5c77eb"
+rust_path = "src/kmc_tools.rs"
+other = "GetReqSize"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "send_to_out_buf_65c8109b"
+rust_path = "src/kmc_tools.rs"
+other = "SendToOutBuf"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "next_seq_eee0eb3c"
+rust_path = "src/kmc_tools.rs"
+other = "NextSeq"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "filter_read_e8c2ca24"
+rust_path = "src/kmc_tools.rs"
+other = "FilterRead"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "hard_mask_fastq_to_fasta_helper_837524e9"
+rust_path = "src/kmc_tools.rs"
+other = "HardMaskFastqToFastaHelper"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "get_req_size_03508d83"
+rust_path = "src/kmc_tools.rs"
+other = "GetReqSize"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "send_to_out_buf_491ab386"
+rust_path = "src/kmc_tools.rs"
+other = "SendToOutBuf"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "next_seq_f469171f"
+rust_path = "src/kmc_tools.rs"
+other = "NextSeq"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "filter_read_2d899040"
+rust_path = "src/kmc_tools.rs"
+other = "FilterRead"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "hard_mask_fasta_to_fasta_helper_b6edfeb4"
+rust_path = "src/kmc_tools.rs"
+other = "HardMaskFastaToFastaHelper"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "get_req_size_9cf944ba"
+rust_path = "src/kmc_tools.rs"
+other = "GetReqSize"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "send_to_out_buf_c8e59f27"
+rust_path = "src/kmc_tools.rs"
+other = "SendToOutBuf"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "next_seq_452029c0"
+rust_path = "src/kmc_tools.rs"
+other = "NextSeq"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "filter_read_8a864bcf"
+rust_path = "src/kmc_tools.rs"
+other = "FilterRead"
+other_path = "KMC/kmc_tools/fastq_filter.cpp"
+
+[[entries]]
+rust = "ckffinfo_reader_read_var_name"
+rust_path = "src/kmc_tools.rs"
+other = "CKFFInfoReader::ReadVarName"
+other_path = "KMC/kmc_tools/kff_info_reader.cpp"
+
+[[entries]]
+rust = "ckffinfo_reader_ckffinfo_reader"
+rust_path = "src/kmc_tools.rs"
+other = "CKFFInfoReader::CKFFInfoReader"
+other_path = "KMC/kmc_tools/kff_info_reader.cpp"
+
+[[entries]]
+rust = "ckffinfo_reader_read_variable_section"
+rust_path = "src/kmc_tools.rs"
+other = "CKFFInfoReader::ReadVariableSection"
+other_path = "KMC/kmc_tools/kff_info_reader.cpp"
+
+[[entries]]
+rust = "ckffinfo_reader_read_raw_section"
+rust_path = "src/kmc_tools.rs"
+other = "CKFFInfoReader::ReadRawSection"
+other_path = "KMC/kmc_tools/kff_info_reader.cpp"
+
+[[entries]]
+rust = "ckffinfo_reader_read_minimizer_section"
+rust_path = "src/kmc_tools.rs"
+other = "CKFFInfoReader::ReadMinimizerSection"
+other_path = "KMC/kmc_tools/kff_info_reader.cpp"
+
+[[entries]]
+rust = "ckffinfo_reader_destructor_ckffinfo_reader"
+rust_path = "src/kmc_tools.rs"
+other = "CKFFInfoReader::~CKFFInfoReader"
+other_path = "KMC/kmc_tools/kff_info_reader.cpp"
+
+[[entries]]
+rust = "process_transform_oper"
+rust_path = "src/kmc_tools.rs"
+other = "ProcessTransformOper"
+other_path = "KMC/kmc_tools/kmc_tools.cpp"
+
+[[entries]]
+rust = "info"
+rust_path = "src/kmc_tools.rs"
+other = "info"
+other_path = "KMC/kmc_tools/kmc_tools.cpp"
+
+[[entries]]
+rust = "filter"
+rust_path = "src/kmc_tools.rs"
+other = "filter"
+other_path = "KMC/kmc_tools/kmc_tools.cpp"
+
+[[entries]]
+rust = "simple_set"
+rust_path = "src/kmc_tools.rs"
+other = "simple_set"
+other_path = "KMC/kmc_tools/kmc_tools.cpp"
+
+[[entries]]
+rust = "complex"
+rust_path = "src/kmc_tools.rs"
+other = "complex"
+other_path = "KMC/kmc_tools/kmc_tools.cpp"
+
+[[entries]]
+rust = "check"
+rust_path = "src/kmc_tools.rs"
+other = "check"
+other_path = "KMC/kmc_tools/kmc_tools.cpp"
+
+[[entries]]
+rust = "transform"
+rust_path = "src/kmc_tools.rs"
+other = "transform"
+other_path = "KMC/kmc_tools/kmc_tools.cpp"
+
+[[entries]]
+rust = "ctools_fe61baa0"
+rust_path = "src/kmc_tools.rs"
+other = "CTools"
+other_path = "KMC/kmc_tools/kmc_tools.cpp"
+
+[[entries]]
+rust = "process"
+rust_path = "src/kmc_tools.rs"
+other = "Process"
+other_path = "KMC/kmc_tools/kmc_tools.cpp"
+
+[[entries]]
+rust = "capplication_e0bab320"
+rust_path = "src/kmc_tools.rs"
+other = "CApplication"
+other_path = "KMC/kmc_tools/kmc_tools.cpp"
+
+[[entries]]
+rust = "destructor_capplication"
+rust_path = "src/kmc_tools.rs"
+other = "~CApplication"
+other_path = "KMC/kmc_tools/kmc_tools.cpp"
+
+[[entries]]
+rust = "process_1004c22d"
+rust_path = "src/kmc_tools.rs"
+other = "Process"
+other_path = "KMC/kmc_tools/kmc_tools.cpp"
+
+[[entries]]
+rust = "process_a3798a96"
+rust_path = "src/kmc_tools.rs"
+other = "Process"
+other_path = "KMC/kmc_tools/kmc_tools.cpp"
+
+[[entries]]
+rust = "capplication_2aea5b41"
+rust_path = "src/kmc_tools.rs"
+other = "CApplication"
+other_path = "KMC/kmc_tools/kmc_tools.cpp"
+
+[[entries]]
+rust = "help_or_version"
+rust_path = "src/kmc_tools.rs"
+other = "help_or_version"
+other_path = "KMC/kmc_tools/kmc_tools.cpp"
+
+[[entries]]
+rust = "main"
+rust_path = "src/kmc_tools.rs"
+other = "main"
+other_path = "KMC/kmc_tools/kmc_tools.cpp"
+
+[[entries]]
+rust = "cpercent_progress_register_item"
+rust_path = "src/kmc_tools.rs"
+other = "CPercentProgress::RegisterItem"
+other_path = "KMC/kmc_tools/percent_progress.cpp"
+
+[[entries]]
+rust = "cpercent_progress_register_item_06a9e63d"
+rust_path = "src/kmc_tools.rs"
+other = "CPercentProgress::RegisterItem"
+other_path = "KMC/kmc_tools/percent_progress.cpp"
+
+[[entries]]
+rust = "cpercent_progress_update_item"
+rust_path = "src/kmc_tools.rs"
+other = "CPercentProgress::UpdateItem"
+other_path = "KMC/kmc_tools/percent_progress.cpp"
+
+[[entries]]
+rust = "cpercent_progress_update_item_d6753dff"
+rust_path = "src/kmc_tools.rs"
+other = "CPercentProgress::UpdateItem"
+other_path = "KMC/kmc_tools/percent_progress.cpp"
+
+[[entries]]
+rust = "cpercent_progress_complete"
+rust_path = "src/kmc_tools.rs"
+other = "CPercentProgress::Complete"
+other_path = "KMC/kmc_tools/percent_progress.cpp"
+
+[[entries]]
+rust = "cpercent_progress_display"
+rust_path = "src/kmc_tools.rs"
+other = "CPercentProgress::display"
+other_path = "KMC/kmc_tools/percent_progress.cpp"
+
+[[entries]]
+rust = "cpercent_progress_cdisplay_item_cdisplay_item"
+rust_path = "src/kmc_tools.rs"
+other = "CPercentProgress::CDisplayItem::CDisplayItem"
+other_path = "KMC/kmc_tools/percent_progress.cpp"
+
+[[entries]]
+rust = "usage"
+rust_path = "src/kmc_cli.rs"
+other = "usage"
+other_path = "KMC/kmc_CLI/kmc.cpp"
+
+[[entries]]
+rust = "help_or_version"
+rust_path = "src/kmc_cli.rs"
+other = "help_or_version"
+other_path = "KMC/kmc_CLI/kmc.cpp"
+
+[[entries]]
+rust = "can_create_file"
+rust_path = "src/kmc_cli.rs"
+other = "CanCreateFile"
+other_path = "KMC/kmc_CLI/kmc.cpp"
+
+[[entries]]
+rust = "can_create_file_in_path"
+rust_path = "src/kmc_cli.rs"
+other = "CanCreateFileInPath"
+other_path = "KMC/kmc_CLI/kmc.cpp"
+
+[[entries]]
+rust = "parse_parameters"
+rust_path = "src/kmc_cli.rs"
+other = "parse_parameters"
+other_path = "KMC/kmc_CLI/kmc.cpp"
+
+[[entries]]
+rust = "save_estimated_histogram"
+rust_path = "src/kmc_cli.rs"
+other = "save_estimated_histogram"
+other_path = "KMC/kmc_CLI/kmc.cpp"
+
+[[entries]]
+rust = "save_stats_in_json_file"
+rust_path = "src/kmc_cli.rs"
+other = "save_stats_in_json_file"
+other_path = "KMC/kmc_CLI/kmc.cpp"
+
+[[entries]]
+rust = "print_summary"
+rust_path = "src/kmc_cli.rs"
+other = "print_summary"
+other_path = "KMC/kmc_CLI/kmc.cpp"
+
+[[entries]]
+rust = "main"
+rust_path = "src/kmc_cli.rs"
+other = "main"
+other_path = "KMC/kmc_CLI/kmc.cpp"
+
+[[entries]]
+rust = "help_or_version"
+rust_path = "src/kmc_dump.rs"
+other = "help_or_version"
+other_path = "KMC/kmc_dump/kmc_dump.cpp"
+
+[[entries]]
+rust = "main"
+rust_path = "src/kmc_dump.rs"
+other = "main"
+other_path = "KMC/kmc_dump/kmc_dump.cpp"
+
+[[entries]]
+rust = "print_info"
+rust_path = "src/kmc_dump.rs"
+other = "print_info"
+other_path = "KMC/kmc_dump/kmc_dump.cpp"
+
+[[entries]]
+rust = "help_or_version"
+rust_path = "src/kmc_dump_sample.rs"
+other = "help_or_version"
+other_path = "KMC/kmc_dump_sample/kmc_dump_sample.cpp"
+
+[[entries]]
+rust = "main"
+rust_path = "src/kmc_dump_sample.rs"
+other = "main"
+other_path = "KMC/kmc_dump_sample/kmc_dump_sample.cpp"
+
+[[entries]]
+rust = "print_info"
+rust_path = "src/kmc_dump_sample.rs"
+other = "print_info"
+other_path = "KMC/kmc_dump_sample/kmc_dump_sample.cpp"
+
+[[entries]]
+rust = "pybind11_module"
+rust_path = "src/py_kmc_api.rs"
+other = "PYBIND11_MODULE"
+other_path = "KMC/py_kmc_api/py_kmc_api.cpp"
+
+[[entries]]
+rust = "rol1"
+rust_path = "src/nthash.rs"
+other = "rol1"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "rolx"
+rust_path = "src/nthash.rs"
+other = "rolx"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ror1"
+rust_path = "src/nthash.rs"
+other = "ror1"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "rol31"
+rust_path = "src/nthash.rs"
+other = "rol31"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "rol33"
+rust_path = "src/nthash.rs"
+other = "rol33"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "swapbits033"
+rust_path = "src/nthash.rs"
+other = "swapbits033"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "swapbits3263"
+rust_path = "src/nthash.rs"
+other = "swapbits3263"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "swapxbits033"
+rust_path = "src/nthash.rs"
+other = "swapxbits033"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntf64"
+rust_path = "src/nthash.rs"
+other = "NTF64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntr64"
+rust_path = "src/nthash.rs"
+other = "NTR64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntf64_5e26dc65"
+rust_path = "src/nthash.rs"
+other = "NTF64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntr64_a09f6fc6"
+rust_path = "src/nthash.rs"
+other = "NTR64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntc64"
+rust_path = "src/nthash.rs"
+other = "NTC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntc64_11f7b5f3"
+rust_path = "src/nthash.rs"
+other = "NTC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntc64_8c067bd0"
+rust_path = "src/nthash.rs"
+other = "NTC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntf64_l"
+rust_path = "src/nthash.rs"
+other = "NTF64L"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntr64_l"
+rust_path = "src/nthash.rs"
+other = "NTR64L"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntc64_l"
+rust_path = "src/nthash.rs"
+other = "NTC64L"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntf64_5a81c8dd"
+rust_path = "src/nthash.rs"
+other = "NTF64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntc64_0cf7cab2"
+rust_path = "src/nthash.rs"
+other = "NTC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntm64"
+rust_path = "src/nthash.rs"
+other = "NTM64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "nte64"
+rust_path = "src/nthash.rs"
+other = "NTE64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntm64_9012f426"
+rust_path = "src/nthash.rs"
+other = "NTM64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntmc64"
+rust_path = "src/nthash.rs"
+other = "NTMC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntmc64_aa8163b8"
+rust_path = "src/nthash.rs"
+other = "NTMC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntmc64_845f1c85"
+rust_path = "src/nthash.rs"
+other = "NTMC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntc64_4fc20c93"
+rust_path = "src/nthash.rs"
+other = "NTC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntmc64_e2c408f2"
+rust_path = "src/nthash.rs"
+other = "NTMC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntc64_d66ec8a1"
+rust_path = "src/nthash.rs"
+other = "NTC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntmc64_14105543"
+rust_path = "src/nthash.rs"
+other = "NTMC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntmc64_b84772b9"
+rust_path = "src/nthash.rs"
+other = "NTMC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntmc64_e0204be9"
+rust_path = "src/nthash.rs"
+other = "NTMC64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "mask_hash"
+rust_path = "src/nthash.rs"
+other = "maskHash"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "nts64"
+rust_path = "src/nthash.rs"
+other = "NTS64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "nts64_9d87464f"
+rust_path = "src/nthash.rs"
+other = "NTS64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntms64"
+rust_path = "src/nthash.rs"
+other = "NTMS64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntms64_899053a8"
+rust_path = "src/nthash.rs"
+other = "NTMS64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntmsm64"
+rust_path = "src/nthash.rs"
+other = "NTMSM64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"
+
+[[entries]]
+rust = "ntmsm64_08d25c67"
+rust_path = "src/nthash.rs"
+other = "NTMSM64"
+other_path = "KMC/kmc_core/libs/ntHash/ntHash.hpp"

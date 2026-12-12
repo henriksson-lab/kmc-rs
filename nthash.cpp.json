@@ -1,0 +1,6926 @@
+{
+  "schema_version": 3,
+  "language": "cpp",
+  "source_file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+  "source_hash": "fc152290f9b27aba",
+  "functions": [
+    {
+      "name": "rol1",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 350,
+        "line_end": 352,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 23239,
+        "byte_end": 23314
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "v",
+            "ty": {
+              "text": "uint64_t"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 2,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 1,
+        "outputs": 1,
+        "branches": 0,
+        "loops": 0,
+        "max_loop_nesting": 0,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 0,
+        "calls_unique": 0,
+        "calls_total": 0,
+        "cyclomatic": 1,
+        "cognitive": 0,
+        "halstead": {
+          "n1": 3,
+          "n2": 4,
+          "big_n1": 3,
+          "big_n2": 6,
+          "volume": 25.26619429851844,
+          "difficulty": 2.25
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            23297,
+            23298
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 63,
+          "text": "63",
+          "span": [
+            23308,
+            23310
+          ]
+        }
+      ],
+      "calls": [],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "rolx",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 355,
+        "line_end": 357,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 23353,
+        "byte_end": 23452
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "v",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "x",
+            "ty": {
+              "text": "unsigned"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 2,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 2,
+        "outputs": 1,
+        "branches": 0,
+        "loops": 0,
+        "max_loop_nesting": 0,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 0,
+        "calls_unique": 0,
+        "calls_total": 0,
+        "cyclomatic": 1,
+        "cognitive": 0,
+        "halstead": {
+          "n1": 4,
+          "n2": 4,
+          "big_n1": 4,
+          "big_n2": 8,
+          "volume": 36.0,
+          "difficulty": 4.0
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 64,
+          "text": "64",
+          "span": [
+            23441,
+            23443
+          ]
+        }
+      ],
+      "calls": [],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "ror1",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 360,
+        "line_end": 362,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 23495,
+        "byte_end": 23570
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "v",
+            "ty": {
+              "text": "uint64_t"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 2,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 1,
+        "outputs": 1,
+        "branches": 0,
+        "loops": 0,
+        "max_loop_nesting": 0,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 0,
+        "calls_unique": 0,
+        "calls_total": 0,
+        "cyclomatic": 1,
+        "cognitive": 0,
+        "halstead": {
+          "n1": 3,
+          "n2": 4,
+          "big_n1": 3,
+          "big_n2": 6,
+          "volume": 25.26619429851844,
+          "difficulty": 2.25
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            23553,
+            23554
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 63,
+          "text": "63",
+          "span": [
+            23564,
+            23566
+          ]
+        }
+      ],
+      "calls": [],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "rol31",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 365,
+        "line_end": 368,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 23631,
+        "byte_end": 23751
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "v",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "s",
+            "ty": {
+              "text": "unsigned"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 3,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 2,
+        "outputs": 1,
+        "branches": 0,
+        "loops": 0,
+        "max_loop_nesting": 0,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 0,
+        "calls_unique": 0,
+        "calls_total": 0,
+        "cyclomatic": 1,
+        "cognitive": 0,
+        "halstead": {
+          "n1": 6,
+          "n2": 5,
+          "big_n1": 6,
+          "big_n2": 11,
+          "volume": 58.81033751683405,
+          "difficulty": 6.6000000000000005
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 31,
+          "text": "31",
+          "span": [
+            23692,
+            23694
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 31,
+          "text": "31",
+          "span": [
+            23726,
+            23728
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 2147483647,
+          "text": "0x7FFFFFFF",
+          "span": [
+            23738,
+            23748
+          ]
+        }
+      ],
+      "calls": [],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "rol33",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 371,
+        "line_end": 374,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 23813,
+        "byte_end": 23934
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "v",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "s",
+            "ty": {
+              "text": "unsigned"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 3,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 2,
+        "outputs": 1,
+        "branches": 0,
+        "loops": 0,
+        "max_loop_nesting": 0,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 0,
+        "calls_unique": 0,
+        "calls_total": 0,
+        "cyclomatic": 1,
+        "cognitive": 0,
+        "halstead": {
+          "n1": 6,
+          "n2": 5,
+          "big_n1": 6,
+          "big_n2": 11,
+          "volume": 58.81033751683405,
+          "difficulty": 6.6000000000000005
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 33,
+          "text": "33",
+          "span": [
+            23874,
+            23876
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 33,
+          "text": "33",
+          "span": [
+            23908,
+            23910
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 8589934591,
+          "text": "0x1FFFFFFFF",
+          "span": [
+            23920,
+            23931
+          ]
+        }
+      ],
+      "calls": [],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "swapbits033",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 377,
+        "line_end": 380,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 23969,
+        "byte_end": 24088
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "v",
+            "ty": {
+              "text": "uint64_t"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 3,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 1,
+        "outputs": 1,
+        "branches": 0,
+        "loops": 0,
+        "max_loop_nesting": 0,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 0,
+        "calls_unique": 0,
+        "calls_total": 0,
+        "cyclomatic": 1,
+        "cognitive": 0,
+        "halstead": {
+          "n1": 6,
+          "n2": 5,
+          "big_n1": 6,
+          "big_n2": 11,
+          "volume": 58.81033751683405,
+          "difficulty": 6.6000000000000005
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 33,
+          "text": "33",
+          "span": [
+            24045,
+            24047
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            24052,
+            24053
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 33,
+          "text": "33",
+          "span": [
+            24081,
+            24083
+          ]
+        }
+      ],
+      "calls": [],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "swapbits3263",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 383,
+        "line_end": 386,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 24124,
+        "byte_end": 24260
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "v",
+            "ty": {
+              "text": "uint64_t"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 3,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 1,
+        "outputs": 1,
+        "branches": 0,
+        "loops": 0,
+        "max_loop_nesting": 0,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 0,
+        "calls_unique": 0,
+        "calls_total": 0,
+        "cyclomatic": 1,
+        "cognitive": 0,
+        "halstead": {
+          "n1": 8,
+          "n2": 6,
+          "big_n1": 8,
+          "big_n2": 13,
+          "volume": 79.9544533632097,
+          "difficulty": 8.666666666666666
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 32,
+          "text": "32",
+          "span": [
+            24197,
+            24199
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 63,
+          "text": "63",
+          "span": [
+            24209,
+            24211
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            24216,
+            24217
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 32,
+          "text": "32",
+          "span": [
+            24241,
+            24243
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 63,
+          "text": "63",
+          "span": [
+            24253,
+            24255
+          ]
+        }
+      ],
+      "calls": [],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "swapxbits033",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 388,
+        "line_end": 391,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 24262,
+        "byte_end": 24451
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "v",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "x",
+            "ty": {
+              "text": "unsigned"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 3,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 2,
+        "outputs": 1,
+        "branches": 0,
+        "loops": 0,
+        "max_loop_nesting": 0,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 0,
+        "calls_unique": 1,
+        "calls_total": 1,
+        "cyclomatic": 1,
+        "cognitive": 0,
+        "halstead": {
+          "n1": 8,
+          "n2": 8,
+          "big_n1": 8,
+          "big_n2": 15,
+          "volume": 92.0,
+          "difficulty": 7.5
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 33,
+          "text": "33",
+          "span": [
+            24357,
+            24359
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 64,
+          "text": "64",
+          "span": [
+            24408,
+            24410
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 33,
+          "text": "33",
+          "span": [
+            24444,
+            24446
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "(std::numeric_limits<uint64_t>::max)",
+          "count": 1,
+          "span": [
+            24365,
+            24403
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "(std::numeric_limits<uint64_t>::max)",
+          "span": [
+            24365,
+            24403
+          ],
+          "args": []
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTF64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 394,
+        "line_end": 416,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 24519,
+        "byte_end": 25643
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "kmerSeq",
+            "ty": {
+              "text": "char"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 20,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 2,
+        "outputs": 1,
+        "branches": 3,
+        "loops": 1,
+        "max_loop_nesting": 1,
+        "max_if_nesting": 1,
+        "max_combined_nesting": 1,
+        "calls_unique": 2,
+        "calls_total": 4,
+        "cyclomatic": 5,
+        "cognitive": 6,
+        "halstead": {
+          "n1": 33,
+          "n2": 24,
+          "big_n1": 37,
+          "big_n2": 98,
+          "volume": 787.44015191224,
+          "difficulty": 67.375
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            24601,
+            24602
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            24624,
+            24625
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 4,
+          "text": "4",
+          "span": [
+            24631,
+            24632
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 4,
+          "text": "4",
+          "span": [
+            24667,
+            24668
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 4,
+          "text": "4",
+          "span": [
+            24705,
+            24706
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 4,
+          "text": "4",
+          "span": [
+            24732,
+            24733
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 64,
+          "text": "64",
+          "span": [
+            24763,
+            24765
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 16,
+          "text": "16",
+          "span": [
+            24817,
+            24819
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            24869,
+            24870
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 4,
+          "text": "4",
+          "span": [
+            24875,
+            24876
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 2,
+          "text": "2",
+          "span": [
+            24926,
+            24927
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 3,
+          "text": "3",
+          "span": [
+            24980,
+            24981
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 4,
+          "text": "4",
+          "span": [
+            25059,
+            25060
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 3,
+          "text": "3",
+          "span": [
+            25156,
+            25157
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 16,
+          "text": "16",
+          "span": [
+            25183,
+            25185
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 3,
+          "text": "3",
+          "span": [
+            25226,
+            25227
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 4,
+          "text": "4",
+          "span": [
+            25232,
+            25233
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 2,
+          "text": "2",
+          "span": [
+            25274,
+            25275
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            25319,
+            25320
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 2,
+          "text": "2",
+          "span": [
+            25387,
+            25388
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 4,
+          "text": "4",
+          "span": [
+            25413,
+            25414
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 2,
+          "text": "2",
+          "span": [
+            25455,
+            25456
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            25500,
+            25501
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            25567,
+            25568
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            25617,
+            25618
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "rolx",
+          "count": 2,
+          "span": [
+            24656,
+            24669
+          ]
+        },
+        {
+          "callee": "swapxbits033",
+          "count": 2,
+          "span": [
+            24686,
+            24707
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "rolx",
+          "span": [
+            24656,
+            24669
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "hVal"
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "int",
+                "value": 4,
+                "text": "4",
+                "span": [
+                  24667,
+                  24668
+                ]
+              }
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "swapxbits033",
+          "span": [
+            24686,
+            24707
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "hVal"
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "int",
+                "value": 4,
+                "text": "4",
+                "span": [
+                  24705,
+                  24706
+                ]
+              }
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "rolx",
+          "span": [
+            25073,
+            25094
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "hVal"
+            },
+            {
+              "kind": "opaque",
+              "text": "remainder"
+            }
+          ]
+        },
+        {
+          "callee": "swapxbits033",
+          "span": [
+            25107,
+            25136
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "hVal"
+            },
+            {
+              "kind": "opaque",
+              "text": "remainder"
+            }
+          ]
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTR64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 419,
+        "line_end": 439,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 25711,
+        "byte_end": 26786
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "kmerSeq",
+            "ty": {
+              "text": "char"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 18,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 2,
+        "outputs": 1,
+        "branches": 3,
+        "loops": 1,
+        "max_loop_nesting": 1,
+        "max_if_nesting": 1,
+        "max_combined_nesting": 1,
+        "calls_unique": 2,
+        "calls_total": 2,
+        "cyclomatic": 5,
+        "cognitive": 6,
+        "halstead": {
+          "n1": 37,
+          "n2": 25,
+          "big_n1": 39,
+          "big_n2": 94,
+          "volume": 791.9081092814544,
+          "difficulty": 69.56
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            25793,
+            25794
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 4,
+          "text": "4",
+          "span": [
+            25822,
+            25823
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 3,
+          "text": "3",
+          "span": [
+            25843,
+            25844
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 16,
+          "text": "16",
+          "span": [
+            25870,
+            25872
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            25915,
+            25916
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 4,
+          "text": "4",
+          "span": [
+            25921,
+            25922
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 2,
+          "text": "2",
+          "span": [
+            25965,
+            25966
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 3,
+          "text": "3",
+          "span": [
+            26012,
+            26013
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 2,
+          "text": "2",
+          "span": [
+            26080,
+            26081
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 4,
+          "text": "4",
+          "span": [
+            26106,
+            26107
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            26150,
+            26151
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 2,
+          "text": "2",
+          "span": [
+            26197,
+            26198
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            26263,
+            26264
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            26311,
+            26312
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            26344,
+            26345
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 4,
+          "text": "4",
+          "span": [
+            26351,
+            26352
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 4,
+          "text": "4",
+          "span": [
+            26387,
+            26388
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 4,
+          "text": "4",
+          "span": [
+            26425,
+            26426
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 4,
+          "text": "4",
+          "span": [
+            26452,
+            26453
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 4,
+          "text": "4",
+          "span": [
+            26461,
+            26462
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            26470,
+            26471
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 64,
+          "text": "64",
+          "span": [
+            26496,
+            26498
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 16,
+          "text": "16",
+          "span": [
+            26552,
+            26554
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            26606,
+            26607
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 4,
+          "text": "4",
+          "span": [
+            26612,
+            26613
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 2,
+          "text": "2",
+          "span": [
+            26665,
+            26666
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 3,
+          "text": "3",
+          "span": [
+            26721,
+            26722
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "rolx",
+          "count": 1,
+          "span": [
+            26376,
+            26389
+          ]
+        },
+        {
+          "callee": "swapxbits033",
+          "count": 1,
+          "span": [
+            26406,
+            26427
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "rolx",
+          "span": [
+            26376,
+            26389
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "hVal"
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "int",
+                "value": 4,
+                "text": "4",
+                "span": [
+                  26387,
+                  26388
+                ]
+              }
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "swapxbits033",
+          "span": [
+            26406,
+            26427
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "hVal"
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "int",
+                "value": 4,
+                "text": "4",
+                "span": [
+                  26425,
+                  26426
+                ]
+              }
+            }
+          ],
+          "in_loop": true
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTF64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 442,
+        "line_end": 448,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 26832,
+        "byte_end": 27128
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "fhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "charOut",
+            "ty": {
+              "text": "unsigned char"
+            }
+          },
+          {
+            "name": "charIn",
+            "ty": {
+              "text": "unsigned char"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 6,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 4,
+        "outputs": 1,
+        "branches": 0,
+        "loops": 0,
+        "max_loop_nesting": 0,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 0,
+        "calls_unique": 2,
+        "calls_total": 2,
+        "cyclomatic": 1,
+        "cognitive": 0,
+        "halstead": {
+          "n1": 6,
+          "n2": 13,
+          "big_n1": 6,
+          "big_n2": 24,
+          "volume": 127.43782540330756,
+          "difficulty": 5.538461538461538
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 31,
+          "text": "31",
+          "span": [
+            27078,
+            27080
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 33,
+          "text": "33",
+          "span": [
+            27104,
+            27106
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "rol1",
+          "count": 1,
+          "span": [
+            26973,
+            26984
+          ]
+        },
+        {
+          "callee": "swapbits033",
+          "count": 1,
+          "span": [
+            26997,
+            27014
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "rol1",
+          "span": [
+            26973,
+            26984
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 0
+            }
+          ]
+        },
+        {
+          "callee": "swapbits033",
+          "span": [
+            26997,
+            27014
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "hVal"
+            }
+          ]
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTR64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 451,
+        "line_end": 457,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 27178,
+        "byte_end": 27498
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "rhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "charOut",
+            "ty": {
+              "text": "unsigned char"
+            }
+          },
+          {
+            "name": "charIn",
+            "ty": {
+              "text": "unsigned char"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 6,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 4,
+        "outputs": 1,
+        "branches": 0,
+        "loops": 0,
+        "max_loop_nesting": 0,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 0,
+        "calls_unique": 2,
+        "calls_total": 2,
+        "cyclomatic": 1,
+        "cognitive": 0,
+        "halstead": {
+          "n1": 9,
+          "n2": 14,
+          "big_n1": 10,
+          "big_n2": 28,
+          "volume": 171.8953543301665,
+          "difficulty": 9.0
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 31,
+          "text": "31",
+          "span": [
+            27353,
+            27355
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 33,
+          "text": "33",
+          "span": [
+            27384,
+            27386
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "ror1",
+          "count": 1,
+          "span": [
+            27437,
+            27447
+          ]
+        },
+        {
+          "callee": "swapbits3263",
+          "count": 1,
+          "span": [
+            27460,
+            27478
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "ror1",
+          "span": [
+            27437,
+            27447
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "hVal"
+            }
+          ]
+        },
+        {
+          "callee": "swapbits3263",
+          "span": [
+            27460,
+            27478
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "hVal"
+            }
+          ]
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTC64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 460,
+        "line_end": 465,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 27520,
+        "byte_end": 27715
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "kmerSeq",
+            "ty": {
+              "text": "char"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 5,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 2,
+        "outputs": 1,
+        "branches": 1,
+        "loops": 0,
+        "max_loop_nesting": 0,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 0,
+        "calls_unique": 2,
+        "calls_total": 2,
+        "cyclomatic": 2,
+        "cognitive": 1,
+        "halstead": {
+          "n1": 3,
+          "n2": 8,
+          "big_n1": 3,
+          "big_n2": 19,
+          "volume": 76.10749561002054,
+          "difficulty": 3.5625
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            27603,
+            27604
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            27612,
+            27613
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "NTF64",
+          "count": 1,
+          "span": [
+            27625,
+            27642
+          ]
+        },
+        {
+          "callee": "NTR64",
+          "count": 1,
+          "span": [
+            27654,
+            27671
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "NTF64",
+          "span": [
+            27625,
+            27642
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 0
+            },
+            {
+              "kind": "param",
+              "index": 1
+            }
+          ]
+        },
+        {
+          "callee": "NTR64",
+          "span": [
+            27654,
+            27671
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 0
+            },
+            {
+              "kind": "param",
+              "index": 1
+            }
+          ]
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTC64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 468,
+        "line_end": 472,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 27737,
+        "byte_end": 27939
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "kmerSeq",
+            "ty": {
+              "text": "char"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "fhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "rhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 4,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 4,
+        "outputs": 1,
+        "branches": 1,
+        "loops": 0,
+        "max_loop_nesting": 0,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 0,
+        "calls_unique": 2,
+        "calls_total": 2,
+        "cyclomatic": 2,
+        "cognitive": 1,
+        "halstead": {
+          "n1": 3,
+          "n2": 7,
+          "big_n1": 3,
+          "big_n2": 17,
+          "volume": 66.43856189774725,
+          "difficulty": 3.6428571428571423
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [],
+      "calls": [
+        {
+          "callee": "NTF64",
+          "count": 1,
+          "span": [
+            27847,
+            27864
+          ]
+        },
+        {
+          "callee": "NTR64",
+          "count": 1,
+          "span": [
+            27878,
+            27895
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "NTF64",
+          "span": [
+            27847,
+            27864
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 0
+            },
+            {
+              "kind": "param",
+              "index": 1
+            }
+          ]
+        },
+        {
+          "callee": "NTR64",
+          "span": [
+            27878,
+            27895
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 0
+            },
+            {
+              "kind": "param",
+              "index": 1
+            }
+          ]
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTC64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 475,
+        "line_end": 479,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 27980,
+        "byte_end": 28247
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "charOut",
+            "ty": {
+              "text": "unsigned char"
+            }
+          },
+          {
+            "name": "charIn",
+            "ty": {
+              "text": "unsigned char"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "fhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "rhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 4,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 5,
+        "outputs": 1,
+        "branches": 1,
+        "loops": 0,
+        "max_loop_nesting": 0,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 0,
+        "calls_unique": 2,
+        "calls_total": 2,
+        "cyclomatic": 2,
+        "cognitive": 1,
+        "halstead": {
+          "n1": 3,
+          "n2": 8,
+          "big_n1": 3,
+          "big_n2": 22,
+          "volume": 86.48579046593244,
+          "difficulty": 4.125
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [],
+      "calls": [
+        {
+          "callee": "NTF64",
+          "count": 1,
+          "span": [
+            28125,
+            28157
+          ]
+        },
+        {
+          "callee": "NTR64",
+          "count": 1,
+          "span": [
+            28171,
+            28203
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "NTF64",
+          "span": [
+            28125,
+            28157
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 3
+            },
+            {
+              "kind": "param",
+              "index": 2
+            },
+            {
+              "kind": "param",
+              "index": 0
+            },
+            {
+              "kind": "param",
+              "index": 1
+            }
+          ]
+        },
+        {
+          "callee": "NTR64",
+          "span": [
+            28171,
+            28203
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 4
+            },
+            {
+              "kind": "param",
+              "index": 2
+            },
+            {
+              "kind": "param",
+              "index": 0
+            },
+            {
+              "kind": "param",
+              "index": 1
+            }
+          ]
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTF64L",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 482,
+        "line_end": 488,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 28305,
+        "byte_end": 28608
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "rhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "charOut",
+            "ty": {
+              "text": "unsigned char"
+            }
+          },
+          {
+            "name": "charIn",
+            "ty": {
+              "text": "unsigned char"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 6,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 4,
+        "outputs": 1,
+        "branches": 0,
+        "loops": 0,
+        "max_loop_nesting": 0,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 0,
+        "calls_unique": 2,
+        "calls_total": 2,
+        "cyclomatic": 1,
+        "cognitive": 0,
+        "halstead": {
+          "n1": 7,
+          "n2": 13,
+          "big_n1": 7,
+          "big_n2": 25,
+          "volume": 138.3016990363956,
+          "difficulty": 6.730769230769231
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 31,
+          "text": "31",
+          "span": [
+            28475,
+            28477
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 33,
+          "text": "33",
+          "span": [
+            28500,
+            28502
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "ror1",
+          "count": 1,
+          "span": [
+            28547,
+            28557
+          ]
+        },
+        {
+          "callee": "swapbits3263",
+          "count": 1,
+          "span": [
+            28570,
+            28588
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "ror1",
+          "span": [
+            28547,
+            28557
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "hVal"
+            }
+          ]
+        },
+        {
+          "callee": "swapbits3263",
+          "span": [
+            28570,
+            28588
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "hVal"
+            }
+          ]
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTR64L",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 491,
+        "line_end": 497,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 28670,
+        "byte_end": 28985
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "fhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "charOut",
+            "ty": {
+              "text": "unsigned char"
+            }
+          },
+          {
+            "name": "charIn",
+            "ty": {
+              "text": "unsigned char"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 6,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 4,
+        "outputs": 1,
+        "branches": 0,
+        "loops": 0,
+        "max_loop_nesting": 0,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 0,
+        "calls_unique": 2,
+        "calls_total": 2,
+        "cyclomatic": 1,
+        "cognitive": 0,
+        "halstead": {
+          "n1": 8,
+          "n2": 14,
+          "big_n1": 9,
+          "big_n2": 27,
+          "volume": 160.5395382709427,
+          "difficulty": 7.714285714285714
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 31,
+          "text": "31",
+          "span": [
+            28929,
+            28931
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 33,
+          "text": "33",
+          "span": [
+            28961,
+            28963
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "rol1",
+          "count": 1,
+          "span": [
+            28812,
+            28823
+          ]
+        },
+        {
+          "callee": "swapbits033",
+          "count": 1,
+          "span": [
+            28836,
+            28853
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "rol1",
+          "span": [
+            28812,
+            28823
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 0
+            }
+          ]
+        },
+        {
+          "callee": "swapbits033",
+          "span": [
+            28836,
+            28853
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "hVal"
+            }
+          ]
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTC64L",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 500,
+        "line_end": 504,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 29038,
+        "byte_end": 29308
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "charOut",
+            "ty": {
+              "text": "unsigned char"
+            }
+          },
+          {
+            "name": "charIn",
+            "ty": {
+              "text": "unsigned char"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "fhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "rhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 4,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 5,
+        "outputs": 1,
+        "branches": 1,
+        "loops": 0,
+        "max_loop_nesting": 0,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 0,
+        "calls_unique": 2,
+        "calls_total": 2,
+        "cyclomatic": 2,
+        "cognitive": 1,
+        "halstead": {
+          "n1": 3,
+          "n2": 8,
+          "big_n1": 3,
+          "big_n2": 22,
+          "volume": 86.48579046593244,
+          "difficulty": 4.125
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [],
+      "calls": [
+        {
+          "callee": "NTF64L",
+          "count": 1,
+          "span": [
+            29184,
+            29217
+          ]
+        },
+        {
+          "callee": "NTR64L",
+          "count": 1,
+          "span": [
+            29231,
+            29264
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "NTF64L",
+          "span": [
+            29184,
+            29217
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 3
+            },
+            {
+              "kind": "param",
+              "index": 2
+            },
+            {
+              "kind": "param",
+              "index": 0
+            },
+            {
+              "kind": "param",
+              "index": 1
+            }
+          ]
+        },
+        {
+          "callee": "NTR64L",
+          "span": [
+            29231,
+            29264
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 4
+            },
+            {
+              "kind": "param",
+              "index": 2
+            },
+            {
+              "kind": "param",
+              "index": 0
+            },
+            {
+              "kind": "param",
+              "index": 1
+            }
+          ]
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTF64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 507,
+        "line_end": 513,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 29340,
+        "byte_end": 29575
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "kmerSeq",
+            "ty": {
+              "text": "char"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "seed",
+            "ty": {
+              "text": "unsigned"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 6,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 3,
+        "outputs": 1,
+        "branches": 1,
+        "loops": 0,
+        "max_loop_nesting": 0,
+        "max_if_nesting": 1,
+        "max_combined_nesting": 1,
+        "calls_unique": 1,
+        "calls_total": 1,
+        "cyclomatic": 2,
+        "cognitive": 1,
+        "halstead": {
+          "n1": 6,
+          "n2": 8,
+          "big_n1": 6,
+          "big_n2": 19,
+          "volume": 95.1838730514401,
+          "difficulty": 7.125
+        },
+        "early_returns": 1,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            29475,
+            29476
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "NTF64",
+          "count": 1,
+          "span": [
+            29443,
+            29460
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "NTF64",
+          "span": [
+            29443,
+            29460
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 0
+            },
+            {
+              "kind": "param",
+              "index": 1
+            }
+          ]
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTC64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 516,
+        "line_end": 522,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 29617,
+        "byte_end": 29853
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "kmerSeq",
+            "ty": {
+              "text": "char"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "seed",
+            "ty": {
+              "text": "unsigned"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 6,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 3,
+        "outputs": 1,
+        "branches": 1,
+        "loops": 0,
+        "max_loop_nesting": 0,
+        "max_if_nesting": 1,
+        "max_combined_nesting": 1,
+        "calls_unique": 1,
+        "calls_total": 1,
+        "cyclomatic": 2,
+        "cognitive": 1,
+        "halstead": {
+          "n1": 6,
+          "n2": 8,
+          "big_n1": 6,
+          "big_n2": 19,
+          "volume": 95.1838730514401,
+          "difficulty": 7.125
+        },
+        "early_returns": 1,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            29753,
+            29754
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "NTC64",
+          "count": 1,
+          "span": [
+            29722,
+            29738
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "NTC64",
+          "span": [
+            29722,
+            29738
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 0
+            },
+            {
+              "kind": "param",
+              "index": 1
+            }
+          ]
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTM64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 525,
+        "line_end": 534,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 29883,
+        "byte_end": 30201
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "kmerSeq",
+            "ty": {
+              "text": "char"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "m",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "hVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "void"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 8,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 4,
+        "outputs": 1,
+        "branches": 0,
+        "loops": 1,
+        "max_loop_nesting": 1,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 1,
+        "calls_unique": 1,
+        "calls_total": 1,
+        "cyclomatic": 2,
+        "cognitive": 1,
+        "halstead": {
+          "n1": 11,
+          "n2": 13,
+          "big_n1": 11,
+          "big_n2": 32,
+          "volume": 197.1533875310097,
+          "difficulty": 13.53846153846154
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            29995,
+            29996
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            30003,
+            30004
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            30045,
+            30046
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            30075,
+            30076
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "NTF64",
+          "count": 1,
+          "span": [
+            30017,
+            30034
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "NTF64",
+          "span": [
+            30017,
+            30034
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 0
+            },
+            {
+              "kind": "param",
+              "index": 1
+            }
+          ]
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTE64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 537,
+        "line_end": 542,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 30241,
+        "byte_end": 30431
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "hVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "i",
+            "ty": {
+              "text": "unsigned"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 5,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 3,
+        "outputs": 1,
+        "branches": 0,
+        "loops": 0,
+        "max_loop_nesting": 0,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 0,
+        "calls_unique": 0,
+        "calls_total": 0,
+        "cyclomatic": 1,
+        "cognitive": 0,
+        "halstead": {
+          "n1": 5,
+          "n2": 7,
+          "big_n1": 5,
+          "big_n2": 14,
+          "volume": 68.11428751370197,
+          "difficulty": 5.0
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [],
+      "calls": [],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTM64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 545,
+        "line_end": 554,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 30472,
+        "byte_end": 30842
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "charOut",
+            "ty": {
+              "text": "unsigned char"
+            }
+          },
+          {
+            "name": "charIn",
+            "ty": {
+              "text": "unsigned char"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "m",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "hVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "void"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 8,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 5,
+        "outputs": 1,
+        "branches": 0,
+        "loops": 1,
+        "max_loop_nesting": 1,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 1,
+        "calls_unique": 1,
+        "calls_total": 1,
+        "cyclomatic": 2,
+        "cognitive": 1,
+        "halstead": {
+          "n1": 11,
+          "n2": 14,
+          "big_n1": 11,
+          "big_n2": 36,
+          "volume": 218.26124091941205,
+          "difficulty": 14.142857142857144
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            30619,
+            30620
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            30627,
+            30628
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            30652,
+            30653
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            30686,
+            30687
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            30716,
+            30717
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "NTF64",
+          "count": 1,
+          "span": [
+            30641,
+            30675
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "NTF64",
+          "span": [
+            30641,
+            30675
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "hVal[0]"
+            },
+            {
+              "kind": "param",
+              "index": 2
+            },
+            {
+              "kind": "param",
+              "index": 0
+            },
+            {
+              "kind": "param",
+              "index": 1
+            }
+          ]
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTMC64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 557,
+        "line_end": 566,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 30874,
+        "byte_end": 31193
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "kmerSeq",
+            "ty": {
+              "text": "char"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "m",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "hVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "void"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 8,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 4,
+        "outputs": 1,
+        "branches": 0,
+        "loops": 1,
+        "max_loop_nesting": 1,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 1,
+        "calls_unique": 1,
+        "calls_total": 1,
+        "cyclomatic": 2,
+        "cognitive": 1,
+        "halstead": {
+          "n1": 11,
+          "n2": 13,
+          "big_n1": 11,
+          "big_n2": 32,
+          "volume": 197.1533875310097,
+          "difficulty": 13.53846153846154
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            30987,
+            30988
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            30995,
+            30996
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            31037,
+            31038
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            31067,
+            31068
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "NTC64",
+          "count": 1,
+          "span": [
+            31009,
+            31026
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "NTC64",
+          "span": [
+            31009,
+            31026
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 0
+            },
+            {
+              "kind": "param",
+              "index": 1
+            }
+          ]
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTMC64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 569,
+        "line_end": 578,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 31225,
+        "byte_end": 31592
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "kmerSeq",
+            "ty": {
+              "text": "char"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "m",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "fhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "rhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "hVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "void"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 8,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 6,
+        "outputs": 1,
+        "branches": 0,
+        "loops": 1,
+        "max_loop_nesting": 1,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 1,
+        "calls_unique": 1,
+        "calls_total": 1,
+        "cyclomatic": 2,
+        "cognitive": 1,
+        "halstead": {
+          "n1": 11,
+          "n2": 15,
+          "big_n1": 11,
+          "big_n2": 36,
+          "volume": 220.92066675263132,
+          "difficulty": 13.2
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            31372,
+            31373
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            31380,
+            31381
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            31436,
+            31437
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            31466,
+            31467
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "NTC64",
+          "count": 1,
+          "span": [
+            31394,
+            31425
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "NTC64",
+          "span": [
+            31394,
+            31425
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 0
+            },
+            {
+              "kind": "param",
+              "index": 1
+            },
+            {
+              "kind": "param",
+              "index": 3
+            },
+            {
+              "kind": "param",
+              "index": 4
+            }
+          ]
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTMC64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 581,
+        "line_end": 590,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 31643,
+        "byte_end": 32053
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "charOut",
+            "ty": {
+              "text": "unsigned char"
+            }
+          },
+          {
+            "name": "charIn",
+            "ty": {
+              "text": "unsigned char"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "m",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "fhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "rhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "hVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "void"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 8,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 7,
+        "outputs": 1,
+        "branches": 0,
+        "loops": 1,
+        "max_loop_nesting": 1,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 1,
+        "calls_unique": 1,
+        "calls_total": 1,
+        "cyclomatic": 2,
+        "cognitive": 1,
+        "halstead": {
+          "n1": 11,
+          "n2": 16,
+          "big_n1": 11,
+          "big_n2": 38,
+          "volume": 232.98948760600993,
+          "difficulty": 13.0625
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            31825,
+            31826
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            31833,
+            31834
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            31897,
+            31898
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            31927,
+            31928
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "NTC64",
+          "count": 1,
+          "span": [
+            31847,
+            31886
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "NTC64",
+          "span": [
+            31847,
+            31886
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 0
+            },
+            {
+              "kind": "param",
+              "index": 1
+            },
+            {
+              "kind": "param",
+              "index": 2
+            },
+            {
+              "kind": "param",
+              "index": 4
+            },
+            {
+              "kind": "param",
+              "index": 5
+            }
+          ]
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTC64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 597,
+        "line_end": 616,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 32142,
+        "byte_end": 32743
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "kmerSeq",
+            "ty": {
+              "text": "char"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "hVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "locN",
+            "ty": {
+              "text": "unsigned"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "bool"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 16,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 4,
+        "outputs": 1,
+        "branches": 2,
+        "loops": 1,
+        "max_loop_nesting": 1,
+        "max_if_nesting": 1,
+        "max_combined_nesting": 2,
+        "calls_unique": 2,
+        "calls_total": 4,
+        "cyclomatic": 4,
+        "cognitive": 4,
+        "halstead": {
+          "n1": 17,
+          "n2": 17,
+          "big_n1": 18,
+          "big_n2": 55,
+          "volume": 371.3847874112748,
+          "difficulty": 27.5
+        },
+        "early_returns": 1,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            32242,
+            32243
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            32254,
+            32255
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            32276,
+            32277
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            32284,
+            32285
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            32303,
+            32304
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            32309,
+            32310
+          ]
+        },
+        {
+          "kind": "bool",
+          "value": false,
+          "span": [
+            32414,
+            32419
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            32546,
+            32547
+          ]
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "span": [
+            32736,
+            32740
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "rol1",
+          "count": 2,
+          "span": [
+            32447,
+            32458
+          ]
+        },
+        {
+          "callee": "swapbits033",
+          "count": 2,
+          "span": [
+            32476,
+            32494
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "rol1",
+          "span": [
+            32447,
+            32458
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "fhVal"
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "swapbits033",
+          "span": [
+            32476,
+            32494
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "fhVal"
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "rol1",
+          "span": [
+            32570,
+            32581
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "rhVal"
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "swapbits033",
+          "span": [
+            32599,
+            32617
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "rhVal"
+            }
+          ],
+          "in_loop": true
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTMC64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 619,
+        "line_end": 643,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 32775,
+        "byte_end": 33564
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "kmerSeq",
+            "ty": {
+              "text": "char"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "m",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "locN",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "hVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "bool"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 20,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 5,
+        "outputs": 1,
+        "branches": 2,
+        "loops": 2,
+        "max_loop_nesting": 1,
+        "max_if_nesting": 1,
+        "max_combined_nesting": 2,
+        "calls_unique": 2,
+        "calls_total": 4,
+        "cyclomatic": 5,
+        "cognitive": 5,
+        "halstead": {
+          "n1": 26,
+          "n2": 22,
+          "big_n1": 27,
+          "big_n2": 77,
+          "volume": 580.8361000750002,
+          "difficulty": 45.5
+        },
+        "early_returns": 1,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            32903,
+            32904
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            32911,
+            32912
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            32920,
+            32921
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            32929,
+            32930
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            32941,
+            32942
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            32960,
+            32961
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            32966,
+            32967
+          ]
+        },
+        {
+          "kind": "bool",
+          "value": false,
+          "span": [
+            33071,
+            33076
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            33203,
+            33204
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            33391,
+            33392
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            33421,
+            33422
+          ]
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "span": [
+            33557,
+            33561
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "rol1",
+          "count": 2,
+          "span": [
+            33104,
+            33115
+          ]
+        },
+        {
+          "callee": "swapbits033",
+          "count": 2,
+          "span": [
+            33133,
+            33151
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "rol1",
+          "span": [
+            33104,
+            33115
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "fhVal"
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "swapbits033",
+          "span": [
+            33133,
+            33151
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "fhVal"
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "rol1",
+          "span": [
+            33227,
+            33238
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "rhVal"
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "swapbits033",
+          "span": [
+            33256,
+            33274
+          ],
+          "args": [
+            {
+              "kind": "opaque",
+              "text": "rhVal"
+            }
+          ],
+          "in_loop": true
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTC64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 646,
+        "line_end": 664,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 33586,
+        "byte_end": 34203
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "kmerSeq",
+            "ty": {
+              "text": "char"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "fhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "rhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "hVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "locN",
+            "ty": {
+              "text": "unsigned"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "bool"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 15,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 6,
+        "outputs": 1,
+        "branches": 2,
+        "loops": 1,
+        "max_loop_nesting": 1,
+        "max_if_nesting": 1,
+        "max_combined_nesting": 2,
+        "calls_unique": 2,
+        "calls_total": 4,
+        "cyclomatic": 4,
+        "cognitive": 4,
+        "halstead": {
+          "n1": 19,
+          "n2": 17,
+          "big_n1": 20,
+          "big_n2": 55,
+          "volume": 387.7443751081734,
+          "difficulty": 30.735294117647058
+        },
+        "early_returns": 1,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            33732,
+            33733
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            33744,
+            33745
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            33763,
+            33764
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            33769,
+            33770
+          ]
+        },
+        {
+          "kind": "bool",
+          "value": false,
+          "span": [
+            33874,
+            33879
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            34006,
+            34007
+          ]
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "span": [
+            34196,
+            34200
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "rol1",
+          "count": 2,
+          "span": [
+            33907,
+            33918
+          ]
+        },
+        {
+          "callee": "swapbits033",
+          "count": 2,
+          "span": [
+            33936,
+            33954
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "rol1",
+          "span": [
+            33907,
+            33918
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 2
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "swapbits033",
+          "span": [
+            33936,
+            33954
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 2
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "rol1",
+          "span": [
+            34030,
+            34041
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 3
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "swapbits033",
+          "span": [
+            34059,
+            34077
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 3
+            }
+          ],
+          "in_loop": true
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTMC64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 667,
+        "line_end": 692,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 34235,
+        "byte_end": 35059
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "kmerSeq",
+            "ty": {
+              "text": "char"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "m",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "fhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "rhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "locN",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "hVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "bool"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 21,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 7,
+        "outputs": 1,
+        "branches": 2,
+        "loops": 2,
+        "max_loop_nesting": 1,
+        "max_if_nesting": 1,
+        "max_combined_nesting": 2,
+        "calls_unique": 2,
+        "calls_total": 4,
+        "cyclomatic": 5,
+        "cognitive": 5,
+        "halstead": {
+          "n1": 28,
+          "n2": 22,
+          "big_n1": 29,
+          "big_n2": 78,
+          "volume": 603.8926123058955,
+          "difficulty": 49.63636363636363
+        },
+        "early_returns": 1,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            34395,
+            34396
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            34416,
+            34417
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            34424,
+            34425
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            34436,
+            34437
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            34455,
+            34456
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            34461,
+            34462
+          ]
+        },
+        {
+          "kind": "bool",
+          "value": false,
+          "span": [
+            34566,
+            34571
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            34698,
+            34699
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            34886,
+            34887
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            34916,
+            34917
+          ]
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "span": [
+            35052,
+            35056
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "rol1",
+          "count": 2,
+          "span": [
+            34599,
+            34610
+          ]
+        },
+        {
+          "callee": "swapbits033",
+          "count": 2,
+          "span": [
+            34628,
+            34646
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "rol1",
+          "span": [
+            34599,
+            34610
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 3
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "swapbits033",
+          "span": [
+            34628,
+            34646
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 3
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "rol1",
+          "span": [
+            34722,
+            34733
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 4
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "swapbits033",
+          "span": [
+            34751,
+            34769
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 4
+            }
+          ],
+          "in_loop": true
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTMC64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 695,
+        "line_end": 721,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 35104,
+        "byte_end": 35963
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "kmerSeq",
+            "ty": {
+              "text": "char"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "m",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "fhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "rhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "locN",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "hVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "hStn",
+            "ty": {
+              "text": "bool"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "bool"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 22,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 8,
+        "outputs": 1,
+        "branches": 2,
+        "loops": 2,
+        "max_loop_nesting": 1,
+        "max_if_nesting": 1,
+        "max_combined_nesting": 2,
+        "calls_unique": 2,
+        "calls_total": 4,
+        "cyclomatic": 5,
+        "cognitive": 5,
+        "halstead": {
+          "n1": 29,
+          "n2": 23,
+          "big_n1": 30,
+          "big_n2": 81,
+          "volume": 632.7488087136612,
+          "difficulty": 51.06521739130435
+        },
+        "early_returns": 1,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            35276,
+            35277
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            35297,
+            35298
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            35305,
+            35306
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            35317,
+            35318
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            35336,
+            35337
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            35342,
+            35343
+          ]
+        },
+        {
+          "kind": "bool",
+          "value": false,
+          "span": [
+            35447,
+            35452
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            35579,
+            35580
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            35790,
+            35791
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            35820,
+            35821
+          ]
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "span": [
+            35956,
+            35960
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "rol1",
+          "count": 2,
+          "span": [
+            35480,
+            35491
+          ]
+        },
+        {
+          "callee": "swapbits033",
+          "count": 2,
+          "span": [
+            35509,
+            35527
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "rol1",
+          "span": [
+            35480,
+            35491
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 3
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "swapbits033",
+          "span": [
+            35509,
+            35527
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 3
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "rol1",
+          "span": [
+            35611,
+            35622
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 4
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "swapbits033",
+          "span": [
+            35640,
+            35658
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 4
+            }
+          ],
+          "in_loop": true
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTMC64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 724,
+        "line_end": 734,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 36027,
+        "byte_end": 36473
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "charOut",
+            "ty": {
+              "text": "unsigned char"
+            }
+          },
+          {
+            "name": "charIn",
+            "ty": {
+              "text": "unsigned char"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "m",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "fhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "rhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "hVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "hStn",
+            "ty": {
+              "text": "bool"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "void"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 9,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 8,
+        "outputs": 1,
+        "branches": 0,
+        "loops": 1,
+        "max_loop_nesting": 1,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 1,
+        "calls_unique": 1,
+        "calls_total": 1,
+        "cyclomatic": 2,
+        "cognitive": 1,
+        "halstead": {
+          "n1": 13,
+          "n2": 17,
+          "big_n1": 13,
+          "big_n2": 42,
+          "volume": 269.8789827584685,
+          "difficulty": 16.058823529411764
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            36221,
+            36222
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            36229,
+            36230
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            36317,
+            36318
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            36347,
+            36348
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "NTC64",
+          "count": 1,
+          "span": [
+            36243,
+            36282
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "NTC64",
+          "span": [
+            36243,
+            36282
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 0
+            },
+            {
+              "kind": "param",
+              "index": 1
+            },
+            {
+              "kind": "param",
+              "index": 2
+            },
+            {
+              "kind": "param",
+              "index": 4
+            },
+            {
+              "kind": "param",
+              "index": 5
+            }
+          ]
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "maskHash",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 737,
+        "line_end": 747,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 36529,
+        "byte_end": 37070
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "fkVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "rkVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "seedSeq",
+            "ty": {
+              "text": "char"
+            }
+          },
+          {
+            "name": "kmerSeq",
+            "ty": {
+              "text": "char"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 7,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 5,
+        "outputs": 1,
+        "branches": 2,
+        "loops": 1,
+        "max_loop_nesting": 1,
+        "max_if_nesting": 1,
+        "max_combined_nesting": 2,
+        "calls_unique": 0,
+        "calls_total": 0,
+        "cyclomatic": 4,
+        "cognitive": 4,
+        "halstead": {
+          "n1": 15,
+          "n2": 17,
+          "big_n1": 18,
+          "big_n2": 50,
+          "volume": 340.0,
+          "difficulty": 22.058823529411768
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            36710,
+            36711
+          ]
+        },
+        {
+          "kind": "char",
+          "value": "1",
+          "span": [
+            36748,
+            36751
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            36816,
+            36817
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 31,
+          "text": "31",
+          "span": [
+            36821,
+            36823
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            36866,
+            36867
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 33,
+          "text": "33",
+          "span": [
+            36871,
+            36873
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 31,
+          "text": "31",
+          "span": [
+            36943,
+            36945
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 33,
+          "text": "33",
+          "span": [
+            36993,
+            36995
+          ]
+        }
+      ],
+      "calls": [],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTS64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 750,
+        "line_end": 761,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 37128,
+        "byte_end": 37499
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "kmerSeq",
+            "ty": {
+              "text": "char"
+            }
+          },
+          {
+            "name": "seed",
+            "ty": {
+              "text": "std::vector<bool>"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "hVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 10,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 4,
+        "outputs": 1,
+        "branches": 1,
+        "loops": 1,
+        "max_loop_nesting": 1,
+        "max_if_nesting": 1,
+        "max_combined_nesting": 2,
+        "calls_unique": 2,
+        "calls_total": 2,
+        "cyclomatic": 3,
+        "cognitive": 3,
+        "halstead": {
+          "n1": 7,
+          "n2": 12,
+          "big_n1": 8,
+          "big_n2": 32,
+          "volume": 169.9171005377434,
+          "difficulty": 9.333333333333332
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            37248,
+            37249
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            37271,
+            37272
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            37293,
+            37294
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "rol1",
+          "count": 1,
+          "span": [
+            37323,
+            37333
+          ]
+        },
+        {
+          "callee": "swapbits033",
+          "count": 1,
+          "span": [
+            37350,
+            37367
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "rol1",
+          "span": [
+            37323,
+            37333
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 3
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "swapbits033",
+          "span": [
+            37350,
+            37367
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 3
+            }
+          ],
+          "in_loop": true
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTS64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 764,
+        "line_end": 772,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 37542,
+        "byte_end": 37969
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "kmerSeq",
+            "ty": {
+              "text": "char"
+            }
+          },
+          {
+            "name": "seed",
+            "ty": {
+              "text": "std::vector<bool>"
+            }
+          },
+          {
+            "name": "charOut",
+            "ty": {
+              "text": "unsigned char"
+            }
+          },
+          {
+            "name": "charIn",
+            "ty": {
+              "text": "unsigned char"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "hVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "uint64_t"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 7,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 6,
+        "outputs": 1,
+        "branches": 1,
+        "loops": 1,
+        "max_loop_nesting": 1,
+        "max_if_nesting": 1,
+        "max_combined_nesting": 2,
+        "calls_unique": 1,
+        "calls_total": 1,
+        "cyclomatic": 3,
+        "cognitive": 3,
+        "halstead": {
+          "n1": 8,
+          "n2": 16,
+          "big_n1": 8,
+          "big_n2": 35,
+          "volume": 197.1533875310097,
+          "difficulty": 8.75
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            37796,
+            37797
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 31,
+          "text": "31",
+          "span": [
+            37891,
+            37893
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 33,
+          "text": "33",
+          "span": [
+            37935,
+            37937
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "NTF64",
+          "count": 1,
+          "span": [
+            37721,
+            37749
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "NTF64",
+          "span": [
+            37721,
+            37749
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 5
+            },
+            {
+              "kind": "param",
+              "index": 4
+            },
+            {
+              "kind": "param",
+              "index": 2
+            },
+            {
+              "kind": "param",
+              "index": 3
+            }
+          ]
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTMS64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 775,
+        "line_end": 802,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 38016,
+        "byte_end": 39201
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "kmerSeq",
+            "ty": {
+              "text": "char"
+            }
+          },
+          {
+            "name": "seedSeq",
+            "ty": {
+              "text": "std::vector<std::vector<unsigned> >"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "m",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "fhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "rhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "locN",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "hVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "hStn",
+            "ty": {
+              "text": "bool"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "bool"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 21,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 9,
+        "outputs": 1,
+        "branches": 2,
+        "loops": 3,
+        "max_loop_nesting": 2,
+        "max_if_nesting": 1,
+        "max_combined_nesting": 2,
+        "calls_unique": 4,
+        "calls_total": 6,
+        "cyclomatic": 6,
+        "cognitive": 8,
+        "halstead": {
+          "n1": 34,
+          "n2": 31,
+          "big_n1": 46,
+          "big_n2": 112,
+          "volume": 951.5341144584958,
+          "difficulty": 61.41935483870967
+        },
+        "early_returns": 1,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            38240,
+            38241
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            38252,
+            38253
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            38271,
+            38272
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            38277,
+            38278
+          ]
+        },
+        {
+          "kind": "bool",
+          "value": false,
+          "span": [
+            38382,
+            38387
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            38514,
+            38515
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            38684,
+            38685
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            38904,
+            38905
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 31,
+          "text": "31",
+          "span": [
+            38910,
+            38912
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            38956,
+            38957
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 33,
+          "text": "33",
+          "span": [
+            38962,
+            38964
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 31,
+          "text": "31",
+          "span": [
+            39036,
+            39038
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 33,
+          "text": "33",
+          "span": [
+            39088,
+            39090
+          ]
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "span": [
+            39194,
+            39198
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "rol1",
+          "count": 2,
+          "span": [
+            38415,
+            38426
+          ]
+        },
+        {
+          "callee": "swapbits033",
+          "count": 2,
+          "span": [
+            38444,
+            38462
+          ]
+        },
+        {
+          "callee": "begin",
+          "count": 1,
+          "span": [
+            38794,
+            38812
+          ]
+        },
+        {
+          "callee": "end",
+          "count": 1,
+          "span": [
+            38817,
+            38833
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "rol1",
+          "span": [
+            38415,
+            38426
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 4
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "swapbits033",
+          "span": [
+            38444,
+            38462
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 4
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "rol1",
+          "span": [
+            38546,
+            38557
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 5
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "swapbits033",
+          "span": [
+            38575,
+            38593
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 5
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "begin",
+          "span": [
+            38794,
+            38812
+          ],
+          "args": [],
+          "in_loop": true
+        },
+        {
+          "callee": "end",
+          "span": [
+            38817,
+            38833
+          ],
+          "args": [],
+          "in_loop": true
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTMS64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 805,
+        "line_end": 817,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 39267,
+        "byte_end": 40122
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "kmerSeq",
+            "ty": {
+              "text": "char"
+            }
+          },
+          {
+            "name": "seedSeq",
+            "ty": {
+              "text": "std::vector<std::vector<unsigned> >"
+            }
+          },
+          {
+            "name": "charOut",
+            "ty": {
+              "text": "unsigned char"
+            }
+          },
+          {
+            "name": "charIn",
+            "ty": {
+              "text": "unsigned char"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "m",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "fhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "rhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "hVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "hStn",
+            "ty": {
+              "text": "bool"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "void"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 10,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 10,
+        "outputs": 1,
+        "branches": 1,
+        "loops": 2,
+        "max_loop_nesting": 2,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 2,
+        "calls_unique": 4,
+        "calls_total": 4,
+        "cyclomatic": 4,
+        "cognitive": 5,
+        "halstead": {
+          "n1": 21,
+          "n2": 28,
+          "big_n1": 31,
+          "big_n2": 83,
+          "volume": 640.0769222291337,
+          "difficulty": 31.125
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            39621,
+            39622
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            39841,
+            39842
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 31,
+          "text": "31",
+          "span": [
+            39847,
+            39849
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            39893,
+            39894
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 33,
+          "text": "33",
+          "span": [
+            39899,
+            39901
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 31,
+          "text": "31",
+          "span": [
+            39973,
+            39975
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 33,
+          "text": "33",
+          "span": [
+            40025,
+            40027
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "NTF64",
+          "count": 1,
+          "span": [
+            39528,
+            39557
+          ]
+        },
+        {
+          "callee": "NTR64",
+          "count": 1,
+          "span": [
+            39571,
+            39600
+          ]
+        },
+        {
+          "callee": "begin",
+          "count": 1,
+          "span": [
+            39731,
+            39749
+          ]
+        },
+        {
+          "callee": "end",
+          "count": 1,
+          "span": [
+            39754,
+            39770
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "NTF64",
+          "span": [
+            39528,
+            39557
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 6
+            },
+            {
+              "kind": "param",
+              "index": 4
+            },
+            {
+              "kind": "param",
+              "index": 2
+            },
+            {
+              "kind": "param",
+              "index": 3
+            }
+          ]
+        },
+        {
+          "callee": "NTR64",
+          "span": [
+            39571,
+            39600
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 7
+            },
+            {
+              "kind": "param",
+              "index": 4
+            },
+            {
+              "kind": "param",
+              "index": 2
+            },
+            {
+              "kind": "param",
+              "index": 3
+            }
+          ]
+        },
+        {
+          "callee": "begin",
+          "span": [
+            39731,
+            39749
+          ],
+          "args": [],
+          "in_loop": true
+        },
+        {
+          "callee": "end",
+          "span": [
+            39754,
+            39770
+          ],
+          "args": [],
+          "in_loop": true
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTMSM64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 820,
+        "line_end": 855,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 40199,
+        "byte_end": 41652
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "kmerSeq",
+            "ty": {
+              "text": "char"
+            }
+          },
+          {
+            "name": "seedSeq",
+            "ty": {
+              "text": "std::vector<std::vector<unsigned> >"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "m",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "m2",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "fhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "rhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "locN",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "hVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "hStn",
+            "ty": {
+              "text": "bool"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "bool"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 27,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 10,
+        "outputs": 1,
+        "branches": 2,
+        "loops": 4,
+        "max_loop_nesting": 2,
+        "max_if_nesting": 1,
+        "max_combined_nesting": 2,
+        "calls_unique": 4,
+        "calls_total": 6,
+        "cyclomatic": 7,
+        "cognitive": 10,
+        "halstead": {
+          "n1": 45,
+          "n2": 36,
+          "big_n1": 64,
+          "big_n2": 143,
+          "volume": 1312.3489505971172,
+          "difficulty": 89.375
+        },
+        "early_returns": 1,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            40447,
+            40448
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            40459,
+            40460
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            40478,
+            40479
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            40484,
+            40485
+          ]
+        },
+        {
+          "kind": "bool",
+          "value": false,
+          "span": [
+            40589,
+            40594
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            40721,
+            40722
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            40879,
+            40880
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            41099,
+            41100
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 31,
+          "text": "31",
+          "span": [
+            41105,
+            41107
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            41151,
+            41152
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 33,
+          "text": "33",
+          "span": [
+            41157,
+            41159
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 31,
+          "text": "31",
+          "span": [
+            41231,
+            41233
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 33,
+          "text": "33",
+          "span": [
+            41283,
+            41285
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            41411,
+            41412
+          ]
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "span": [
+            41645,
+            41649
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "rol1",
+          "count": 2,
+          "span": [
+            40622,
+            40633
+          ]
+        },
+        {
+          "callee": "swapbits033",
+          "count": 2,
+          "span": [
+            40651,
+            40669
+          ]
+        },
+        {
+          "callee": "begin",
+          "count": 1,
+          "span": [
+            40989,
+            41007
+          ]
+        },
+        {
+          "callee": "end",
+          "count": 1,
+          "span": [
+            41012,
+            41028
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "rol1",
+          "span": [
+            40622,
+            40633
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 5
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "swapbits033",
+          "span": [
+            40651,
+            40669
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 5
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "rol1",
+          "span": [
+            40745,
+            40756
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 6
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "swapbits033",
+          "span": [
+            40774,
+            40792
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 6
+            }
+          ],
+          "in_loop": true
+        },
+        {
+          "callee": "begin",
+          "span": [
+            40989,
+            41007
+          ],
+          "args": [],
+          "in_loop": true
+        },
+        {
+          "callee": "end",
+          "span": [
+            41012,
+            41028
+          ],
+          "args": [],
+          "in_loop": true
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    },
+    {
+      "name": "NTMSM64",
+      "location": {
+        "file": "KMC/kmc_core/libs/ntHash/ntHash.hpp",
+        "line_start": 858,
+        "line_end": 878,
+        "col_start": 0,
+        "col_end": 1,
+        "byte_start": 41748,
+        "byte_end": 42878
+      },
+      "signature": {
+        "inputs": [
+          {
+            "name": "kmerSeq",
+            "ty": {
+              "text": "char"
+            }
+          },
+          {
+            "name": "seedSeq",
+            "ty": {
+              "text": "std::vector<std::vector<unsigned> >"
+            }
+          },
+          {
+            "name": "charOut",
+            "ty": {
+              "text": "unsigned char"
+            }
+          },
+          {
+            "name": "charIn",
+            "ty": {
+              "text": "unsigned char"
+            }
+          },
+          {
+            "name": "k",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "m",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "m2",
+            "ty": {
+              "text": "unsigned"
+            }
+          },
+          {
+            "name": "fhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "rhVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "hVal",
+            "ty": {
+              "text": "uint64_t"
+            }
+          },
+          {
+            "name": "hStn",
+            "ty": {
+              "text": "bool"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "text": "void"
+          }
+        ]
+      },
+      "metrics": {
+        "loc_code": 16,
+        "loc_comments": 0,
+        "loc_asm": 0,
+        "inputs": 11,
+        "outputs": 1,
+        "branches": 1,
+        "loops": 3,
+        "max_loop_nesting": 2,
+        "max_if_nesting": 0,
+        "max_combined_nesting": 2,
+        "calls_unique": 4,
+        "calls_total": 4,
+        "cyclomatic": 5,
+        "cognitive": 7,
+        "halstead": {
+          "n1": 32,
+          "n2": 33,
+          "big_n1": 49,
+          "big_n2": 114,
+          "volume": 981.645953523638,
+          "difficulty": 55.27272727272727
+        },
+        "early_returns": 0,
+        "goto_count": 0,
+        "unsafe_blocks": 0
+      },
+      "constants": [
+        {
+          "kind": "int",
+          "value": 0,
+          "text": "0",
+          "span": [
+            42122,
+            42123
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            42342,
+            42343
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 31,
+          "text": "31",
+          "span": [
+            42348,
+            42350
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            42394,
+            42395
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 33,
+          "text": "33",
+          "span": [
+            42400,
+            42402
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 31,
+          "text": "31",
+          "span": [
+            42474,
+            42476
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 33,
+          "text": "33",
+          "span": [
+            42526,
+            42528
+          ]
+        },
+        {
+          "kind": "int",
+          "value": 1,
+          "text": "1",
+          "span": [
+            42654,
+            42655
+          ]
+        }
+      ],
+      "calls": [
+        {
+          "callee": "NTF64",
+          "count": 1,
+          "span": [
+            42029,
+            42058
+          ]
+        },
+        {
+          "callee": "NTR64",
+          "count": 1,
+          "span": [
+            42072,
+            42101
+          ]
+        },
+        {
+          "callee": "begin",
+          "count": 1,
+          "span": [
+            42232,
+            42250
+          ]
+        },
+        {
+          "callee": "end",
+          "count": 1,
+          "span": [
+            42255,
+            42271
+          ]
+        }
+      ],
+      "call_sites": [
+        {
+          "callee": "NTF64",
+          "span": [
+            42029,
+            42058
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 7
+            },
+            {
+              "kind": "param",
+              "index": 4
+            },
+            {
+              "kind": "param",
+              "index": 2
+            },
+            {
+              "kind": "param",
+              "index": 3
+            }
+          ]
+        },
+        {
+          "callee": "NTR64",
+          "span": [
+            42072,
+            42101
+          ],
+          "args": [
+            {
+              "kind": "param",
+              "index": 8
+            },
+            {
+              "kind": "param",
+              "index": 4
+            },
+            {
+              "kind": "param",
+              "index": 2
+            },
+            {
+              "kind": "param",
+              "index": 3
+            }
+          ]
+        },
+        {
+          "callee": "begin",
+          "span": [
+            42232,
+            42250
+          ],
+          "args": [],
+          "in_loop": true
+        },
+        {
+          "callee": "end",
+          "span": [
+            42255,
+            42271
+          ],
+          "args": [],
+          "in_loop": true
+        }
+      ],
+      "types_used": [],
+      "attributes": {
+        "inline": "true"
+      }
+    }
+  ]
+}
