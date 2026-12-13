@@ -2490,10 +2490,10 @@ pub fn cmemory_bins_round_up_to_alignment(x: i64) -> i64 {
     (x + ALIGNMENT - 1) / ALIGNMENT * ALIGNMENT
 }
 
-#[doc = "Original function: CMemoryBins::parallel_memory_init (KMC/kmc_core/queues.h:1104)"]
+/// Compatibility helper for the queue-layout metadata.
 pub fn cmemory_bins_parallel_memory_init(_bins: &mut cmemory_bins) {}
 
-#[doc = "Original function: CMemoryBins::prepare (KMC/kmc_core/queues.h:1117)"]
+/// Compatibility helper for the queue-layout metadata.
 pub fn cmemory_bins_prepare(bins: &mut cmemory_bins, total_size: i64, n_bins: u32) {
     cmemory_bins_release(bins);
     bins.n_bins = n_bins;
@@ -2503,7 +2503,7 @@ pub fn cmemory_bins_prepare(bins: &mut cmemory_bins, total_size: i64, n_bins: u3
     bins.map_reserved.insert(bins.total_size as u64, 0);
 }
 
-#[doc = "Original function: CMemoryBins::release (KMC/kmc_core/queues.h:1135)"]
+/// Compatibility helper for the queue-layout metadata.
 pub fn cmemory_bins_release(bins: &mut cmemory_bins) {
     bins.map_reserved.clear();
 }
@@ -3198,23 +3198,31 @@ struct cbam_task_dispatcher {
     state: std::sync::Mutex<cbam_task_dispatcher_state>,
     changed: std::sync::Condvar,
     binary_limit: usize,
-    decoded_limit: usize,
 }
 
-#[derive(Default)]
 struct cbam_task_dispatcher_state {
     manager: cbam_task_manager,
-    decoded_queued: usize,
+    decoded_pool: cmemory_pool_with_bam_support,
+    decoded_slots: std::collections::BTreeMap<u32, std::collections::VecDeque<u32>>,
     free_binary: Vec<Vec<u8>>,
 }
 
 impl cbam_task_dispatcher {
-    fn new(workers: usize) -> Self {
+    fn new(workers: usize, part_size: u64) -> Self {
+        let part_size = (part_size + (1 << 16)) as i64;
+        let n_parts = (workers + 3) as i64;
         Self {
-            state: std::sync::Mutex::default(),
+            state: std::sync::Mutex::new(cbam_task_dispatcher_state {
+                manager: cbam_task_manager::default(),
+                decoded_pool: cmemory_pool_with_bam_support_cmemory_pool_with_bam_support(
+                    n_parts * part_size,
+                    part_size,
+                ),
+                decoded_slots: std::collections::BTreeMap::new(),
+                free_binary: Vec::new(),
+            }),
             changed: std::sync::Condvar::new(),
             binary_limit: workers,
-            decoded_limit: workers.max(2),
         }
     }
 
@@ -3255,16 +3263,26 @@ impl cbam_task_dispatcher {
         self.changed.notify_all();
     }
 
-    fn pop_task(&self) -> Option<(cbam_task_manager_task_type, Vec<u8>, u64, u32, u32)> {
+    fn pop_task(
+        &self,
+    ) -> Option<(
+        cbam_task_manager_task_type,
+        Vec<u8>,
+        u64,
+        u32,
+        u32,
+        Option<u32>,
+    )> {
         let mut state = self.state.lock().unwrap();
         loop {
             let previous_id = state.manager.gunzipped_queue.current_id;
-            if let Some(task) = cbam_task_manager_pop_task(&mut state.manager) {
-                if task.0 == cbam_task_manager_task_type::PrepareForSplitter {
-                    state.decoded_queued -= 1;
-                }
+            if let Some((kind, data, size, id, file_no)) =
+                cbam_task_manager_pop_task(&mut state.manager)
+            {
+                let slot = (kind == cbam_task_manager_task_type::PrepareForSplitter)
+                    .then(|| Self::pop_decoded_slot(&mut state, id));
                 self.changed.notify_all();
-                return Some(task);
+                return Some((kind, data, size, id, file_no, slot));
             }
             let manager = &state.manager;
             let queue = &manager.gunzipped_queue;
@@ -3282,39 +3300,98 @@ impl cbam_task_dispatcher {
         }
     }
 
-    fn push_gunzipped_part(&self, data: Vec<u8>, id: u32, file_no: u32) -> bool {
-        let mut state = self
-            .changed
-            .wait_while(self.state.lock().unwrap(), |state| {
-                // Reserve one slot for the oldest ID so later IDs cannot
-                // prevent the ordered preparer from advancing.
-                let reserve = usize::from(id != state.manager.gunzipped_queue.current_id);
-                !state.manager.ignore_rest && state.decoded_queued + reserve >= self.decoded_limit
-            })
-            .unwrap();
-        let size = data.len() as u64;
-        if !cbam_task_manager_push_gunzipped_part(&mut state.manager, data, size, id, file_no) {
+    fn reserve_gunzip_part(&self, id: u32) -> Option<(u32, Vec<u8>)> {
+        let mut state = self.state.lock().unwrap();
+        loop {
+            if state.manager.ignore_rest {
+                return None;
+            }
+            if let Some(slot) =
+                cmemory_pool_with_bam_support_bam_reserve_gunzip(&mut state.decoded_pool, id)
+            {
+                return Some(Self::take_decoded_buffer(
+                    &mut state.decoded_pool.base,
+                    slot,
+                ));
+            }
+            state = self.changed.wait(state).unwrap();
+        }
+    }
+
+    fn reserve_prepare_part(&self) -> Option<(u32, Vec<u8>)> {
+        let mut state = self.state.lock().unwrap();
+        if state.manager.ignore_rest {
+            return None;
+        }
+        let slot = cmemory_pool_reserve(&mut state.decoded_pool.base)
+            .expect("BAM gunzip reserves a buffer for splitter preparation");
+        Some(Self::take_decoded_buffer(
+            &mut state.decoded_pool.base,
+            slot,
+        ))
+    }
+
+    fn take_decoded_buffer(pool: &mut cmemory_pool, slot: u32) -> (u32, Vec<u8>) {
+        let mut part = std::mem::take(&mut pool.parts[slot as usize]);
+        part.clear();
+        (slot, part)
+    }
+
+    fn free_gunzip_part(&self, slot: u32, buffer: Vec<u8>) {
+        let mut state = self.state.lock().unwrap();
+        Self::return_decoded_buffer(&mut state.decoded_pool.base, slot, buffer);
+        self.changed.notify_all();
+    }
+
+    fn return_decoded_buffer(pool: &mut cmemory_pool, slot: u32, mut buffer: Vec<u8>) {
+        if buffer.capacity() > pool.part_size as usize {
+            buffer = Vec::with_capacity(pool.part_size as usize);
+        }
+        pool.parts[slot as usize] = buffer;
+        cmemory_pool_free(pool, slot);
+    }
+
+    fn push_gunzipped_part(&self, slot: u32, data: Vec<u8>, id: u32, file_no: u32) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.manager.ignore_rest {
+            Self::return_decoded_buffer(&mut state.decoded_pool.base, slot, data);
             return false;
         }
-        state.decoded_queued += 1;
+        let size = data.len() as u64;
+        if !cbam_task_manager_push_gunzipped_part(&mut state.manager, data, size, id, file_no) {
+            unreachable!("BAM task manager stop checked under lock");
+        }
+        state.decoded_slots.entry(id).or_default().push_back(slot);
         self.changed.notify_all();
         true
     }
 
-    fn take_next_prepare_for_splitter_task_if_exists(&self) -> Option<(Vec<u8>, u64, u32, u32)> {
-        let mut state = self.state.lock().unwrap();
-        let task =
-            cbam_task_manager_take_next_prepare_for_splitter_task_if_exists(&mut state.manager);
-        if task.is_some() {
-            state.decoded_queued -= 1;
+    fn pop_decoded_slot(state: &mut cbam_task_dispatcher_state, id: u32) -> u32 {
+        let entry = state
+            .decoded_slots
+            .get_mut(&id)
+            .expect("decoded BAM part slot");
+        let slot = entry.pop_front().expect("decoded BAM part slot");
+        if entry.is_empty() {
+            state.decoded_slots.remove(&id);
         }
-        self.changed.notify_all();
-        task
+        slot
+    }
+
+    fn take_next_prepare_for_splitter_task_if_exists(
+        &self,
+    ) -> Option<(Vec<u8>, u64, u32, u32, u32)> {
+        let mut state = self.state.lock().unwrap();
+        let (data, size, id, file_no) =
+            cbam_task_manager_take_next_prepare_for_splitter_task_if_exists(&mut state.manager)?;
+        let slot = Self::pop_decoded_slot(&mut state, id);
+        Some((data, size, id, file_no, slot))
     }
 
     fn notify_id_finished(&self, id: u32) {
         let mut state = self.state.lock().unwrap();
         cbam_task_manager_notify_id_finished(&mut state.manager, id);
+        cmemory_pool_with_bam_support_bam_notify_id_finished(&mut state.decoded_pool, id);
         self.changed.notify_all();
     }
 
@@ -3322,21 +3399,54 @@ impl cbam_task_dispatcher {
         std::mem::take(&mut self.state.lock().unwrap().manager.splitter_prepare_state)
     }
 
-    fn notify_splitter_prepare_task_done(&self, prepare: ssplitter_prepare_state) {
+    fn notify_splitter_prepare_task_done(&self, mut prepare: ssplitter_prepare_state) {
         let mut state = self.state.lock().unwrap();
-        state.manager.splitter_prepare_state = prepare;
+        if state.manager.ignore_rest {
+            Self::free_prepare_buffer(&mut state.decoded_pool.base, &mut prepare);
+        } else {
+            state.manager.splitter_prepare_state = prepare;
+        }
         cbam_task_manager_notify_splitter_prepare_task_done(&mut state.manager);
         self.changed.notify_all();
     }
 
+    fn free_prepare_buffer(pool: &mut cmemory_pool, prepare: &mut ssplitter_prepare_state) {
+        if let Some(slot) = prepare.prev_part_slot.take() {
+            let buffer = prepare
+                .prev_part_data
+                .take()
+                .expect("BAM record carry buffer");
+            Self::return_decoded_buffer(pool, slot, buffer);
+        }
+    }
+
     fn ignore_rest(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut lock = self.state.lock().unwrap();
+        let state = &mut *lock;
+        for (id, slots) in std::mem::take(&mut state.decoded_slots) {
+            let parts = state
+                .manager
+                .gunzipped_queue
+                .m
+                .get_mut(&id)
+                .expect("decoded BAM parts");
+            for (slot, (data, ..)) in slots.into_iter().zip(parts) {
+                Self::return_decoded_buffer(
+                    &mut state.decoded_pool.base,
+                    slot,
+                    std::mem::take(data),
+                );
+            }
+        }
+        Self::free_prepare_buffer(
+            &mut state.decoded_pool.base,
+            &mut state.manager.splitter_prepare_state,
+        );
         cbam_task_manager_ignore_rest(
             &mut state.manager,
-            &mut cmemory_pool::default(),
+            &mut state.decoded_pool.base,
             &mut cmemory_pool::default(),
         );
-        state.decoded_queued = 0;
         self.changed.notify_all();
     }
 }
@@ -4530,6 +4640,25 @@ impl radix_sort_function {
     }
 }
 
+#[doc = "Original function: CKmerBinSorter<SIZE>::Sort (KMC/kmc_core/kb_sorter.h:757)"]
+fn ckmer_bin_sorter_sort_slices<'a, const WORDS: usize>(
+    sorter: &ckmer_bin_sorter,
+    input: &'a mut [[u64; WORDS]],
+    scratch: &'a mut [[u64; WORDS]],
+) -> &'a mut [[u64; WORDS]] {
+    let symbols = sorter.kmer_len + sorter.max_x + u32::from(sorter.max_x != 0);
+    let rec_len = symbols.div_ceil(4);
+    let scratch = &mut scratch[..input.len()];
+    sorter
+        .sort_function
+        .sort(input, scratch, rec_len - 1, sorter.n_sorting_threads);
+    if rec_len % 2 == 0 {
+        input
+    } else {
+        scratch
+    }
+}
+
 // Upstream includes the same RADULS template in a distinct translation unit
 // for each instruction set (raduls_impl.h:756–775).
 macro_rules! raduls_isa_entry {
@@ -4551,37 +4680,6 @@ raduls_isa_entry!(raduls_radix_sort_msd_sse41, "sse4.1");
 raduls_isa_entry!(raduls_radix_sort_msd_sse2, "sse2");
 #[cfg(target_arch = "aarch64")]
 raduls_isa_entry!(raduls_radix_sort_msd_neon, "neon");
-
-#[derive(Default)]
-struct ckmer_bin_sorter_scratch {
-    w1: Vec<[u64; 1]>,
-    w2: Vec<[u64; 2]>,
-    w3: Vec<[u64; 3]>,
-    w4: Vec<[u64; 4]>,
-    w5: Vec<[u64; 5]>,
-    w6: Vec<[u64; 6]>,
-    w7: Vec<[u64; 7]>,
-    w8: Vec<[u64; 8]>,
-}
-
-impl ckmer_bin_sorter_scratch {
-    fn capacity_bytes(&self) -> u64 {
-        [
-            self.w1.capacity(),
-            self.w2.capacity(),
-            self.w3.capacity(),
-            self.w4.capacity(),
-            self.w5.capacity(),
-            self.w6.capacity(),
-            self.w7.capacity(),
-            self.w8.capacity(),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(index, capacity)| (index as u64 + 1) * 8 * capacity as u64)
-        .sum()
-    }
-}
 
 #[cfg(test)]
 #[test]
@@ -5446,6 +5544,45 @@ fn sort_bin_in_place<K: bin_kmer>(
     sort_function.sort(kmers, &mut tmp, byte, n_threads);
     if byte % 2 == 0 {
         kmers.swap_with_slice(&mut tmp);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn packed_sort_slices_preserves_buffer_addresses_and_inactive_records() {
+    const ACTIVE: usize = 1025;
+    const GUARD: [u64; 1] = [u64::MAX];
+    let selected = ckmc_stage2_sort_function().unwrap();
+    for sort_function in [radix_sort_function::Portable, selected] {
+        for (kmer_len, max_x, rec_len) in [(28, 0, 7), (27, 4, 8)] {
+            let sorter = ckmer_bin_sorter {
+                kmer_len,
+                max_x,
+                n_sorting_threads: 2,
+                sort_function,
+                ..ckmer_bin_sorter::default()
+            };
+            let mut input = vec![GUARD; ACTIVE + 2];
+            let mut scratch = vec![GUARD; ACTIVE + 3];
+            let mut random = 26101u64;
+            for record in &mut input[..ACTIVE] {
+                random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
+                *record = [random >> (8 * (8 - rec_len))];
+            }
+            let mut expected = input[..ACTIVE].to_vec();
+            expected.sort_unstable();
+            let sorted_ptr = if rec_len % 2 == 0 {
+                input.as_ptr()
+            } else {
+                scratch.as_ptr()
+            };
+
+            let sorted = ckmer_bin_sorter_sort_slices(&sorter, &mut input[..ACTIVE], &mut scratch);
+            assert_eq!(sorted.as_ptr(), sorted_ptr);
+            assert_eq!(sorted, expected);
+            assert_eq!(input[ACTIVE..], [GUARD; 2]);
+            assert_eq!(scratch[ACTIVE..], [GUARD; 3]);
+        }
     }
 }
 
@@ -6472,6 +6609,7 @@ pub struct ssplitter_prepare_state {
     pub current_file_no: u32,
     pub prev_part_data: Option<Vec<u8>>,
     pub prev_part_size: u64,
+    prev_part_slot: Option<u32>,
 }
 
 impl Default for gunzipped_queue {
@@ -6491,6 +6629,7 @@ impl Default for ssplitter_prepare_state {
             current_file_no: u32::MAX,
             prev_part_data: None,
             prev_part_size: 0,
+            prev_part_slot: None,
         }
     }
 }
@@ -7020,7 +7159,7 @@ pub fn cfastq_reader_process_bam_binary_part(
     file_no: u32,
 ) -> Result<(), String> {
     let mut last_part = Vec::new();
-    cfastq_reader_process_bam_binary_part_with_sink(reader, data, |reader, part| {
+    cfastq_reader_process_bam_binary_part_with_sink(reader, data, |reader, part, _| {
         cfastq_reader_prepare_part_for_splitter(reader, &part, id, file_no);
         last_part = part;
         Ok(true)
@@ -7033,7 +7172,7 @@ pub fn cfastq_reader_process_bam_binary_part(
 fn cfastq_reader_process_bam_binary_part_with_sink(
     reader: &mut cfastq_reader,
     data: &[u8],
-    mut emit: impl FnMut(&mut cfastq_reader, Vec<u8>) -> Result<bool, String>,
+    mut emit: impl FnMut(&mut cfastq_reader, Vec<u8>, bool) -> Result<bool, String>,
 ) -> Result<bool, String> {
     reader.bam_binary_parts_processed += 1;
     reader.part.clear();
@@ -7054,7 +7193,7 @@ fn cfastq_reader_process_bam_binary_part_with_sink(
         if reader.part_filled + isize as u64 > reader.part_size && reader.part_filled != 0 {
             let prepared = std::mem::take(&mut reader.part);
             reader.part_filled = 0;
-            if !emit(reader, prepared)? {
+            if !emit(reader, prepared, false)? {
                 return Ok(false);
             }
         }
@@ -7088,7 +7227,7 @@ fn cfastq_reader_process_bam_binary_part_with_sink(
     if reader.part_filled != 0 {
         let prepared = std::mem::take(&mut reader.part);
         reader.part_filled = 0;
-        return emit(reader, prepared);
+        return emit(reader, prepared, true);
     }
     Ok(true)
 }
@@ -7099,6 +7238,15 @@ pub fn cfastq_reader_prepare_part_for_splitter(
     data: &[u8],
     _id: u32,
     file_no: u32,
+) {
+    cfastq_reader_prepare_part_for_splitter_with_carry(reader, data, file_no, || Some(Vec::new()));
+}
+
+fn cfastq_reader_prepare_part_for_splitter_with_carry(
+    reader: &mut cfastq_reader,
+    data: &[u8],
+    file_no: u32,
+    reserve_carry: impl FnOnce() -> Option<Vec<u8>>,
 ) {
     reader.bam_splitter_parts_prepared += 1;
     let mut data = data.to_vec();
@@ -7207,7 +7355,15 @@ pub fn cfastq_reader_prepare_part_for_splitter(
             }
         }
         if span_multiple_bgzf_blocks {
-            reader.bam_prev_part_data = data[bpos..size].to_vec();
+            if reader.bam_prev_part_data.capacity() == 0 {
+                let Some(buffer) = reserve_carry() else {
+                    return;
+                };
+                reader.bam_prev_part_data = buffer;
+            }
+            reader
+                .bam_prev_part_data
+                .extend_from_slice(&data[bpos..size]);
             reader.bam_prev_part_size = reader.bam_prev_part_data.len() as u64;
             reader
                 .pushed_parts
@@ -7241,37 +7397,63 @@ pub fn cfastq_reader_process_bam(reader: &mut cfastq_reader) -> Result<(), Strin
 fn cfastq_reader_prepare_bam_task(
     reader: &mut cfastq_reader,
     tasks: &cbam_task_dispatcher,
-    data: &[u8],
-    id: u32,
+    data: Vec<u8>,
+    size: u64,
     file_no: u32,
+    slot: u32,
     consume: &mut dyn FnMut(Vec<u8>, ReadType) -> Result<bool, String>,
 ) -> Result<bool, String> {
     let mut previous = tasks.take_prepare_state();
     if previous.current_file_no != file_no && previous.prev_part_size != 0 {
+        tasks.free_gunzip_part(slot, data);
+        if let Some(slot) = previous.prev_part_slot {
+            tasks.free_gunzip_part(
+                slot,
+                previous.prev_part_data.expect("BAM record carry buffer"),
+            );
+        }
         return Err("Error: truncated BAM record".to_string());
     }
     reader.bam_current_file_no =
         (previous.current_file_no != u32::MAX).then_some(previous.current_file_no);
     reader.bam_prev_part_data = previous.prev_part_data.take().unwrap_or_default();
     reader.bam_prev_part_size = previous.prev_part_size;
-    cfastq_reader_prepare_part_for_splitter(reader, data, id, file_no);
-
-    let mut more = true;
-    for (part, read_type) in reader.pushed_parts.drain(..) {
-        if !consume(part, read_type)? {
-            more = false;
-            break;
+    let mut carry_slot = previous.prev_part_slot;
+    cfastq_reader_prepare_part_for_splitter_with_carry(
+        reader,
+        &data[..size as usize],
+        file_no,
+        || {
+            let (slot, buffer) = tasks.reserve_prepare_part()?;
+            carry_slot = Some(slot);
+            Some(buffer)
+        },
+    );
+    tasks.free_gunzip_part(slot, data);
+    if reader.bam_prev_part_size == 0 {
+        if let Some(slot) = carry_slot.take() {
+            tasks.free_gunzip_part(slot, std::mem::take(&mut reader.bam_prev_part_data));
         }
     }
-    if !more {
+
+    let result = (|| {
+        for (part, read_type) in reader.pushed_parts.drain(..) {
+            if !consume(part, read_type)? {
+                return Ok(false);
+            }
+        }
+        Ok::<_, String>(true)
+    })();
+    if !matches!(result, Ok(true)) {
         tasks.ignore_rest();
     }
     tasks.notify_splitter_prepare_task_done(ssplitter_prepare_state {
         current_file_no: reader.bam_current_file_no.unwrap_or(u32::MAX),
         prev_part_data: Some(std::mem::take(&mut reader.bam_prev_part_data)),
         prev_part_size: reader.bam_prev_part_size,
+        prev_part_slot: carry_slot,
     });
-    Ok(more)
+    result
 }
 
 #[doc = "Original function: CFastqReader::ProcessBam (KMC/kmc_core/fastq_reader.cpp:366)"]
@@ -7282,35 +7464,47 @@ fn cfastq_reader_process_bam_from_tasks(
 ) -> Result<(), String> {
     use cbam_task_manager_task_type::{Gunzip, PrepareForSplitter};
 
-    while let Some((task, data, size, id, file_no)) = tasks.pop_task() {
+    while let Some((task, data, size, id, file_no, slot)) = tasks.pop_task() {
         match task {
             Gunzip => {
+                let Some((slot, buffer)) = tasks.reserve_gunzip_part(id) else {
+                    tasks.free_binary_part(data);
+                    return Ok(());
+                };
+                let mut reserved_slot = Some(slot);
+                reader.part = buffer;
                 let more = cfastq_reader_process_bam_binary_part_with_sink(
                     reader,
                     &data[..size as usize],
-                    |reader, expanded| {
-                        if !tasks.push_gunzipped_part(expanded, id, file_no) {
+                    |reader, expanded, last_part| {
+                        let slot = reserved_slot.take().expect("BAM gunzip buffer reserved");
+                        if !tasks.push_gunzipped_part(slot, expanded, id, file_no) {
                             return Ok(false);
                         }
-                        while let Some((part, size, part_id, part_file)) =
+                        while let Some((part, size, _, part_file, slot)) =
                             tasks.take_next_prepare_for_splitter_task_if_exists()
                         {
                             if !cfastq_reader_prepare_bam_task(
-                                reader,
-                                tasks,
-                                &part[..size as usize],
-                                part_id,
-                                part_file,
-                                consume,
+                                reader, tasks, part, size, part_file, slot, consume,
                             )? {
                                 return Ok(false);
                             }
                         }
+                        if !last_part {
+                            let Some((slot, buffer)) = tasks.reserve_gunzip_part(id) else {
+                                return Ok(false);
+                            };
+                            reserved_slot = Some(slot);
+                            reader.part = buffer;
+                        }
                         Ok(true)
                     },
-                )?;
+                );
+                if let Some(slot) = reserved_slot {
+                    tasks.free_gunzip_part(slot, std::mem::take(&mut reader.part));
+                }
                 tasks.free_binary_part(data);
-                if !more {
+                if !more? {
                     return Ok(());
                 }
                 tasks.notify_id_finished(id);
@@ -7319,9 +7513,10 @@ fn cfastq_reader_process_bam_from_tasks(
                 if !cfastq_reader_prepare_bam_task(
                     reader,
                     tasks,
-                    &data[..size as usize],
-                    id,
+                    data,
+                    size,
                     file_no,
+                    slot.expect("BAM prepare task has a decoded buffer"),
                     consume,
                 )? {
                     return Ok(());
@@ -11712,7 +11907,9 @@ pub fn ckmc_adjust_memory_limits_small_k(
 fn cbinary_files_reader_process_kmc(
     mut files: cinput_files_queue,
     queue: &cbinary_pack_queue,
+    progress: &mut cbinary_reader_progress,
 ) -> Result<(), String> {
+    cbinary_files_reader_notify_readed(progress, 0);
     while let Some(path) = cinput_files_queue_pop(&mut files) {
         let Some(mut part) = queue.reserve() else {
             return Ok(());
@@ -11732,6 +11929,7 @@ fn cbinary_files_reader_process_kmc(
             part.extend_from_slice(ckmer_api_to_string(&kmer).as_bytes());
             part.push(b'\n');
             if part.len() == part_size {
+                cbinary_files_reader_notify_readed(progress, (part.len() / rec_size) as u64);
                 if !cbinary_pack_queue_push(queue, part, file_part, CompressionType::Plain) {
                     ckmcfile_close(&mut kmc_file);
                     return Ok(());
@@ -11748,8 +11946,11 @@ fn cbinary_files_reader_process_kmc(
         ckmcfile_close(&mut kmc_file);
         if part.is_empty() {
             queue.recycle(part);
-        } else if !cbinary_pack_queue_push(queue, part, file_part, CompressionType::Plain) {
-            return Ok(());
+        } else {
+            cbinary_files_reader_notify_readed(progress, (part.len() / rec_size) as u64);
+            if !cbinary_pack_queue_push(queue, part, file_part, CompressionType::Plain) {
+                return Ok(());
+            }
         }
     }
     cbinary_pack_queue_push(queue, Vec::new(), FilePart::End, CompressionType::Plain);
@@ -11772,6 +11973,48 @@ struct cbinary_reader_file {
     file: File,
     path: String,
     compression: CompressionType,
+}
+
+struct cbinary_reader_progress {
+    progress: cpercent_progress,
+    stderr: Option<cerr_percent_progress_observer>,
+}
+
+impl cbinary_reader_progress {
+    fn new(total_size: u64, show_progress: bool, null_observer: bool) -> Self {
+        let label = "Stage 1: ".to_string();
+        let mut progress = cpercent_progress_cpercent_progress(label.clone(), show_progress);
+        cpercent_progress_set_max_val(&mut progress, total_size);
+        let stderr = if null_observer {
+            null_percent_progress_observer_set_label(
+                &mut null_percent_progress_observer::default(),
+                label,
+            );
+            None
+        } else {
+            let mut observer = cerr_percent_progress_observer::default();
+            cerr_percent_progress_observer_set_label(&mut observer, label);
+            Some(observer)
+        };
+        Self { progress, stderr }
+    }
+}
+
+#[doc = "Original function: CBinaryFilesReader::notify_readed (KMC/kmc_core/binary_reader.h:51)"]
+fn cbinary_files_reader_notify_readed(progress: &mut cbinary_reader_progress, read: u64) {
+    if let Some(percent) = cpercent_progress_notify_progress(&mut progress.progress, read) {
+        if let Some(observer) = &progress.stderr {
+            eprint!(
+                "{}",
+                cerr_percent_progress_observer_progress_changed(observer, percent)
+            );
+        } else {
+            null_percent_progress_observer_progress_changed(
+                &null_percent_progress_observer::default(),
+                percent,
+            );
+        }
+    }
 }
 
 #[doc = "Original function: CBinaryFilesReader::OpenFile (KMC/kmc_core/binary_reader.h:63)"]
@@ -11797,6 +12040,7 @@ fn cbinary_files_reader_read_chunk(
     input: &mut cbinary_reader_file,
     queue: &cbinary_pack_queue,
     part: FilePart,
+    progress: &mut cbinary_reader_progress,
 ) -> Result<Option<usize>, String> {
     let Some(mut buffer) = queue.reserve() else {
         return Ok(None);
@@ -11807,6 +12051,7 @@ fn cbinary_files_reader_read_chunk(
             result => break result.map_err(|error| format!("{}: {error}", input.path))?,
         }
     };
+    cbinary_files_reader_notify_readed(progress, bytes as u64);
     if bytes == 0 && part == FilePart::Middle {
         queue.recycle(buffer);
     } else {
@@ -11827,22 +12072,26 @@ fn cbinary_files_reader_process(
     file_type: InputType,
     queues: &[cbinary_pack_queue],
     bam: Option<(&cbam_task_dispatcher, usize)>,
+    progress: &mut cbinary_reader_progress,
 ) -> Result<(), String> {
     if file_type == InputType::Bam {
         let (tasks, part_size) = bam.expect("BAM binary reader has a task manager");
-        return cbinary_files_reader_process_bam(files, part_size, tasks);
+        return cbinary_files_reader_process_bam(files, part_size, tasks, progress);
     }
     if file_type == InputType::Kmc {
         if let Some(queue) = queues.first() {
-            return cbinary_files_reader_process_kmc(files, queue);
+            return cbinary_files_reader_process_kmc(files, queue, progress);
         }
         return Ok(());
     }
+    cbinary_files_reader_notify_readed(progress, 0);
     let mut lanes = Vec::with_capacity(queues.len());
     for queue in queues {
         if let Some(path) = cinput_files_queue_pop(&mut files) {
             let mut input = cbinary_files_reader_open_file(path)?;
-            if cbinary_files_reader_read_chunk(&mut input, queue, FilePart::Begin)?.is_none() {
+            if cbinary_files_reader_read_chunk(&mut input, queue, FilePart::Begin, progress)?
+                .is_none()
+            {
                 return Ok(());
             }
             lanes.push(Some(input));
@@ -11856,7 +12105,7 @@ fn cbinary_files_reader_process(
     while remaining != 0 {
         for (lane, queue) in lanes.iter_mut().zip(queues) {
             let Some(input) = lane.as_mut() else { continue };
-            match cbinary_files_reader_read_chunk(input, queue, FilePart::Middle)? {
+            match cbinary_files_reader_read_chunk(input, queue, FilePart::Middle, progress)? {
                 None => return Ok(()),
                 Some(0) => {
                     if !cbinary_pack_queue_push(queue, Vec::new(), FilePart::End, input.compression)
@@ -11866,8 +12115,13 @@ fn cbinary_files_reader_process(
                     *lane = None;
                     if let Some(path) = cinput_files_queue_pop(&mut files) {
                         let mut input = cbinary_files_reader_open_file(path)?;
-                        if cbinary_files_reader_read_chunk(&mut input, queue, FilePart::Begin)?
-                            .is_none()
+                        if cbinary_files_reader_read_chunk(
+                            &mut input,
+                            queue,
+                            FilePart::Begin,
+                            progress,
+                        )?
+                        .is_none()
                         {
                             return Ok(());
                         }
@@ -11889,9 +12143,29 @@ fn cwbinary_files_reader_operator(
     params: &stage1_params,
     queues: &[cbinary_pack_queue],
     bam: Option<(&cbam_task_dispatcher, usize)>,
+    show_progress: bool,
 ) -> Result<(), String> {
     let files = cinput_files_queue_cinput_files_queue(&params.input_files);
-    let result = cbinary_files_reader_process(files, params.input_file_type.into(), queues, bam);
+    let result = (|| {
+        let (total_size, _) = cbinary_files_reader_get_sizes(params)?;
+        let mut progress = cbinary_reader_progress::new(
+            total_size,
+            show_progress,
+            params.percent_progress_observer_set,
+        );
+        cbinary_files_reader_process(
+            files,
+            params.input_file_type.into(),
+            queues,
+            bam,
+            &mut progress,
+        )
+    })();
+    if result.is_err() {
+        if let Some((tasks, _)) = bam {
+            tasks.ignore_rest();
+        }
+    }
     for queue in queues {
         cbinary_pack_queue_mark_completed(queue);
     }
@@ -11934,6 +12208,7 @@ fn cbinary_files_reader_process_single_bam_file(
     next_id: &mut u32,
     part_size: usize,
     tasks: &cbam_task_dispatcher,
+    progress: &mut cbinary_reader_progress,
 ) -> Result<bool, String> {
     let mut input = cbinary_files_reader_open_file(path)?;
     let mut buffer = tasks.reserve_binary_part(part_size);
@@ -11949,6 +12224,7 @@ fn cbinary_files_reader_process_single_bam_file(
         if read == 0 {
             break;
         }
+        cbinary_files_reader_notify_readed(progress, read as u64);
         let filled = carry + read;
         let end = cbinary_files_reader_find_last_bgzf_block_end(&buffer[..filled])?;
         if end == 0 {
@@ -11985,6 +12261,7 @@ fn cbinary_files_reader_process_bam(
     mut files: cinput_files_queue,
     part_size: usize,
     tasks: &cbam_task_dispatcher,
+    progress: &mut cbinary_reader_progress,
 ) -> Result<(), String> {
     let mut file_no = 0;
     let mut next_id = 0;
@@ -11996,6 +12273,7 @@ fn cbinary_files_reader_process_bam(
                 &mut next_id,
                 part_size,
                 tasks,
+                progress,
             )? {
                 break;
             }
@@ -12049,13 +12327,14 @@ fn cbinary_files_readers_process(
     // The binary reader pool reserves three equally sized parts per reader.
     let binary_part_size = binary_memory / (3 * u64::from(readers));
     if file_type == InputType::Bam {
-        let tasks = cbam_task_dispatcher::new(readers as usize);
+        let tasks = cbam_task_dispatcher::new(readers as usize, part_size);
         std::thread::scope(|scope| {
             let raw_worker = scope.spawn(|| {
                 cwbinary_files_reader_operator(
                     params,
                     &[],
                     Some((&tasks, binary_part_size as usize)),
+                    input_limit.is_none(),
                 )
             });
             let jobs: Vec<_> = (0..readers)
@@ -12129,7 +12408,9 @@ fn cbinary_files_readers_process(
             .map(|_| cbinary_pack_queue::with_raw_buffers(binary_part_size as usize))
             .collect();
         std::thread::scope(|scope| {
-            let raw_worker = scope.spawn(|| cwbinary_files_reader_operator(params, &queues, None));
+            let raw_worker = scope.spawn(|| {
+                cwbinary_files_reader_operator(params, &queues, None, input_limit.is_none())
+            });
             let jobs: Vec<_> = queues
                 .iter()
                 .map(|queue| {
@@ -12246,19 +12527,27 @@ fn ckmc_split_input_parts<T: Send>(
 
 #[doc = "Original function: CBinaryFilesReader::GetPredictedSize (KMC/kmc_core/binary_reader.h:399)"]
 fn cbinary_files_reader_get_predicted_size(params: &stage1_params) -> Result<u64, String> {
-    let mut size = 0;
+    cbinary_files_reader_get_sizes(params).map(|(_, predicted)| predicted)
+}
+
+fn cbinary_files_reader_get_sizes(params: &stage1_params) -> Result<(u64, u64), String> {
+    let mut total_size = 0;
+    let mut predicted_size = 0;
     for path in &params.input_files {
         if params.input_file_type == InputFileType::Kmc {
             let mut file = ckmcfile_ckmcfile();
             if !ckmcfile_open_for_listing(&mut file, path) {
                 return Err(format!("Cannot open KMC database: {path}"));
             }
-            size = file.total_kmers;
+            total_size += file.total_kmers;
+            predicted_size = file.total_kmers;
+            ckmcfile_close(&mut file);
         } else {
             let bytes = std::fs::metadata(path)
                 .map_err(|error| format!("{path}: {error}"))?
                 .len();
-            size += if params.input_file_type == InputFileType::Bam {
+            total_size += bytes;
+            predicted_size += if params.input_file_type == InputFileType::Bam {
                 (bytes as f64 * 0.7) as u64
             } else if path.ends_with(".gz") {
                 (bytes as f64 * 3.2) as u64
@@ -12267,7 +12556,7 @@ fn cbinary_files_reader_get_predicted_size(params: &stage1_params) -> Result<u64
             };
         }
     }
-    Ok(size)
+    Ok((total_size, predicted_size))
 }
 
 #[doc = "Original function: CKMC<SIZE>::CheckAndReportMissingEOLs (KMC/kmc_core/kmc.h:754)"]
@@ -12440,16 +12729,15 @@ fn ckmer_bin_sorter_load_first<K: bin_kmer, const BOTH_STRANDS: bool>(
 }
 
 #[doc = "Original function: CKmerBinSorter<SIZE>::ExpandKmersAll (KMC/kmc_core/kb_sorter.h:251)"]
-fn ckmer_bin_sorter_expand_kmers_all<K: bin_kmer>(
+fn ckmer_bin_sorter_expand_kmers_all_into<K: bin_kmer>(
     data: &[u8],
     k: u32,
-    capacity: usize,
-) -> Result<Vec<K>, String> {
+    mut emit: impl FnMut(K),
+) -> Result<(), String> {
     let size = k.div_ceil(32);
     let mut mask = K::zero(size);
     mask.set_n_1(k * 2);
     let mut pos = 0;
-    let mut kmers = Vec::with_capacity(capacity);
     while pos < data.len() {
         let additional = u32::from(data[pos]);
         pos += 1;
@@ -12458,31 +12746,40 @@ fn ckmer_bin_sorter_expand_kmers_all<K: bin_kmer>(
         }
         let (mut kmer, _, mut byte_shift) =
             ckmer_bin_sorter_load_first::<K, false>(data, k, &mask, &mut pos);
-        kmers.push(kmer.clone());
+        emit(kmer.clone());
         for _ in 0..additional {
             let symbol = ckmer_bin_sorter_get_next_symb(data, &mut pos, &mut byte_shift);
             kmer.shl_insert(symbol);
             kmer.mask(&mask);
-            kmers.push(kmer.clone());
+            emit(kmer.clone());
         }
         if byte_shift != 6 {
             pos += 1;
         }
     }
-    Ok(kmers)
+    Ok(())
 }
 
-#[doc = "Original function: CKmerBinSorter<SIZE>::ExpandKmersBoth (KMC/kmc_core/kb_sorter.h:299)"]
-fn ckmer_bin_sorter_expand_kmers_both<K: bin_kmer>(
+fn ckmer_bin_sorter_expand_kmers_all<K: bin_kmer>(
     data: &[u8],
     k: u32,
     capacity: usize,
 ) -> Result<Vec<K>, String> {
+    let mut records = Vec::with_capacity(capacity);
+    ckmer_bin_sorter_expand_kmers_all_into(data, k, |record| records.push(record))?;
+    Ok(records)
+}
+
+#[doc = "Original function: CKmerBinSorter<SIZE>::ExpandKmersBoth (KMC/kmc_core/kb_sorter.h:299)"]
+fn ckmer_bin_sorter_expand_kmers_both_into<K: bin_kmer>(
+    data: &[u8],
+    k: u32,
+    mut emit: impl FnMut(K),
+) -> Result<(), String> {
     let size = k.div_ceil(32);
     let mut mask = K::zero(size);
     mask.set_n_1(k * 2);
     let mut pos = 0;
-    let mut kmers = Vec::with_capacity(capacity);
     while pos < data.len() {
         let additional = u32::from(data[pos]);
         pos += 1;
@@ -12491,7 +12788,7 @@ fn ckmer_bin_sorter_expand_kmers_both<K: bin_kmer>(
         }
         let (mut kmer, mut rev_kmer, mut byte_shift) =
             ckmer_bin_sorter_load_first::<K, true>(data, k, &mask, &mut pos);
-        kmers.push(if kmer.compare(&rev_kmer).is_lt() {
+        emit(if kmer.compare(&rev_kmer).is_lt() {
             kmer.clone()
         } else {
             rev_kmer.clone()
@@ -12501,7 +12798,7 @@ fn ckmer_bin_sorter_expand_kmers_both<K: bin_kmer>(
             kmer.shl_insert(symbol);
             kmer.mask(&mask);
             rev_kmer.shr_insert(3 - symbol, (k - 1) * 2);
-            kmers.push(if kmer.compare(&rev_kmer).is_lt() {
+            emit(if kmer.compare(&rev_kmer).is_lt() {
                 kmer.clone()
             } else {
                 rev_kmer.clone()
@@ -12511,7 +12808,17 @@ fn ckmer_bin_sorter_expand_kmers_both<K: bin_kmer>(
             pos += 1;
         }
     }
-    Ok(kmers)
+    Ok(())
+}
+
+fn ckmer_bin_sorter_expand_kmers_both<K: bin_kmer>(
+    data: &[u8],
+    k: u32,
+    capacity: usize,
+) -> Result<Vec<K>, String> {
+    let mut records = Vec::with_capacity(capacity);
+    ckmer_bin_sorter_expand_kmers_both_into(data, k, |record| records.push(record))?;
+    Ok(records)
 }
 
 #[doc = "Original function: calc_counter_size (KMC/kmc_core/defs.h:154)"]
@@ -12525,17 +12832,16 @@ pub fn calc_counter_size(cutoff_max: u64, counter_max: u64) -> u32 {
 }
 
 #[doc = "Original function: CKmerBinSorter<SIZE>::ExpandKxmersAll (KMC/kmc_core/kb_sorter.h:640)"]
-fn ckmer_bin_sorter_expand_kxmers_all<K: bin_kmer>(
+fn ckmer_bin_sorter_expand_kxmers_all_into<K: bin_kmer>(
     data: &[u8],
     k: u32,
     max_x: u32,
-    capacity: usize,
-) -> Result<Vec<K>, String> {
+    mut emit: impl FnMut(K),
+) -> Result<(), String> {
     let size = k.div_ceil(32);
     let mut mask = K::zero(size);
     mask.set_n_1(k * 2);
     let mut pos = 0;
-    let mut kxmers = Vec::with_capacity(capacity);
     while pos < data.len() {
         let additional = u32::from(data[pos]);
         pos += 1;
@@ -12553,7 +12859,7 @@ fn ckmer_bin_sorter_expand_kxmers_all<K: bin_kmer>(
             }
             left -= x;
             kxmer.set_2bits(u64::from(x), (k + max_x) * 2);
-            kxmers.push(kxmer.clone());
+            emit(kxmer.clone());
             if left == 0 {
                 break;
             }
@@ -12566,21 +12872,31 @@ fn ckmer_bin_sorter_expand_kxmers_all<K: bin_kmer>(
             pos += 1;
         }
     }
-    Ok(kxmers)
+    Ok(())
 }
 
-#[doc = "Original function: CKmerBinSorter<SIZE>::ExpandKxmerBothParallel (KMC/kmc_core/kb_sorter.h:371)"]
-fn ckmer_bin_sorter_expand_kxmer_both_parallel<K: bin_kmer>(
+fn ckmer_bin_sorter_expand_kxmers_all<K: bin_kmer>(
     data: &[u8],
     k: u32,
     max_x: u32,
     capacity: usize,
 ) -> Result<Vec<K>, String> {
+    let mut records = Vec::with_capacity(capacity);
+    ckmer_bin_sorter_expand_kxmers_all_into(data, k, max_x, |record| records.push(record))?;
+    Ok(records)
+}
+
+#[doc = "Original function: CKmerBinSorter<SIZE>::ExpandKxmerBothParallel (KMC/kmc_core/kb_sorter.h:371)"]
+fn ckmer_bin_sorter_expand_kxmer_both_parallel_into<K: bin_kmer>(
+    data: &[u8],
+    k: u32,
+    max_x: u32,
+    mut emit: impl FnMut(K),
+) -> Result<(), String> {
     let size = k.div_ceil(32);
     let mut mask = K::zero(size);
     mask.set_n_1(k * 2);
     let mut pos = 0;
-    let mut kxmers = Vec::with_capacity(capacity);
     while pos < data.len() {
         let additional = u32::from(data[pos]);
         pos += 1;
@@ -12607,19 +12923,32 @@ fn ckmer_bin_sorter_expand_kxmer_both_parallel<K: bin_kmer>(
                 x += 1;
             } else {
                 kxmer.set_2bits(u64::from(x), (k + max_x) * 2);
-                kxmers.push(kxmer);
+                emit(kxmer);
                 x = 0;
                 forward = next_forward;
                 kxmer = if forward { kmer.clone() } else { rev.clone() };
             }
         }
         kxmer.set_2bits(u64::from(x), (k + max_x) * 2);
-        kxmers.push(kxmer);
+        emit(kxmer);
         if byte_shift != 6 {
             pos += 1;
         }
     }
-    Ok(kxmers)
+    Ok(())
+}
+
+fn ckmer_bin_sorter_expand_kxmer_both_parallel<K: bin_kmer>(
+    data: &[u8],
+    k: u32,
+    max_x: u32,
+    capacity: usize,
+) -> Result<Vec<K>, String> {
+    let mut records = Vec::with_capacity(capacity);
+    ckmer_bin_sorter_expand_kxmer_both_parallel_into(data, k, max_x, |record| {
+        records.push(record)
+    })?;
+    Ok(records)
 }
 
 #[doc = "Original function: CExpanderPackQueue::CExpanderPackQueue (KMC/kmc_core/kb_sorter.h:137)"]
@@ -12643,79 +12972,6 @@ fn cexpander_pack_queue_pop(
         input_start..queue.input_start,
         output_start..queue.output_start,
     ))
-}
-
-#[doc = "Original function: CExpandThread<SIZE>::operator() (KMC/kmc_core/kb_sorter.h:538)"]
-fn cexpand_thread_operator<K: bin_kmer>(
-    queue: &std::sync::Mutex<cexpander_pack_queue>,
-    data: &[u8],
-    k: u32,
-    max_x: u32,
-) -> Result<Vec<(u64, Vec<K>)>, String> {
-    let mut filled_regions = Vec::new();
-    loop {
-        let pack = cexpander_pack_queue_pop(&mut queue.lock().unwrap());
-        let Some((input, output)) = pack else {
-            break;
-        };
-        let estimated_records = usize::try_from(output.end - output.start)
-            .map_err(|_| "Expander record count overflow")?;
-        let keys = ckmer_bin_sorter_expand_kxmer_both_parallel(
-            &data[input.start as usize..input.end as usize],
-            k,
-            max_x,
-            estimated_records,
-        )?;
-        filled_regions.push((input.start, keys));
-    }
-    Ok(filled_regions)
-}
-
-fn ckmer_bin_sorter_expand_kxmers_both_packs<K: bin_kmer>(
-    data: &[u8],
-    k: u32,
-    max_x: u32,
-    capacity: usize,
-    packs: &[(u64, u64)],
-    threads: u32,
-) -> Result<Vec<K>, String> {
-    let workers = (threads as usize).min(packs.len());
-    if workers < 2 {
-        return ckmer_bin_sorter_expand_kxmer_both_parallel(data, k, max_x, capacity);
-    }
-    let (total_bytes, _) = packs
-        .iter()
-        .try_fold((0u64, 0u64), |(bytes, records), &(b, r)| {
-            bytes.checked_add(b).zip(records.checked_add(r))
-        })
-        .ok_or("Expander pack size overflow")?;
-    if total_bytes != data.len() as u64 {
-        return Err("Expander packs do not cover the bin".to_string());
-    }
-
-    let queue = std::sync::Mutex::new(cexpander_pack_queue_cexpander_pack_queue(packs));
-    let mut filled_regions = std::thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(workers - 1);
-        for _ in 1..workers {
-            handles.push(scope.spawn(|| cexpand_thread_operator(&queue, data, k, max_x)));
-        }
-        let mut regions = cexpand_thread_operator(&queue, data, k, max_x)?;
-        for handle in handles {
-            regions.extend(handle.join().map_err(|_| "KMC expander thread failed")??);
-        }
-        Ok::<_, String>(regions)
-    })?;
-    filled_regions.sort_unstable_by_key(|&(start, _)| start);
-
-    // Workers own the written records of their packs, so the reserved but
-    // unwritten gaps are absent when the filled regions are joined.
-    let mut regions = filled_regions.into_iter();
-    let mut output = regions.next().map(|(_, keys)| keys).unwrap_or_default();
-    output.reserve_exact(regions.as_slice().iter().map(|(_, keys)| keys.len()).sum());
-    for (_, keys) in regions {
-        output.extend(keys);
-    }
-    Ok(output)
 }
 
 fn ckmer_bin_sorter_pre_compact_chunk<K, C>(kxmers: &mut [K], counts: &mut [C]) -> usize
@@ -12765,15 +13021,18 @@ fn ckmer_bin_sorter_move_precompacted_keys<K: bin_kmer>(
 }
 
 #[doc = "Original function: CKmerBinSorter<SIZE>::PreCompactKxmers (KMC/kmc_core/kb_sorter.h:844)"]
-fn ckmer_bin_sorter_pre_compact_kxmers<K, C>(kxmers: &mut Vec<K>, threads: u32) -> Vec<C>
+fn ckmer_bin_sorter_pre_compact_kxmers_into<K, C>(
+    kxmers: &mut [K],
+    counters: &mut [C],
+    threads: u32,
+) -> usize
 where
     K: bin_kmer,
     C: Copy + Send + From<u8> + std::ops::AddAssign,
 {
-    let mut counters = vec![C::from(0); kxmers.len()];
     let workers = (threads.max(1) as usize).min(kxmers.len().max(1));
-    let compacted = if workers == 1 {
-        ckmer_bin_sorter_pre_compact_chunk(kxmers, &mut counters)
+    if workers == 1 {
+        ckmer_bin_sorter_pre_compact_chunk(kxmers, counters)
     } else {
         let chunk_size = kxmers.len() / workers;
         let sizes = std::thread::scope(|scope| {
@@ -12823,24 +13082,36 @@ where
             compacted += end - first;
         }
         compacted
-    };
+    }
+}
 
+fn ckmer_bin_sorter_pre_compact_kxmers<K, C>(kxmers: &mut Vec<K>, threads: u32) -> Vec<C>
+where
+    K: bin_kmer,
+    C: Copy + Send + From<u8> + std::ops::AddAssign,
+{
+    let mut counters = vec![C::from(0); kxmers.len()];
+    let compacted = ckmer_bin_sorter_pre_compact_kxmers_into(kxmers, &mut counters, threads);
     counters.truncate(compacted);
     kxmers.truncate(compacted);
     counters
 }
 
-enum ckxmer_counts {
+enum ckxmer_counts<'a> {
     Narrow(Vec<u32>),
     Wide(Vec<u64>),
+    ArenaNarrow(&'a [u32]),
+    ArenaWide(&'a [u64]),
 }
 
-impl ckxmer_counts {
+impl ckxmer_counts<'_> {
     #[inline]
     fn get(&self, index: usize) -> u64 {
         match self {
             Self::Narrow(values) => u64::from(values[index]),
             Self::Wide(values) => values[index],
+            Self::ArenaNarrow(values) => u64::from(values[index]),
+            Self::ArenaWide(values) => values[index],
         }
     }
 }
@@ -12861,24 +13132,41 @@ mod kxmer_pack_tests {
             for offset in 0..bytes {
                 data.push((index * 67 + offset * 21) as u8);
             }
-            packs.push((u64::from(bytes) + 1, 1));
+            packs.push((u64::from(bytes) + 1, u64::from(additional + 1)));
         }
-
-        let serial =
+        let sorter = ckmer_bin_sorter {
+            kmer_len: k,
+            max_x: 3,
+            both_strands: true,
+            n_sorting_threads: 4,
+            ..Default::default()
+        };
+        let mut serial =
             ckmer_bin_sorter_expand_kxmer_both_parallel::<[u64; 1]>(&data, k, 3, 0).unwrap();
-        let parallel =
-            ckmer_bin_sorter_expand_kxmers_both_packs::<[u64; 1]>(&data, k, 3, 0, &packs, 4)
+        let capacity = packs.iter().map(|&(_, records)| records as usize).sum();
+        let mut parallel = vec![[0]; capacity];
+        let count =
+            ckmer_bin_sorter_expand_kxmers_both_into_arena(&data, &sorter, &packs, &mut parallel)
                 .unwrap();
-        assert_eq!(parallel, serial);
-        assert!(ckmer_bin_sorter_expand_kxmers_both_packs::<[u64; 1]>(
+        serial.sort_unstable();
+        parallel[..count].sort_unstable();
+        assert_eq!(&parallel[..count], serial);
+        assert!(ckmer_bin_sorter_expand_kxmers_both_into_arena(
             &data,
-            k,
-            3,
-            0,
+            &sorter,
             &packs[..packs.len() - 1],
-            4
+            &mut parallel
         )
         .is_err());
+    }
+
+    #[test]
+    fn arena_expansion_moves_only_records_needed_to_fill_gaps() {
+        let mut keys = [0, 0, 3, 4, 0, 6, 0, 8, 9];
+        let mut regions = vec![(7, 2), (0, 0), (5, 1), (2, 2)];
+        let valid = ckmer_bin_sorter_remove_expander_gaps(&mut keys, &mut regions);
+        assert_eq!(valid, 5);
+        assert_eq!(&keys[..valid], &[9, 8, 3, 4, 6]);
     }
 
     #[test]
@@ -13082,7 +13370,7 @@ fn ckmer_bin_sorter_kxmer_subarrays<K: bin_kmer>(
 fn ckmer_bin_sorter_kxmer_pre_compact<K: bin_kmer>(
     kxmers: &mut Vec<K>,
     threads: u32,
-) -> ckxmer_counts {
+) -> ckxmer_counts<'static> {
     if kxmers.len() as u64 <= u64::from(u32::MAX) {
         ckxmer_counts::Narrow(ckmer_bin_sorter_pre_compact_kxmers(kxmers, threads))
     } else {
@@ -13111,17 +13399,6 @@ fn ckmer_bin_sorter_compact_kxmers<K: bin_kmer>(
     ckmer_bin_sorter_compact_counts::<K, _>(id, runs, sorter)
 }
 
-fn ckmer_bin_sorter_kxmer_runs<K: bin_kmer>(
-    mut kxmers: Vec<K>,
-    k: u32,
-    max_x: u32,
-    threads: u32,
-) -> impl Iterator<Item = (K, u64)> {
-    let counters = ckmer_bin_sorter_kxmer_pre_compact(&mut kxmers, threads);
-    let ranges = ckmer_bin_sorter_kxmer_subarrays(&kxmers, k, max_x);
-    ckxmer_set_count_runs(kxmers, &ranges, k, move |i| counters.get(i))
-}
-
 fn ckxmer_set_count_runs<K: bin_kmer, B: AsRef<[K]>>(
     buffer: B,
     ranges: &[sub_array_desc],
@@ -13147,18 +13424,6 @@ fn ckxmer_set_count_runs<K: bin_kmer, B: AsRef<[K]>>(
         }
         Some((key, count))
     })
-}
-
-#[doc = "Original function: CKmerBinSorter<SIZE>::CompactKmers (KMC/kmc_core/kb_sorter.h:1128)"]
-fn ckmer_bin_sorter_compact_kmers<K: bin_kmer>(
-    id: i32,
-    kmers: &[K],
-    sorter: &ckmer_bin_sorter,
-) -> compacted_kmer_bin {
-    let runs = kmers
-        .chunk_by(|a, b| a.words() == b.words())
-        .map(|run| (&run[0], run.len() as u64));
-    ckmer_bin_sorter_compact_counts::<K, _>(id, runs, sorter)
 }
 
 #[derive(Clone, Copy)]
@@ -13343,14 +13608,18 @@ fn ckxmer_merger_process_packed<K: bin_kmer>(
     (written, stats)
 }
 
-#[doc = "Original function: CKXmerSetMultiThreaded::Process (KMC/kmc_core/kxmer_set.h:638)"]
-fn ckxmer_set_multi_threaded_process_packed<K: bin_kmer>(
-    id: i32,
+struct ckxmer_merge_parts {
+    parts: Vec<Vec<sub_array_desc>>,
+    sizes: Vec<usize>,
+    allocated: usize,
+}
+
+fn ckxmer_set_multi_threaded_prepare<K: bin_kmer>(
     buffer: &[K],
     counters: &ckxmer_counts,
     ranges: &[sub_array_desc],
     sorter: &ckmer_bin_sorter,
-) -> Option<compacted_kmer_bin> {
+) -> Option<ckxmer_merge_parts> {
     let parts = csub_array_desc_generator_packed(buffer, counters, ranges, sorter);
     let parts: Vec<_> = parts
         .into_iter()
@@ -13369,21 +13638,32 @@ fn ckxmer_set_multi_threaded_process_packed<K: bin_kmer>(
     let allocated = part_sizes
         .iter()
         .try_fold(0usize, |sum, &size| sum.checked_add(size))?;
-    let mut data = Vec::new();
-    data.try_reserve_exact(allocated).ok()?;
-    data.resize(allocated, 0);
-    let lut = if !sorter.without_output && sorter.output_type == OutputType::KMC {
-        (0..1usize << (2 * sorter.lut_prefix_len))
-            .map(|_| std::sync::atomic::AtomicU64::new(0))
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
+    Some(ckxmer_merge_parts {
+        parts,
+        sizes: part_sizes,
+        allocated,
+    })
+}
 
+#[doc = "Original function: CKXmerSetMultiThreaded::Process (KMC/kmc_core/kxmer_set.h:638)"]
+fn ckxmer_set_multi_threaded_process_into<K: bin_kmer>(
+    buffer: &[K],
+    counters: &ckxmer_counts,
+    sorter: &ckmer_bin_sorter,
+    parts: ckxmer_merge_parts,
+    data: &mut [u8],
+    lut: &[std::sync::atomic::AtomicU64],
+) -> (Vec<(u64, u64)>, [u64; 4]) {
+    let ckxmer_merge_parts {
+        parts,
+        sizes: part_sizes,
+        ..
+    } = parts;
+    let layout = kmer_bin_output_layout::new(sorter);
     let workers = (sorter.n_sorting_threads as usize).min(parts.len());
     let mut tasks = Vec::with_capacity(parts.len());
     let mut position = 0;
-    let mut remaining = data.as_mut_slice();
+    let mut remaining = data;
     for (ranges, bytes) in parts.into_iter().zip(part_sizes) {
         let (output, rest) = remaining.split_at_mut(bytes);
         tasks.push((position, ranges, output));
@@ -13401,7 +13681,7 @@ fn ckxmer_set_multi_threaded_process_packed<K: bin_kmer>(
                 break;
             };
             let (bytes, stats) = ckxmer_merger_process_packed(
-                buffer, counters, &ranges, sorter, layout, &lut, output,
+                buffer, counters, &ranges, sorter, layout, lut, output,
             );
             for (total, count) in totals.iter_mut().zip(stats) {
                 *total += count;
@@ -13427,6 +13707,31 @@ fn ckxmer_set_multi_threaded_process_packed<K: bin_kmer>(
     drop(tasks);
 
     packs.sort_unstable_by_key(|pack| pack.0);
+    (packs, [unique, below, above, total])
+}
+
+fn ckxmer_set_multi_threaded_process_packed<K: bin_kmer>(
+    id: i32,
+    buffer: &[K],
+    counters: &ckxmer_counts,
+    ranges: &[sub_array_desc],
+    sorter: &ckmer_bin_sorter,
+) -> Option<compacted_kmer_bin> {
+    let parts = ckxmer_set_multi_threaded_prepare(buffer, counters, ranges, sorter)?;
+    let allocated = parts.allocated;
+    let mut data = Vec::new();
+    data.try_reserve_exact(allocated).ok()?;
+    data.resize(allocated, 0);
+    let lut = if !sorter.without_output && sorter.output_type == OutputType::KMC {
+        (0..1usize << (2 * sorter.lut_prefix_len))
+            .map(|_| std::sync::atomic::AtomicU64::new(0))
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+
+    let (packs, [unique, below, above, total]) =
+        ckxmer_set_multi_threaded_process_into(buffer, counters, sorter, parts, &mut data, &lut);
     let lut = lut
         .into_iter()
         .flat_map(|count| count.into_inner().to_le_bytes())
@@ -14084,11 +14389,6 @@ pub fn ckmc_process_stage2_impl(
     ) {
         csmall_sort_adjust_stage2(words);
     }
-    let sorter_budget = if sort_function != radix_sort_function::Portable {
-        memory_limit.saturating_sub((192 << 10) * threads as u64)
-    } else {
-        memory_limit
-    };
     let mut sort_records = 0u64;
     for bin in storage.desc.m.values() {
         sort_records += if storage.max_x == 0 {
@@ -14122,35 +14422,15 @@ pub fn ckmc_process_stage2_impl(
 
     let mut oversized = ctoo_large_bins_queue_ctoo_large_bins_queue();
     let mut regular = Vec::new();
+    let sizing_sorter = ckmer_bin_sorter_ckmer_bin_sorter(storage, &completer, 1, sort_function);
     for (id, req_size) in bins {
-        let entry = &storage.desc.m[&id];
-        let records = if storage.max_x == 0 {
-            entry.n_rec
-        } else {
-            entry.n_plus_x_recs
-        };
-        // The upstream estimate includes the packed allocation and its radix scratch.
-        // Precompaction reuses the keys and temporarily holds u64 counters.
-        let sort_cost = (req_size.max(0) as u64).saturating_add(if storage.max_x == 0 {
-            0
-        } else {
-            records.saturating_mul(8)
-        });
-        // The prefetch allocation exists independently of the sorter buffers until expansion.
-        let input_cost = if storage.tmp_dir.is_some() {
-            entry.size.max(0) as u64
-        } else {
-            0
-        };
-        let cost = sort_cost.saturating_add(input_cost);
-        if stage2_params.strict_memory_mode && (req_size as u64 > pool_size || cost > memory_limit)
-        {
+        let layout = cmemory_bins_layout::from_bin(&storage.desc.m[&id], &sizing_sorter);
+        if stage2_params.strict_memory_mode && layout.total as u64 > pool_size {
             ctoo_large_bins_queue_insert(&mut oversized, id);
         } else {
             regular.push(bin_sorting_job {
                 id: id as usize,
-                memory: cost,
-                input_memory: input_cost,
+                layout,
                 upstream_size: req_size,
             });
         }
@@ -14159,10 +14439,9 @@ pub fn ckmc_process_stage2_impl(
         storage,
         &regular,
         threads,
-        sorter_budget,
-        pool_size,
+        pool_size as usize,
         sort_function,
-        !stage2_params.strict_memory_mode,
+        stage2_params.strict_memory_mode,
         &mut completer,
     )?;
     let stage2_time = start.elapsed().as_secs_f64();
@@ -14180,6 +14459,8 @@ pub fn ckmc_process_stage2_impl(
             kmer_len,
             memory,
             sorting_threads,
+            uncompactors,
+            mergers,
             sort_function,
             &mut completer,
         )?;
@@ -14217,26 +14498,215 @@ pub fn ckmc_process_stage2_impl(
     })
 }
 
+const MEMORY_BINS_ALIGNMENT: usize = 256;
+
+#[derive(Clone, Copy, Debug)]
+struct cmemory_bins_layout {
+    file: usize,
+    records: usize,
+    keys: usize,
+    counters: usize,
+    suffixes: usize,
+    lut: usize,
+    second: usize,
+    total: usize,
+    even_passes: bool,
+}
+
+impl cmemory_bins_layout {
+    fn new(
+        file: usize,
+        records: usize,
+        keys: usize,
+        counters: usize,
+        suffixes: usize,
+        lut: usize,
+        passes: u32,
+    ) -> Self {
+        let align = |n: usize| n.div_ceil(MEMORY_BINS_ALIGNMENT) * MEMORY_BINS_ALIGNMENT;
+        let (file_bytes, keys_bytes, counter_bytes, output_bytes) = (
+            align(file),
+            align(keys),
+            align(counters),
+            align(suffixes) + align(lut),
+        );
+        let even_passes = passes % 2 == 0;
+        let first = keys_bytes + counter_bytes;
+        let second = if even_passes {
+            first
+        } else {
+            first.max(file_bytes)
+        };
+        let tail = if even_passes {
+            file_bytes.max(keys_bytes).max(output_bytes)
+        } else {
+            keys_bytes.max(output_bytes)
+        };
+        Self {
+            file,
+            records,
+            keys,
+            counters,
+            suffixes,
+            lut,
+            second,
+            total: (second + tail).max(MEMORY_BINS_ALIGNMENT),
+            even_passes,
+        }
+    }
+
+    fn from_bin(entry: &desc_t, sorter: &ckmer_bin_sorter) -> Self {
+        let k = sorter.kmer_len;
+        let records = if sorter.max_x == 0 {
+            entry.n_rec
+        } else {
+            entry.n_plus_x_recs
+        } as usize;
+        let keys = records * k.div_ceil(32) as usize * size_of::<u64>();
+        let counters = if sorter.max_x == 0 {
+            0
+        } else {
+            records
+                * if records > u32::MAX as usize {
+                    size_of::<u64>()
+                } else {
+                    size_of::<u32>()
+                }
+        };
+        let output = kmer_bin_output_layout::new(sorter);
+        let suffixes = ((entry.n_rec + 1) / u64::from(sorter.cutoff_min.max(1))) as usize
+            * (output.kmer_bytes + output.counter_bytes);
+        let lut = if sorter.output_type == OutputType::KMC {
+            (1usize << (2 * sorter.lut_prefix_len)) * size_of::<u64>()
+        } else {
+            0
+        };
+        let passes = (k + sorter.max_x + u32::from(sorter.max_x != 0)).div_ceil(4);
+        Self::new(
+            entry.size as usize,
+            records,
+            keys,
+            counters,
+            suffixes,
+            lut,
+            passes,
+        )
+    }
+
+    fn input_offset(self) -> usize {
+        if self.even_passes {
+            self.second
+        } else {
+            0
+        }
+    }
+
+    fn counters_offset(self) -> usize {
+        self.keys.div_ceil(MEMORY_BINS_ALIGNMENT) * MEMORY_BINS_ALIGNMENT
+    }
+
+    fn lut_offset(self) -> usize {
+        self.second + self.suffixes.div_ceil(MEMORY_BINS_ALIGNMENT) * MEMORY_BINS_ALIGNMENT
+    }
+}
+
 struct bin_sorting_job {
     id: usize,
-    memory: u64,
-    input_memory: u64,
+    layout: cmemory_bins_layout,
     upstream_size: i64,
+}
+
+// The backing bytes are zero-initialized. A lease is the only mutable owner
+// of its range; sorted keys can later share the range with the output reader.
+struct cmemory_bins_allocation {
+    raw: std::ptr::NonNull<u8>,
+    ptr: std::ptr::NonNull<u8>,
+    layout: std::alloc::Layout,
+    bytes: usize,
+}
+
+// The pointer is owned by the allocation and accessed through exclusive
+// range leases or under the allocator lock.
+unsafe impl Send for cmemory_bins_allocation {}
+
+impl cmemory_bins_allocation {
+    #[doc = "Original function: CMemoryBins::prepare (KMC/kmc_core/queues.h:1117)"]
+    fn prepare(bytes: usize, threads: u32) -> Result<Self, String> {
+        let bytes = bytes.max(MEMORY_BINS_ALIGNMENT);
+        let padded = bytes
+            .checked_add(MEMORY_BINS_ALIGNMENT - 1)
+            .ok_or("KMC bin allocation is too large")?;
+        // Use the ordinary zeroed allocation path so large allocations can
+        // use demand-zero pages. Align the usable address inside the block.
+        let layout = std::alloc::Layout::from_size_align(padded, align_of::<usize>())
+            .map_err(|error| error.to_string())?;
+        let raw = std::ptr::NonNull::new(unsafe { std::alloc::alloc_zeroed(layout) })
+            .ok_or_else(|| format!("Cannot allocate {} bytes for KMC bins", layout.size()))?;
+        let offset = raw.as_ptr().align_offset(MEMORY_BINS_ALIGNMENT);
+        let ptr = unsafe { std::ptr::NonNull::new_unchecked(raw.as_ptr().add(offset)) };
+        let mut allocation = Self {
+            raw,
+            ptr,
+            layout,
+            bytes,
+        };
+        allocation.parallel_memory_init(threads);
+        Ok(allocation)
+    }
+
+    #[doc = "Original function: CMemoryBins::parallel_memory_init (KMC/kmc_core/queues.h:1104)"]
+    fn parallel_memory_init(&mut self, threads: u32) {
+        let bytes = unsafe { std::slice::from_raw_parts_mut(self.ptr.as_ptr(), self.bytes) };
+        let stride = 1 << 20;
+        let parts = bytes.len().div_ceil(stride).min(threads.max(1) as usize);
+        let part_size = bytes.len().div_ceil(parts * stride) * stride;
+        std::thread::scope(|scope| {
+            let chunks = bytes.chunks_mut(part_size);
+            let touch = |chunk: &mut [u8]| {
+                for byte in chunk.iter_mut().step_by(stride) {
+                    // Initial page placement must not be optimized away.
+                    unsafe { std::ptr::write_volatile(byte, 0) };
+                }
+            };
+            for chunk in chunks {
+                scope.spawn(move || touch(chunk));
+            }
+        });
+    }
+}
+
+impl Drop for cmemory_bins_allocation {
+    #[doc = "Original function: CMemoryBins::release (KMC/kmc_core/queues.h:1135)"]
+    fn drop(&mut self) {
+        unsafe { std::alloc::dealloc(self.raw.as_ptr(), self.layout) };
+    }
 }
 
 #[derive(Default)]
 struct bin_sorting_budget_state {
-    bytes: u64,
-    jobs: usize,
+    allocation: Option<cmemory_bins_allocation>,
+    reserved: std::collections::BTreeMap<usize, usize>,
     cancelled: bool,
-    scratch: Vec<ckmer_bin_sorter_scratch>,
     sorters: Option<csorters_manager>,
 }
 
+impl bin_sorting_budget_state {
+    fn first_fit(&self, len: usize) -> Option<usize> {
+        let available = self.allocation.as_ref()?.bytes;
+        let mut start = 0;
+        for (&offset, &size) in &self.reserved {
+            if len <= offset - start {
+                return Some(start);
+            }
+            start = offset + size;
+        }
+        (len <= available - start).then_some(start)
+    }
+}
+
 struct bin_sorting_budget {
-    max_bytes: u64,
-    max_jobs: usize,
-    retain_scratch: bool,
+    threads: u32,
+    strict: bool,
     state: std::sync::Mutex<bin_sorting_budget_state>,
     changed: std::sync::Condvar,
     threads_changed: std::sync::Condvar,
@@ -14244,35 +14714,39 @@ struct bin_sorting_budget {
 
 impl bin_sorting_budget {
     #[doc = "Original function: CMemoryBins::init (KMC/kmc_core/queues.h:1258)"]
-    fn init(&self, bytes: u64, input_bytes: u64) -> Option<bin_sorting_reservation<'_>> {
+    fn init(
+        &self,
+        layout: cmemory_bins_layout,
+    ) -> Result<Option<bin_sorting_reservation<'_>>, String> {
         let mut state = self.state.lock().unwrap();
+        let file = (layout.file.div_ceil(MEMORY_BINS_ALIGNMENT) * MEMORY_BINS_ALIGNMENT)
+            .max(MEMORY_BINS_ALIGNMENT);
         loop {
             if state.cancelled {
-                return None;
+                return Ok(None);
             }
-            if state.jobs < self.max_jobs {
-                let fits = state.bytes.saturating_add(bytes) <= self.max_bytes;
-                let reserved = if fits || (state.jobs == 0 && state.scratch.is_empty()) {
-                    // Non-strict mode can process a lone bin larger than the normal pool.
-                    Some(bytes)
-                } else if state.bytes.saturating_add(input_bytes) <= self.max_bytes {
-                    Some(input_bytes)
-                } else {
-                    None
-                };
-                if let Some(reserved) = reserved {
-                    state.bytes += reserved;
-                    state.jobs += 1;
-                    return Some(bin_sorting_reservation {
-                        budget: self,
-                        bytes: reserved,
-                    });
-                }
-                if let Some(scratch) = state.scratch.pop() {
-                    state.bytes -= scratch.capacity_bytes();
-                    drop(scratch);
-                    continue;
-                }
+            let available = state.allocation.as_ref().unwrap().bytes;
+            if layout.total > available && state.reserved.is_empty() && !self.strict {
+                state.allocation = Some(cmemory_bins_allocation::prepare(
+                    layout.total,
+                    self.threads,
+                )?);
+            }
+            let reservation = state
+                .first_fit(layout.total)
+                .map(|pos| (pos, layout.total, true))
+                .or_else(|| state.first_fit(file).map(|pos| (pos, file, false)));
+            if let Some((offset, bytes, full)) = reservation {
+                state.reserved.insert(offset, bytes);
+                let base = state.allocation.as_ref().unwrap().ptr;
+                return Ok(Some(bin_sorting_reservation {
+                    budget: self,
+                    base,
+                    offset,
+                    bytes,
+                    layout,
+                    full,
+                }));
             }
             state = self.changed.wait(state).unwrap();
         }
@@ -14331,77 +14805,107 @@ impl Drop for bin_sorting_threads<'_> {
 
 struct bin_sorting_reservation<'a> {
     budget: &'a bin_sorting_budget,
-    bytes: u64,
+    base: std::ptr::NonNull<u8>,
+    offset: usize,
+    bytes: usize,
+    layout: cmemory_bins_layout,
+    full: bool,
 }
+
+// Only this lease can access the reserved range. Relocation under the
+// allocator lock is possible only while the reader holds the lease.
+unsafe impl Send for bin_sorting_reservation<'_> {}
 
 impl bin_sorting_reservation<'_> {
     #[doc = "Original function: CMemoryBins::extend (KMC/kmc_core/queues.h:1381)"]
-    fn extend(&mut self, bytes: u64) -> bool {
-        if bytes == self.bytes {
-            return true;
+    fn extend(&mut self) -> Result<bool, String> {
+        if self.full {
+            return Ok(true);
         }
         let mut state = self.budget.state.lock().unwrap();
         loop {
             if state.cancelled {
-                return false;
+                return Ok(false);
             }
-            let total = (state.bytes - self.bytes).saturating_add(bytes);
-            if total <= self.budget.max_bytes || (state.jobs == 1 && state.scratch.is_empty()) {
-                state.bytes = total;
-                self.bytes = bytes;
-                return true;
-            }
-            if let Some(scratch) = state.scratch.pop() {
-                state.bytes -= scratch.capacity_bytes();
+            let available = state.allocation.as_ref().unwrap().bytes;
+            let next = state
+                .reserved
+                .range((
+                    std::ops::Bound::Excluded(self.offset),
+                    std::ops::Bound::Unbounded,
+                ))
+                .next()
+                .map_or(available, |(&offset, _)| offset);
+            let mut replacement = None;
+            let position = if self.layout.total <= next - self.offset {
+                Some(self.offset)
+            } else if let Some(position) = state.first_fit(self.layout.total) {
+                Some(position)
+            } else if state.reserved.len() == 1 {
+                if self.layout.total > available {
+                    assert!(!self.budget.strict);
+                    replacement = Some(cmemory_bins_allocation::prepare(
+                        self.layout.total,
+                        self.budget.threads,
+                    )?);
+                }
+                Some(0)
             } else {
-                state = self.budget.changed.wait(state).unwrap();
+                None
+            };
+            if let Some(position) = position {
+                let base = replacement
+                    .as_ref()
+                    .map_or(self.base, |allocation| allocation.ptr);
+                // The old file is still in the file-only reservation. The
+                // new range is disjoint from other leases and can overlap ours.
+                unsafe {
+                    std::ptr::copy(
+                        self.base.as_ptr().add(self.offset),
+                        base.as_ptr().add(position + self.layout.input_offset()),
+                        self.layout.file,
+                    );
+                }
+                if let Some(allocation) = replacement {
+                    state.allocation = Some(allocation);
+                }
+                state.reserved.remove(&self.offset);
+                state.reserved.insert(position, self.layout.total);
+                self.offset = position;
+                self.base = base;
+                self.bytes = self.layout.total;
+                self.full = true;
+                return Ok(true);
             }
+            state = self.budget.changed.wait(state).unwrap();
         }
     }
 
-    fn release_input(&mut self, bytes: u64) {
-        if bytes != 0 {
-            self.bytes -= bytes;
-            self.budget.state.lock().unwrap().bytes -= bytes;
-            self.budget.changed.notify_one();
-        }
+    #[doc = "Original function: CMemoryBins::reserve (KMC/kmc_core/queues.h:1538)"]
+    fn reserve(&mut self) -> &mut [u8] {
+        // The reservation is live and initialized. The lifetime of the
+        // mutable slice prevents relocation or another view of this lease.
+        unsafe { std::slice::from_raw_parts_mut(self.base.as_ptr().add(self.offset), self.bytes) }
     }
 
-    fn take_scratch(&mut self, scratch_needed: u64) -> ckmer_bin_sorter_scratch {
-        let mut state = self.budget.state.lock().unwrap();
-        let scratch = state.scratch.pop().unwrap_or_default();
-        let old_capacity = scratch.capacity_bytes();
-        // Keep any excess capacity charged to this bin while it uses the allocation.
-        let extra = old_capacity.saturating_sub(scratch_needed);
-        state.bytes -= old_capacity - extra;
-        self.bytes += extra;
-        scratch
-    }
-
-    fn ready_to_write(&mut self, bytes: u64, scratch: ckmer_bin_sorter_scratch) {
-        let mut state = self.budget.state.lock().unwrap();
-        state.bytes = state.bytes - self.bytes + bytes;
-        self.bytes = bytes;
-        let scratch_bytes = scratch.capacity_bytes();
-        if self.budget.retain_scratch
-            && scratch_bytes != 0
-            && state.bytes.saturating_add(scratch_bytes) <= self.budget.max_bytes
-        {
-            state.bytes += scratch_bytes;
-            state.scratch.push(scratch);
+    fn file_mut(&mut self) -> &mut [u8] {
+        let start = if self.full {
+            self.layout.input_offset()
         } else {
-            drop(scratch);
-        }
-        self.budget.changed.notify_one();
+            0
+        };
+        let end = start + self.layout.file;
+        &mut self.reserve()[start..end]
     }
 }
 
 impl Drop for bin_sorting_reservation<'_> {
+    #[doc = "Original function: CMemoryBins::free (KMC/kmc_core/queues.h:1556)"]
     fn drop(&mut self) {
         let mut state = self.budget.state.lock().unwrap();
-        state.bytes -= self.bytes;
-        state.jobs -= 1;
-        self.budget.changed.notify_one();
+        let size = state.reserved.remove(&self.offset);
+        debug_assert_eq!(size, Some(self.bytes));
+        self.budget.changed.notify_all();
     }
 }
 
@@ -14409,33 +14913,25 @@ fn ckmer_bin_sorters_process(
     storage: &ckmc_bin_storage,
     bins: &[bin_sorting_job],
     threads: usize,
-    memory_limit: u64,
-    pool_size: u64,
+    pool_size: usize,
     sort_function: radix_sort_function,
-    retain_scratch: bool,
+    strict: bool,
     completer: &mut ckmer_bin_completer,
 ) -> Result<(), String> {
-    use std::sync::{
-        mpsc::{channel, sync_channel},
-        Arc, Mutex,
-    };
+    use std::sync::{mpsc::channel, Arc, Mutex};
 
-    let active_bins = bins
-        .iter()
-        .filter(|bin| storage.desc.m[&(bin.id as i32)].size != 0)
-        .count();
-    let workers = threads.min(active_bins).max(1);
-    let internal_threads = if workers == 1 { threads as u32 } else { 1 };
+    let workers = threads.min(bins.len()).max(1);
+    let internal_threads = 1;
     let sorter =
         ckmer_bin_sorter_ckmer_bin_sorter(storage, completer, internal_threads, sort_function);
-    let sorters = (workers > 1)
+    let sorters = (threads > 1)
         .then(|| {
             let sizes: Vec<_> = bins
                 .iter()
                 .map(|bin| (bin.id as i32, bin.upstream_size))
                 .collect();
             let largest = sizes.first().map_or(0, |(_, size)| *size);
-            let pool_size = if retain_scratch {
+            let pool_size = if !strict {
                 (pool_size as i64).max(largest)
             } else {
                 pool_size as i64
@@ -14455,10 +14951,10 @@ fn ckmer_bin_sorters_process(
                 .any(|&sorters| sorters != 0 && sorters < manager.max_sorters)
         });
     let budget = bin_sorting_budget {
-        max_bytes: memory_limit,
-        max_jobs: workers + 2,
-        retain_scratch,
+        threads: threads as u32,
+        strict,
         state: Mutex::new(bin_sorting_budget_state {
+            allocation: Some(cmemory_bins_allocation::prepare(pool_size, threads as u32)?),
             sorters,
             ..Default::default()
         }),
@@ -14467,7 +14963,7 @@ fn ckmer_bin_sorters_process(
     };
     let budget = &budget;
     std::thread::scope(|scope| {
-        let (job_tx, job_rx) = sync_channel(2);
+        let (job_tx, job_rx) = channel();
         let job_rx = Arc::new(Mutex::new(job_rx));
         let (completed_tx, completed_rx) = channel();
         let reader_output = completed_tx.clone();
@@ -14487,8 +14983,12 @@ fn ckmer_bin_sorters_process(
         drop(job_rx);
         drop(completed_tx);
 
-        let result =
-            ckmer_bin_completer_process_bins_first_stage_from_queue(completer, &completed_rx, true);
+        let result = ckmer_bin_completer_process_bins_first_stage_from_queue(
+            completer,
+            &completed_rx,
+            true,
+            ckmer_bin_completer_complete_arena_bin,
+        );
         if result.is_err() {
             budget.cancel();
         }
@@ -14527,37 +15027,145 @@ fn ckmer_bin_sorter_ckmer_bin_sorter(
     }
 }
 
-#[doc = "Original function: CKmerBinSorter<SIZE>::ExpandKxmersBoth (KMC/kmc_core/kb_sorter.h:562)"]
-fn ckmer_bin_sorter_expand_kxmers_both<K: bin_kmer>(
+fn ckmer_bin_sorter_expand_slice<K: bin_kmer>(
     data: &[u8],
-    k: u32,
-    max_x: u32,
-    capacity: usize,
+    sorter: &ckmer_bin_sorter,
+    output: &mut [K],
+) -> Result<usize, String> {
+    let mut slots = output.iter_mut();
+    let mut count = 0;
+    let emit = |key| {
+        if let Some(slot) = slots.next() {
+            *slot = key;
+        }
+        count += 1;
+    };
+    let k = sorter.kmer_len;
+    match (sorter.max_x, sorter.both_strands) {
+        (0, false) => ckmer_bin_sorter_expand_kmers_all_into(data, k, emit),
+        (0, true) => ckmer_bin_sorter_expand_kmers_both_into(data, k, emit),
+        (x, false) => ckmer_bin_sorter_expand_kxmers_all_into(data, k, x, emit),
+        (x, true) => ckmer_bin_sorter_expand_kxmer_both_parallel_into(data, k, x, emit),
+    }?;
+    if count > output.len() {
+        return Err("Expanded k-mer bin exceeds its descriptor".to_string());
+    }
+    Ok(count)
+}
+
+#[doc = "Original function: CExpandThread<SIZE>::operator() (KMC/kmc_core/kb_sorter.h:538)"]
+fn cexpand_thread_operator_from_arena<'a, K: bin_kmer + 'a>(
+    tasks: &std::sync::Mutex<impl Iterator<Item = (usize, (usize, usize), &'a mut [K])>>,
+    data: &[u8],
+    sorter: &ckmer_bin_sorter,
+) -> Result<Vec<(usize, usize)>, String> {
+    let mut filled_regions = Vec::new();
+    loop {
+        let task = tasks.lock().unwrap().next();
+        let Some((offset, (start, end), output)) = task else {
+            break;
+        };
+        let written = ckmer_bin_sorter_expand_slice(&data[start..end], sorter, output)?;
+        filled_regions.push((offset, written));
+    }
+    Ok(filled_regions)
+}
+
+#[doc = "Original function: CKmerBinSorter<SIZE>::ExpandKxmersBoth (KMC/kmc_core/kb_sorter.h:562)"]
+fn ckmer_bin_sorter_expand_kxmers_both_into_arena<K: bin_kmer + Copy>(
+    data: &[u8],
+    sorter: &ckmer_bin_sorter,
     packs: &[(u64, u64)],
-    threads: u32,
-) -> Result<Vec<K>, String> {
-    ckmer_bin_sorter_expand_kxmers_both_packs(data, k, max_x, capacity, packs, threads)
+    output: &mut [K],
+) -> Result<usize, String> {
+    let workers = (sorter.n_sorting_threads as usize).min(packs.len());
+    if workers < 2 {
+        return ckmer_bin_sorter_expand_slice(data, sorter, output);
+    }
+
+    let mut queue = cexpander_pack_queue_cexpander_pack_queue(packs);
+    let mut unassigned = &mut *output;
+    let mut tasks = Vec::with_capacity(packs.len());
+    while let Some((input, records)) = cexpander_pack_queue_pop(&mut queue) {
+        let count = (records.end - records.start) as usize;
+        if input.end > data.len() as u64 || count > unassigned.len() {
+            return Err("Expander pack exceeds bin size".to_string());
+        }
+        let (part, remainder) = unassigned.split_at_mut(count);
+        unassigned = remainder;
+        tasks.push((
+            records.start as usize,
+            (input.start as usize, input.end as usize),
+            part,
+        ));
+    }
+    if queue.input_start != data.len() as u64 {
+        return Err("Expander packs do not cover the bin".to_string());
+    }
+
+    let tasks = std::sync::Mutex::new(tasks.into_iter());
+    let mut filled = std::thread::scope(|scope| {
+        let handles: Vec<_> = (1..workers)
+            .map(|_| scope.spawn(|| cexpand_thread_operator_from_arena(&tasks, data, sorter)))
+            .collect();
+        let mut filled = cexpand_thread_operator_from_arena(&tasks, data, sorter)?;
+        for worker in handles {
+            filled.extend(worker.join().map_err(|_| "KMC expander thread failed")??);
+        }
+        Ok::<_, String>(filled)
+    })?;
+    drop(tasks);
+    Ok(ckmer_bin_sorter_remove_expander_gaps(output, &mut filled))
+}
+
+fn ckmer_bin_sorter_remove_expander_gaps<K: Copy>(
+    output: &mut [K],
+    filled: &mut Vec<(usize, usize)>,
+) -> usize {
+    filled.retain(|&(_, count)| count != 0);
+    filled.sort_unstable_by_key(|&(offset, _)| offset);
+    let records = filled.iter().map(|&(_, count)| count).sum();
+    let Some(&(last_start, last_count)) = filled.last() else {
+        return 0;
+    };
+    let mut next = 0;
+    let mut gap = 0;
+    let mut previous = filled.len() - 1;
+    let mut back = last_start + last_count;
+    while gap < records {
+        while let Some(&(offset, count)) = filled.get(next) {
+            if gap < offset {
+                break;
+            }
+            gap = gap.max(offset + count);
+            next += 1;
+        }
+        if gap >= records {
+            break;
+        }
+        while back == filled[previous].0 {
+            previous -= 1;
+            back = filled[previous].0 + filled[previous].1;
+        }
+        back -= 1;
+        debug_assert!(back >= records);
+        output[gap] = output[back];
+        gap += 1;
+    }
+    records
 }
 
 #[doc = "Original function: CKmerBinSorter<SIZE>::Expand (KMC/kmc_core/kb_sorter.h:728)"]
-fn ckmer_bin_sorter_expand<K: bin_kmer>(
+fn ckmer_bin_sorter_expand_into_arena<K: bin_kmer + Copy>(
     sorter: &ckmer_bin_sorter,
     data: &[u8],
-    capacity: usize,
     packs: &[(u64, u64)],
-) -> Result<Vec<K>, String> {
-    match (sorter.max_x, sorter.both_strands) {
-        (0, false) => ckmer_bin_sorter_expand_kmers_all(data, sorter.kmer_len, capacity),
-        (0, true) => ckmer_bin_sorter_expand_kmers_both(data, sorter.kmer_len, capacity),
-        (x, false) => ckmer_bin_sorter_expand_kxmers_all(data, sorter.kmer_len, x, capacity),
-        (x, true) => ckmer_bin_sorter_expand_kxmers_both(
-            data,
-            sorter.kmer_len,
-            x,
-            capacity,
-            packs,
-            sorter.n_sorting_threads,
-        ),
+    output: &mut [K],
+) -> Result<usize, String> {
+    if sorter.max_x != 0 && sorter.both_strands {
+        ckmer_bin_sorter_expand_kxmers_both_into_arena(data, sorter, packs, output)
+    } else {
+        ckmer_bin_sorter_expand_slice(data, sorter, output)
     }
 }
 
@@ -14585,32 +15193,16 @@ fn ckmer_bin_sorter_sort<const WORDS: usize>(
     }
 }
 
-#[doc = "Original function: CKmerBinSorter<SIZE>::Compact (KMC/kmc_core/kb_sorter.h:1287)"]
-fn ckmer_bin_sorter_compact<K: bin_kmer>(
-    sorter: &ckmer_bin_sorter,
-    id: i32,
-    kmers: Vec<K>,
-) -> compacted_kmer_bin {
-    if sorter.max_x == 0 {
-        ckmer_bin_sorter_compact_kmers(id, &kmers, sorter)
-    } else {
-        ckmer_bin_sorter_compact_kxmers(id, kmers, sorter.max_x, sorter)
-    }
-}
-
-type bin_sorting_input<'a> = (
-    usize,
-    std::borrow::Cow<'a, [u8]>,
-    bin_sorting_reservation<'a>,
-);
-type bin_sorting_output<'a> = Result<(compacted_kmer_bin, bin_sorting_reservation<'a>), String>;
+type bin_sorting_input<'a> = (usize, bin_sorting_reservation<'a>);
+type bin_sorting_output<'a> =
+    Result<(arena_compacted_kmer_bin, bin_sorting_reservation<'a>), String>;
 
 #[doc = "Original function: CWKmerBinReader<SIZE>::operator() (KMC/kmc_core/kb_reader.h:250)"]
 fn cwkmer_bin_reader_operator<'a>(
     storage: &'a ckmc_bin_storage,
     bins: &[bin_sorting_job],
     budget: &'a bin_sorting_budget,
-    jobs: std::sync::mpsc::SyncSender<bin_sorting_input<'a>>,
+    jobs: std::sync::mpsc::Sender<bin_sorting_input<'a>>,
     results: std::sync::mpsc::Sender<bin_sorting_output<'a>>,
 ) {
     if let Err(error) = ckmer_bin_reader_process_bins(storage, bins, budget, jobs) {
@@ -14624,7 +15216,7 @@ fn ckmer_bin_reader_process_bins<'a>(
     storage: &'a ckmc_bin_storage,
     bins: &[bin_sorting_job],
     budget: &'a bin_sorting_budget,
-    jobs: std::sync::mpsc::SyncSender<bin_sorting_input<'a>>,
+    jobs: std::sync::mpsc::Sender<bin_sorting_input<'a>>,
 ) -> Result<(), String> {
     let order: Vec<_> = bins
         .iter()
@@ -14644,11 +15236,11 @@ fn ckmer_bin_reader_process_bins<'a>(
             break;
         }
         let bin = by_id[id as usize].unwrap();
-        let Some(mut reservation) = budget.init(bin.memory, bin.input_memory) else {
+        let Some(mut reservation) = budget.init(bin.layout)? else {
             break;
         };
-        let data = ckmer_bin_reader_read_bin(storage, bin.id)?;
-        if !reservation.extend(bin.memory) || jobs.send((bin.id, data, reservation)).is_err() {
+        ckmer_bin_reader_read_bin(storage, bin.id, reservation.file_mut())?;
+        if !reservation.extend()? || jobs.send((bin.id, reservation)).is_err() {
             break;
         }
     }
@@ -14658,25 +15250,35 @@ fn ckmer_bin_reader_process_bins<'a>(
 fn ckmer_bin_reader_read_bin(
     storage: &ckmc_bin_storage,
     id: usize,
-) -> Result<std::borrow::Cow<'_, [u8]>, String> {
-    let (_, name, size, _, _) = cbin_desc_read(&storage.desc, id as i32)
+    dest: &mut [u8],
+) -> Result<(), String> {
+    if dest.is_empty() {
+        return Ok(());
+    }
+    let (_, name, _, _, _) = cbin_desc_read(&storage.desc, id as i32)
         .ok_or_else(|| format!("Missing k-mer bin {id}"))?;
-    if size == 0 {
-        Ok(std::borrow::Cow::Borrowed(&[]))
-    } else if let Some(dir) = &storage.tmp_dir {
+    if let Some(dir) = &storage.tmp_dir {
         let path = if name.is_empty() {
             dir.join(format!("kmc_{id:05}.bin"))
         } else {
             std::path::PathBuf::from(name)
         };
-        let data = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-        if data.len() as u64 != size {
-            return Err(format!("{}: incorrect k-mer bin size", path.display()));
-        }
-        Ok(std::borrow::Cow::Owned(data))
+        let mut open = || -> std::io::Result<()> {
+            let mut file = File::open(&path)?;
+            if file.metadata()?.len() != dest.len() as u64 {
+                return Err(std::io::Error::other("incorrect k-mer bin size"));
+            }
+            file.read_exact(dest)
+        };
+        open().map_err(|error| format!("{}: {error}", path.display()))?;
     } else {
-        Ok(std::borrow::Cow::Borrowed(&storage.bins[id]))
+        let source = &storage.bins[id];
+        if source.len() != dest.len() {
+            return Err(format!("Incorrect size for in-memory k-mer bin {id}"));
+        }
+        dest.copy_from_slice(source);
     }
+    Ok(())
 }
 
 #[doc = "Original function: CSortersManager::GetNext (KMC/kmc_core/queues.h:2087)"]
@@ -14685,8 +15287,7 @@ fn csorters_manager_get_next_from_channel<'a, 'b>(
     input: &std::sync::Mutex<std::sync::mpsc::Receiver<bin_sorting_input<'a>>>,
     default_threads: u32,
 ) -> Option<(bin_sorting_input<'a>, bin_sorting_threads<'b>)> {
-    let input = input.lock().unwrap();
-    let job = input.recv().ok()?;
+    let job = input.lock().unwrap().recv().ok()?;
     let threads = budget.claim_threads(job.0, default_threads)?;
     Some((job, threads))
 }
@@ -14700,32 +15301,19 @@ fn ckmer_bin_sorter_process_bins<'a>(
     output: &std::sync::mpsc::Sender<bin_sorting_output<'a>>,
 ) {
     let default_threads = sorter.n_sorting_threads;
-    while let Some(((id, data, mut reservation), thread_credits)) =
+    while let Some(((id, mut reservation), thread_credits)) =
         csorters_manager_get_next_from_channel(budget, input, default_threads)
     {
         sorter.n_sorting_threads = thread_credits.count;
-        let entry = &storage.desc.m[&(id as i32)];
-        let capacity = if sorter.max_x == 0 {
-            entry.n_rec
-        } else {
-            entry.n_plus_x_recs
-        };
-        let mut scratch = ckmer_bin_sorter_scratch::default();
         let result = ckmer_bin_sorter_process_bin(
             id,
-            data,
-            capacity as usize,
             storage.expander_parts.get(id).map_or(&[], Vec::as_slice),
             &sorter,
             &mut reservation,
-            &mut scratch,
         );
         drop(thread_credits);
         match result {
             Ok(bin) => {
-                let bytes = (bin.1.capacity() + bin.3.capacity()) as u64
-                    + bin.2.capacity() as u64 * std::mem::size_of::<(u64, u64)>() as u64;
-                reservation.ready_to_write(bytes, scratch);
                 if output.send(Ok((bin, reservation))).is_err() {
                     break;
                 }
@@ -14739,96 +15327,119 @@ fn ckmer_bin_sorter_process_bins<'a>(
     }
 }
 
+struct arena_compacted_kmer_bin {
+    id: i32,
+    packs: Vec<(u64, u64)>,
+    totals: [u64; 4],
+}
+
+// SAFETY: T must be an integer, an integer array, or AtomicU64. Every byte
+// in the arena is initialized and all bit patterns of these types are valid.
+unsafe fn cmemory_bins_integer_slice<T>(bytes: &mut [u8]) -> &mut [T] {
+    let (prefix, items, tail) = unsafe { bytes.align_to_mut::<T>() };
+    assert!(prefix.is_empty() && tail.is_empty());
+    items
+}
+
+#[doc = "Original function: CKmerBinSorter<SIZE>::Compact (KMC/kmc_core/kb_sorter.h:1287)"]
+fn ckmer_bin_sorter_compact_into_arena<K: bin_kmer>(
+    sorter: &ckmer_bin_sorter,
+    id: i32,
+    keys: &mut [K],
+    counters: &mut [u8],
+    wide_counters: bool,
+    suffixes: &mut [u8],
+    lut: &mut [u8],
+) -> Result<arena_compacted_kmer_bin, String> {
+    let layout = kmer_bin_output_layout::new(sorter);
+    let lut = unsafe { cmemory_bins_integer_slice::<std::sync::atomic::AtomicU64>(lut) };
+    for count in lut.iter_mut() {
+        *count.get_mut() = 0;
+    }
+    if sorter.max_x != 0 {
+        let (keys, counters) = if wide_counters {
+            let counters = unsafe { cmemory_bins_integer_slice::<u64>(counters) };
+            let n =
+                ckmer_bin_sorter_pre_compact_kxmers_into(keys, counters, sorter.n_sorting_threads);
+            (&keys[..n], ckxmer_counts::ArenaWide(&counters[..n]))
+        } else {
+            let counters = unsafe { cmemory_bins_integer_slice::<u32>(counters) };
+            let n =
+                ckmer_bin_sorter_pre_compact_kxmers_into(keys, counters, sorter.n_sorting_threads);
+            (&keys[..n], ckxmer_counts::ArenaNarrow(&counters[..n]))
+        };
+        let ranges = ckmer_bin_sorter_kxmer_subarrays(keys, sorter.kmer_len, sorter.max_x);
+        if sorter.n_sorting_threads > 1 {
+            if let Some(parts) = ckxmer_set_multi_threaded_prepare(keys, &counters, &ranges, sorter)
+            {
+                if parts.allocated <= suffixes.len() {
+                    let (packs, totals) = ckxmer_set_multi_threaded_process_into(
+                        keys, &counters, sorter, parts, suffixes, lut,
+                    );
+                    return Ok(arena_compacted_kmer_bin { id, packs, totals });
+                }
+            }
+        }
+        let runs = ckxmer_set_count_runs(keys, &ranges, sorter.kmer_len, |i| counters.get(i));
+        ckmer_bin_sorter_write_arena_counts(id, runs, sorter, layout, suffixes, lut)
+    } else {
+        let runs = keys
+            .chunk_by(|a, b| a.words() == b.words())
+            .map(|run| (&run[0], run.len() as u64));
+        ckmer_bin_sorter_write_arena_counts::<K, _>(id, runs, sorter, layout, suffixes, lut)
+    }
+}
+
+fn ckmer_bin_sorter_write_arena_counts<K: bin_kmer, B: std::borrow::Borrow<K>>(
+    id: i32,
+    runs: impl IntoIterator<Item = (B, u64)>,
+    sorter: &ckmer_bin_sorter,
+    layout: kmer_bin_output_layout,
+    suffixes: &mut [u8],
+    lut: &mut [std::sync::atomic::AtomicU64],
+) -> Result<arena_compacted_kmer_bin, String> {
+    let mut offset = 0;
+    let totals = ckmer_bin_sorter_emit_compacted_counts(runs, sorter, |key: &K, count| {
+        layout.store(key, count, |bytes| {
+            if let Some(dest) = suffixes.get_mut(offset..offset + bytes.len()) {
+                dest.copy_from_slice(bytes);
+            }
+            offset += bytes.len();
+        });
+        if !lut.is_empty() {
+            *lut[key.prefix(layout.suffix_bits) as usize].get_mut() += 1;
+        }
+    });
+    if offset > suffixes.len() {
+        return Err("Compacted k-mer bin exceeds its descriptor".to_string());
+    }
+    Ok(arena_compacted_kmer_bin {
+        id,
+        packs: vec![(0, offset as u64)],
+        totals,
+    })
+}
+
 fn ckmer_bin_sorter_process_bin(
     id: usize,
-    data: std::borrow::Cow<'_, [u8]>,
-    capacity: usize,
     packs: &[(u64, u64)],
     sorter: &ckmer_bin_sorter,
     reservation: &mut bin_sorting_reservation<'_>,
-    scratch: &mut ckmer_bin_sorter_scratch,
-) -> Result<compacted_kmer_bin, String> {
+) -> Result<arena_compacted_kmer_bin, String> {
+    macro_rules! packed {
+        ($words:literal) => {
+            ckmer_bin_sorter_process_packed::<$words>(sorter, id, packs, reservation)
+        };
+    }
     match sorter.kmer_len.div_ceil(32) {
-        1 => ckmer_bin_sorter_process_packed(
-            sorter,
-            id,
-            data,
-            capacity,
-            packs,
-            reservation,
-            scratch,
-            |scratch| &mut scratch.w1,
-        ),
-        2 => ckmer_bin_sorter_process_packed(
-            sorter,
-            id,
-            data,
-            capacity,
-            packs,
-            reservation,
-            scratch,
-            |scratch| &mut scratch.w2,
-        ),
-        3 => ckmer_bin_sorter_process_packed(
-            sorter,
-            id,
-            data,
-            capacity,
-            packs,
-            reservation,
-            scratch,
-            |scratch| &mut scratch.w3,
-        ),
-        4 => ckmer_bin_sorter_process_packed(
-            sorter,
-            id,
-            data,
-            capacity,
-            packs,
-            reservation,
-            scratch,
-            |scratch| &mut scratch.w4,
-        ),
-        5 => ckmer_bin_sorter_process_packed(
-            sorter,
-            id,
-            data,
-            capacity,
-            packs,
-            reservation,
-            scratch,
-            |scratch| &mut scratch.w5,
-        ),
-        6 => ckmer_bin_sorter_process_packed(
-            sorter,
-            id,
-            data,
-            capacity,
-            packs,
-            reservation,
-            scratch,
-            |scratch| &mut scratch.w6,
-        ),
-        7 => ckmer_bin_sorter_process_packed(
-            sorter,
-            id,
-            data,
-            capacity,
-            packs,
-            reservation,
-            scratch,
-            |scratch| &mut scratch.w7,
-        ),
-        8 => ckmer_bin_sorter_process_packed(
-            sorter,
-            id,
-            data,
-            capacity,
-            packs,
-            reservation,
-            scratch,
-            |scratch| &mut scratch.w8,
-        ),
+        1 => packed!(1),
+        2 => packed!(2),
+        3 => packed!(3),
+        4 => packed!(4),
+        5 => packed!(5),
+        6 => packed!(6),
+        7 => packed!(7),
+        8 => packed!(8),
         _ => Err("Invalid k-mer length".to_string()),
     }
 }
@@ -14836,36 +15447,67 @@ fn ckmer_bin_sorter_process_bin(
 fn ckmer_bin_sorter_process_packed<const WORDS: usize>(
     sorter: &ckmer_bin_sorter,
     id: usize,
-    data: std::borrow::Cow<'_, [u8]>,
-    capacity: usize,
     packs: &[(u64, u64)],
     reservation: &mut bin_sorting_reservation<'_>,
-    scratch: &mut ckmer_bin_sorter_scratch,
-    packed_scratch: fn(&mut ckmer_bin_sorter_scratch) -> &mut Vec<[u64; WORDS]>,
-) -> Result<compacted_kmer_bin, String> {
-    let mut kmers = ckmer_bin_sorter_expand::<[u64; WORDS]>(sorter, &data, capacity, packs)?;
-    if let std::borrow::Cow::Owned(data) = data {
-        let size = data.len();
-        drop(data);
-        reservation.release_input(size as u64);
-    }
-    // Parallel expansion uses the radix allocation's budget for temporary packs.
-    let scratch_needed = (capacity as u64).saturating_mul(8 * WORDS as u64);
-    *scratch = reservation.take_scratch(scratch_needed);
-    ckmer_bin_sorter_sort(sorter, &mut kmers, packed_scratch(scratch));
-    Ok(ckmer_bin_sorter_compact(sorter, id as i32, kmers))
+) -> Result<arena_compacted_kmer_bin, String> {
+    let layout = reservation.layout;
+    let (first, second) = reservation.reserve().split_at_mut(layout.second);
+    let n = {
+        let (input, scratch) = if layout.even_passes {
+            (&mut *first, &mut *second)
+        } else {
+            (&mut *second, &mut *first)
+        };
+        let input =
+            unsafe { cmemory_bins_integer_slice::<[u64; WORDS]>(&mut input[..layout.keys]) };
+        let n = ckmer_bin_sorter_expand_into_arena(sorter, &scratch[..layout.file], packs, input)?;
+        let scratch =
+            unsafe { cmemory_bins_integer_slice::<[u64; WORDS]>(&mut scratch[..layout.keys]) };
+        let _ = ckmer_bin_sorter_sort_slices(sorter, &mut input[..n], scratch);
+        n
+    };
+    // Both parity layouts leave the sorted records and their counters in
+    // the first region. After Sort the other region can store suffixes and LUT.
+    let (keys, counters) = first.split_at_mut(layout.counters_offset());
+    let keys = unsafe {
+        cmemory_bins_integer_slice::<[u64; WORDS]>(&mut keys[..n * size_of::<[u64; WORDS]>()])
+    };
+    let (suffixes, lut) = second.split_at_mut(layout.lut_offset() - layout.second);
+    let width = if layout.records > u32::MAX as usize {
+        size_of::<u64>()
+    } else {
+        size_of::<u32>()
+    };
+    let counter_bytes = if sorter.max_x == 0 { 0 } else { n * width };
+    debug_assert!(counter_bytes <= layout.counters);
+    ckmer_bin_sorter_compact_into_arena(
+        sorter,
+        id as i32,
+        keys,
+        &mut counters[..counter_bytes],
+        width == size_of::<u64>(),
+        &mut suffixes[..layout.suffixes],
+        &mut lut[..if sorter.without_output { 0 } else { layout.lut }],
+    )
+}
+
+#[derive(Default)]
+struct strict_sub_bin_disk_usage {
+    bytes: u64,
+    peak_bytes: u64,
 }
 
 struct csub_bin_files {
     directory: std::path::PathBuf,
     next_id: u64,
     bytes: u64,
-    peak_bytes: u64,
+    disk_usage: std::sync::Arc<std::sync::Mutex<strict_sub_bin_disk_usage>>,
 }
 
 impl Drop for csub_bin_files {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.directory);
+        self.disk_usage.lock().unwrap().bytes -= self.bytes;
     }
 }
 
@@ -14883,13 +15525,16 @@ impl csub_bin_files {
 
     fn account(&mut self, size: u64) {
         self.bytes += size;
-        self.peak_bytes = self.peak_bytes.max(self.bytes);
+        let mut disk_usage = self.disk_usage.lock().unwrap();
+        disk_usage.bytes += size;
+        disk_usage.peak_bytes = disk_usage.peak_bytes.max(disk_usage.bytes);
     }
 
     fn retire(&mut self, desc: &csub_bin_desc) -> Result<(), String> {
         std::fs::remove_file(&desc.path)
             .map_err(|error| format!("{}: {error}", desc.path.display()))?;
         self.bytes -= desc.size;
+        self.disk_usage.lock().unwrap().bytes -= desc.size;
         Ok(())
     }
 }
@@ -15076,14 +15721,16 @@ fn cbig_kmer_bin_uncompactor_uncompact<K: bin_kmer>(
 
 #[doc = "Original function: CWBigKmerBinUncompactor<SIZE>::operator() (KMC/kmc_core/bkb_uncompactor.h:628)"]
 fn cwbig_kmer_bin_uncompactor_operator<K: bin_kmer>(
-    input: std::sync::mpsc::Receiver<Vec<u8>>,
+    input: &std::sync::Mutex<std::sync::mpsc::Receiver<Vec<u8>>>,
     output: std::sync::mpsc::SyncSender<Vec<K>>,
     k: u32,
     both_strands: bool,
     max_x: u32,
     part_records: usize,
 ) -> Result<(), String> {
-    for data in input {
+    loop {
+        let packet = input.lock().unwrap().recv();
+        let Ok(data) = packet else { break };
         let mut start = 0;
         let mut pos = 0;
         let mut records = 0;
@@ -15146,14 +15793,35 @@ fn cbig_kmer_bin_sorter_post_process_kmers<K: bin_kmer>(
 
 #[doc = "Original function: CBigKmerBinSorter<SIZE>::PostProcessKxmers (KMC/kmc_core/bkb_sorter.h:353)"]
 fn cbig_kmer_bin_sorter_post_process_kxmers<K: bin_kmer>(
-    kmers: Vec<K>,
+    kmers: &mut [K],
+    spare: &mut [K],
     k: u32,
     max_x: u32,
     part_bytes: usize,
     output: &std::sync::mpsc::SyncSender<strict_sub_bin_part>,
 ) -> Result<(), String> {
     let records = kmers.len() as u64;
-    let runs = ckmer_bin_sorter_kxmer_runs(kmers, k, max_x, 1);
+    let counts = K::flat_words(spare).ok_or("Strict sorter requires packed records")?;
+    let (keys, counters) = if records > u64::from(u32::MAX) {
+        let compacted = ckmer_bin_sorter_pre_compact_kxmers_into(kmers, counts, 1);
+        (
+            &kmers[..compacted],
+            ckxmer_counts::ArenaWide(&counts[..compacted]),
+        )
+    } else {
+        // The non-result radix array holds one or more u64s per record.
+        // Every initialized word is also a valid pair of u32s.
+        let counts = unsafe {
+            std::slice::from_raw_parts_mut(counts.as_mut_ptr().cast::<u32>(), kmers.len())
+        };
+        let compacted = ckmer_bin_sorter_pre_compact_kxmers_into(kmers, counts, 1);
+        (
+            &kmers[..compacted],
+            ckxmer_counts::ArenaNarrow(&counts[..compacted]),
+        )
+    };
+    let ranges = ckmer_bin_sorter_kxmer_subarrays(keys, k, max_x);
+    let runs = ckxmer_set_count_runs(keys, &ranges, k, |index| counters.get(index));
     cbig_kmer_bin_sorter_emit_parts::<K, _>(runs, records, k, part_bytes, output)
 }
 
@@ -15208,35 +15876,30 @@ fn cbig_kmer_bin_sorter_emit_parts<K: bin_kmer, B: std::borrow::Borrow<K>>(
 #[doc = "Original function: CBigKmerBinSorter<SIZE>::Sort (KMC/kmc_core/bkb_sorter.h:173)"]
 fn cbig_kmer_bin_sorter_sort<K: bin_kmer>(
     kmers: &mut [K],
+    scratch: &mut [K],
     k: u32,
     max_x: u32,
     sorting_threads: u32,
     sort_function: radix_sort_function,
-) {
+) -> bool {
     let last_byte = (k + max_x + u32::from(max_x != 0)).div_ceil(4) - 1;
-    sort_bin_in_place(kmers, last_byte, sorting_threads, sort_function);
+    sort_function.sort(kmers, scratch, last_byte, sorting_threads);
+    last_byte % 2 == 0
 }
 
 #[doc = "Original function: CBigKmerBinSorter<SIZE>::PostProcessSort (KMC/kmc_core/bkb_sorter.h:464)"]
 fn cbig_kmer_bin_sorter_post_process_sort<K: bin_kmer>(
-    kmers: &mut Vec<K>,
+    kmers: &mut [K],
+    spare: &mut [K],
     k: u32,
     max_x: u32,
     part_bytes: usize,
     output: &std::sync::mpsc::SyncSender<strict_sub_bin_part>,
 ) -> Result<(), String> {
     if max_x == 0 {
-        cbig_kmer_bin_sorter_post_process_kmers(kmers, k, part_bytes, output)?;
-        kmers.clear();
-        Ok(())
+        cbig_kmer_bin_sorter_post_process_kmers(kmers, k, part_bytes, output)
     } else {
-        cbig_kmer_bin_sorter_post_process_kxmers(
-            std::mem::take(kmers),
-            k,
-            max_x,
-            part_bytes,
-            output,
-        )
+        cbig_kmer_bin_sorter_post_process_kxmers(kmers, spare, k, max_x, part_bytes, output)
     }
 }
 
@@ -15252,29 +15915,48 @@ fn cbig_kmer_bin_sorter_process<K: bin_kmer>(
     sort_function: radix_sort_function,
 ) -> Result<(), String> {
     let mut kmers = Vec::new();
-    for mut part in input {
-        if !kmers.is_empty() && kmers.len() + part.len() > chunk_records {
-            cbig_kmer_bin_sorter_sort(&mut kmers, k, max_x, sorting_threads, sort_function);
-            cbig_kmer_bin_sorter_post_process_sort(
-                &mut kmers,
-                k,
-                max_x,
-                suffix_part_bytes,
-                &output,
-            )?;
+    let mut scratch = Vec::new();
+    let mut flush = |kmers: &mut Vec<K>| {
+        let records = kmers.len();
+        if scratch.len() < records {
+            scratch.reserve_exact(records - scratch.len());
+            scratch.resize_with(records, || K::zero(k.div_ceil(32)));
         }
-        if kmers.is_empty() {
+        let scratch = &mut scratch[..records];
+        let result_in_scratch =
+            cbig_kmer_bin_sorter_sort(kmers, scratch, k, max_x, sorting_threads, sort_function);
+        let (sorted, spare) = if result_in_scratch {
+            (scratch, kmers.as_mut_slice())
+        } else {
+            (kmers.as_mut_slice(), scratch)
+        };
+        cbig_kmer_bin_sorter_post_process_sort(
+            sorted,
+            spare,
+            k,
+            max_x,
+            suffix_part_bytes,
+            &output,
+        )?;
+        kmers.clear();
+        Ok::<_, String>(())
+    };
+    for mut part in input {
+        if !kmers.is_empty() && kmers.len() + part.len() >= chunk_records {
+            flush(&mut kmers)?;
+        }
+        if kmers.capacity() == 0 {
             kmers = part;
         } else {
-            if kmers.len() + part.len() > kmers.capacity() {
-                kmers.reserve_exact(chunk_records - kmers.len());
+            let needed = kmers.len() + part.len();
+            if needed > kmers.capacity() {
+                kmers.reserve_exact(chunk_records.max(needed) - kmers.len());
             }
             kmers.append(&mut part);
         }
     }
     if !kmers.is_empty() {
-        cbig_kmer_bin_sorter_sort(&mut kmers, k, max_x, sorting_threads, sort_function);
-        cbig_kmer_bin_sorter_post_process_sort(&mut kmers, k, max_x, suffix_part_bytes, &output)?;
+        flush(&mut kmers)?;
     }
     Ok(())
 }
@@ -15340,17 +16022,21 @@ fn ckmc_stream_oversized_bin<K: bin_kmer>(
     max_x: u32,
     memory: u64,
     sorting_threads: u32,
+    uncompactors: u32,
     sort_function: radix_sort_function,
     files: &mut csub_bin_files,
+    stopped: &std::sync::atomic::AtomicBool,
 ) -> Result<Vec<csub_bin_desc>, String> {
-    // The reader can hold its carry buffer and an outgoing chunk while the
-    // uncompactor owns the preceding chunk. Keep all three within the input pool.
+    use std::sync::atomic::Ordering;
+
+    // The reader can hold its carry buffer and an outgoing chunk, in addition
+    // to the packet held by each uncompactor. Keep these within the input pool.
     let input_part_bytes = (memory / 8).clamp(1 + u64::from(k + 255).div_ceil(4), 1 << 25) as usize;
     // Likewise, account for the next sorter buffer while its previous packet
     // is in flight and the writer is consuming an earlier packet.
     let suffix_part_bytes = (memory / 8).min(1 << 24) as usize;
-    let bytes_per_record = 24 + 8 * u64::from(k.div_ceil(32));
-    let chunk_records = (memory / (4 * bytes_per_record)).clamp(256, 2_000_000) as usize;
+    // The strict sorter divides its pool into equally sized packed arrays.
+    let chunk_records = ((memory / 2) as usize / size_of::<K>()).max(1);
     let expanded_part_records = chunk_records.min((1 << 26) / size_of::<K>());
 
     std::thread::scope(|scope| {
@@ -15362,23 +16048,32 @@ fn ckmc_stream_oversized_bin<K: bin_kmer>(
                 source.take(source_bytes.saturating_add(1)),
                 k,
                 input_part_bytes,
-                |part| raw_tx.send(part.to_vec()).is_ok(),
+                |part| !stopped.load(Ordering::Relaxed) && raw_tx.send(part.to_vec()).is_ok(),
             )?;
             if observed.is_some_and(|size| size != source_bytes) {
                 return Err("Incorrect strict bin size".to_string());
             }
             Ok(())
         });
-        let uncompactor = scope.spawn(move || {
-            cwbig_kmer_bin_uncompactor_operator::<K>(
-                raw_rx,
-                expanded_tx,
-                k,
-                both_strands,
-                max_x,
-                expanded_part_records,
-            )
-        });
+        let raw_rx = std::sync::Arc::new(std::sync::Mutex::new(raw_rx));
+        let uncompactor_workers: Vec<_> = (0..uncompactors)
+            .map(|_| {
+                let raw_rx = raw_rx.clone();
+                let expanded_tx = expanded_tx.clone();
+                scope.spawn(move || {
+                    cwbig_kmer_bin_uncompactor_operator::<K>(
+                        &raw_rx,
+                        expanded_tx,
+                        k,
+                        both_strands,
+                        max_x,
+                        expanded_part_records,
+                    )
+                })
+            })
+            .collect();
+        drop(raw_rx);
+        drop(expanded_tx);
         let writer = scope.spawn(move || cbig_kmer_bin_writer_process_stream(sorted_rx, files, k));
 
         let sorted = cbig_kmer_bin_sorter_process::<K>(
@@ -15392,13 +16087,13 @@ fn ckmc_stream_oversized_bin<K: bin_kmer>(
             sort_function,
         );
         let read = reader.join().map_err(|_| "Strict bin reader failed")?;
-        let expanded = uncompactor
-            .join()
-            .map_err(|_| "Strict bin uncompactor failed")?;
-        let written = writer.join().map_err(|_| "Strict bin writer failed")?;
         read?;
-        expanded?;
-        let written = written?;
+        for worker in uncompactor_workers {
+            worker
+                .join()
+                .map_err(|_| "Strict bin uncompactor failed")??;
+        }
+        let written = writer.join().map_err(|_| "Strict bin writer failed")??;
         sorted?;
         Ok(written)
     })
@@ -15409,47 +16104,84 @@ enum strict_sub_bin_merge_event<'a> {
     Exhausted(&'a csub_bin_desc),
 }
 
-#[doc = "Original function: CBigKmerBinMerger<SIZE>::Process (KMC/kmc_core/bkb_merger.h:132)"]
-fn cbig_kmer_bin_merger_process(
-    sub_bins: &[csub_bin_desc],
-    k: u32,
-    mut emit: impl FnMut(strict_sub_bin_merge_event<'_>) -> Result<(), String>,
-) -> Result<(), String> {
-    use std::cmp::Reverse;
-    use std::collections::BinaryHeap;
+type strict_sub_bin_minimum = std::cmp::Reverse<(Vec<u8>, usize, u64)>;
 
+struct strict_sub_bin_merge<'a> {
+    sub_bins: &'a [csub_bin_desc],
+    readers: Vec<Option<csub_bin>>,
+    minimums: std::collections::BinaryHeap<strict_sub_bin_minimum>,
+}
+
+#[doc = "Original function: CBigKmerBinMerger<SIZE>::init (KMC/kmc_core/bkb_merger.h:79)"]
+fn cbig_kmer_bin_merger_init<'a>(
+    sub_bins: &'a [csub_bin_desc],
+    k: u32,
+    emit: &mut impl FnMut(strict_sub_bin_merge_event<'_>) -> Result<(), String>,
+) -> Result<strict_sub_bin_merge<'a>, String> {
     let mut readers: Vec<_> = sub_bins
         .iter()
         .map(|desc| csub_bin_init(desc, k).map(Some))
         .collect::<Result<_, _>>()?;
     let key_bytes = k.div_ceil(4) as usize;
-    let mut heap = BinaryHeap::<Reverse<(Vec<u8>, usize, u64)>>::new();
+    let mut minimums = std::collections::BinaryHeap::new();
     for (id, reader) in readers.iter_mut().enumerate() {
         if let Some((key, count)) = csub_bin_get_min(reader.as_mut().unwrap(), vec![0; key_bytes])?
         {
-            heap.push(Reverse((key, id, count)));
+            minimums.push(std::cmp::Reverse((key, id, count)));
         } else {
             drop(reader.take());
             emit(strict_sub_bin_merge_event::Exhausted(&sub_bins[id]))?;
         }
     }
-    let mut previous_key = Vec::new();
+    Ok(strict_sub_bin_merge {
+        sub_bins,
+        readers,
+        minimums,
+    })
+}
+
+#[doc = "Original function: CBigKmerBinMerger<SIZE>::get_min (KMC/kmc_core/bkb_merger.h:112)"]
+fn cbig_kmer_bin_merger_get_min<'a>(
+    merge: &mut strict_sub_bin_merge<'a>,
+    kmer: &mut Vec<u8>,
+) -> Result<Option<(u64, Option<&'a csub_bin_desc>)>, String> {
+    let Some(std::cmp::Reverse((mut key, id, count))) = merge.minimums.pop() else {
+        return Ok(None);
+    };
+    std::mem::swap(kmer, &mut key);
+    let reader = &mut merge.readers[id];
+    if let Some((next_key, next_count)) = csub_bin_get_min(reader.as_mut().unwrap(), key)? {
+        merge
+            .minimums
+            .push(std::cmp::Reverse((next_key, id, next_count)));
+        Ok(Some((count, None)))
+    } else {
+        // Close both buffered readers before unlinking, including on Windows.
+        drop(reader.take());
+        Ok(Some((count, Some(&merge.sub_bins[id]))))
+    }
+}
+
+fn cbig_kmer_bin_merger_merge_runs(
+    sub_bins: &[csub_bin_desc],
+    k: u32,
+    mut emit: impl FnMut(strict_sub_bin_merge_event<'_>) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut merge = cbig_kmer_bin_merger_init(sub_bins, k, &mut emit)?;
+    let mut key = vec![0; k.div_ceil(4) as usize];
+    let mut previous_key = key.clone();
     let mut total = 0u64;
-    while let Some(Reverse((key, id, count))) = heap.pop() {
+    while let Some((count, exhausted)) = cbig_kmer_bin_merger_get_min(&mut merge, &mut key)? {
         if key != previous_key {
             if total != 0 {
                 emit(strict_sub_bin_merge_event::Kmer(&previous_key, total))?;
             }
-            previous_key.clone_from(&key);
+            std::mem::swap(&mut previous_key, &mut key);
             total = 0;
         }
         total += count;
-        if let Some((key, count)) = csub_bin_get_min(readers[id].as_mut().unwrap(), key)? {
-            heap.push(Reverse((key, id, count)));
-        } else {
-            // Close both buffered readers before unlinking, including on Windows.
-            drop(readers[id].take());
-            emit(strict_sub_bin_merge_event::Exhausted(&sub_bins[id]))?;
+        if let Some(desc) = exhausted {
+            emit(strict_sub_bin_merge_event::Exhausted(desc))?;
         }
     }
     if total != 0 {
@@ -15467,16 +16199,24 @@ struct strict_bin_part {
     last_in_bin: bool,
 }
 
-type strict_bin_part_sender = std::sync::mpsc::SyncSender<Result<strict_bin_part, String>>;
+struct strict_bin_part_sender {
+    parts: std::sync::mpsc::SyncSender<Result<strict_bin_part, String>>,
+    bin: std::sync::Mutex<()>,
+}
 
 #[doc = "Original function: CBigBinKmerPartQueue::push (KMC/kmc_core/queues.h:1803)"]
-fn cbig_bin_kmer_part_queue_push_stream(
-    output: &strict_bin_part_sender,
+fn cbig_bin_kmer_part_queue_push_stream<'a>(
+    output: &'a strict_bin_part_sender,
     part: strict_bin_part,
+    bin: &mut Option<std::sync::MutexGuard<'a, ()>>,
 ) -> Result<(), String> {
-    output
-        .send(Ok(part))
-        .map_err(|_| "Strict bin completer stopped".to_string())
+    bin.get_or_insert_with(|| output.bin.lock().unwrap());
+    let last = part.last_in_bin;
+    let sent = output.parts.send(Ok(part));
+    if last || sent.is_err() {
+        bin.take();
+    }
+    sent.map_err(|_| "Strict bin completer stopped".to_string())
 }
 
 #[doc = "Original function: CBigBinKmerPartQueue::pop (KMC/kmc_core/queues.h:1824)"]
@@ -15525,34 +16265,30 @@ impl strict_bin_lut_part {
         &mut self,
         next: usize,
         bin_id: i32,
-        output: &strict_bin_part_sender,
+        emit: &mut impl FnMut(strict_bin_part) -> Result<(), String>,
     ) -> Result<(), String> {
         while self.prefix < next {
             self.bytes.extend_from_slice(&self.count.to_le_bytes());
             self.prefix += 1;
             self.count = 0;
             if self.bytes.len() == STRICT_OUTPUT_PART_BYTES {
-                cbig_bin_kmer_part_queue_push_stream(
-                    output,
-                    strict_bin_part {
-                        bin_id,
-                        lut: std::mem::take(&mut self.bytes),
-                        ..Default::default()
-                    },
-                )?;
+                emit(strict_bin_part {
+                    bin_id,
+                    lut: std::mem::take(&mut self.bytes),
+                    ..Default::default()
+                })?;
             }
         }
         Ok(())
     }
 }
 
-#[doc = "Original function: CBigKmerBinMerger<SIZE>::Process (KMC/kmc_core/bkb_merger.h:132)"]
 fn cbig_kmer_bin_merger_process_final_bin(
     bin_id: i32,
     sub_bins: &[csub_bin_desc],
     k: u32,
     config: strict_bin_output_config,
-    output: &strict_bin_part_sender,
+    mut emit: impl FnMut(strict_bin_part) -> Result<(), String>,
     files: &mut csub_bin_files,
 ) -> Result<(), String> {
     let count_prefixes = config.output_type == OutputType::KMC && !config.without_output;
@@ -15560,7 +16296,7 @@ fn cbig_kmer_bin_merger_process_final_bin(
     let mut totals = [0; 4];
     let mut lut = strict_bin_lut_part::default();
     let mut suffix = Vec::new();
-    cbig_kmer_bin_merger_process(sub_bins, k, |event| {
+    cbig_kmer_bin_merger_merge_runs(sub_bins, k, |event| {
         let (key, count) = match event {
             strict_sub_bin_merge_event::Kmer(key, count) => (key, count),
             strict_sub_bin_merge_event::Exhausted(desc) => return files.retire(desc),
@@ -15578,7 +16314,7 @@ fn cbig_kmer_bin_merger_process_final_bin(
                 let prefix = key[..split]
                     .iter()
                     .fold(0usize, |n, &b| (n << 8) | usize::from(b));
-                lut.advance(prefix, bin_id, output)?;
+                lut.advance(prefix, bin_id, &mut emit)?;
                 lut.count += 1;
                 suffix.extend_from_slice(&key[split..]);
                 suffix.extend_from_slice(&count.to_le_bytes()[..config.counter_size]);
@@ -15587,32 +16323,26 @@ fn cbig_kmer_bin_merger_process_final_bin(
                 suffix.extend_from_slice(&count.to_be_bytes()[8 - config.counter_size..]);
             }
             if suffix.len() >= STRICT_OUTPUT_PART_BYTES {
-                cbig_bin_kmer_part_queue_push_stream(
-                    output,
-                    strict_bin_part {
-                        bin_id,
-                        suffix: std::mem::take(&mut suffix),
-                        ..Default::default()
-                    },
-                )?;
+                emit(strict_bin_part {
+                    bin_id,
+                    suffix: std::mem::take(&mut suffix),
+                    ..Default::default()
+                })?;
             }
         }
         Ok(())
     })?;
     if count_prefixes {
-        lut.advance(1usize << (2 * config.lut_prefix_len), bin_id, output)?;
+        lut.advance(1usize << (2 * config.lut_prefix_len), bin_id, &mut emit)?;
     }
 
-    cbig_bin_kmer_part_queue_push_stream(
-        output,
-        strict_bin_part {
-            bin_id,
-            suffix,
-            lut: lut.bytes,
-            totals,
-            last_in_bin: true,
-        },
-    )
+    emit(strict_bin_part {
+        bin_id,
+        suffix,
+        lut: lut.bytes,
+        totals,
+        last_in_bin: true,
+    })
 }
 
 fn ckmc_process_oversized_bins(
@@ -15621,50 +16351,162 @@ fn ckmc_process_oversized_bins(
     k: u32,
     memory: u64,
     sorting_threads: u32,
+    uncompactors: u32,
+    mergers: u32,
     sort_function: radix_sort_function,
     completer: &mut ckmer_bin_completer,
 ) -> Result<(u64, u64), String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{mpsc, Arc, Mutex};
+
     let config = strict_bin_output_config::from(&*completer);
     ckmer_bin_completer_init_stage2(completer);
+    let disk_usage = Arc::new(Mutex::new(strict_sub_bin_disk_usage::default()));
+    let stopped = Arc::new(AtomicBool::new(false));
+    let (parts, input) = mpsc::sync_channel(1);
+    let output = Arc::new(strict_bin_part_sender {
+        parts,
+        bin: Mutex::new(()),
+    });
     std::thread::scope(|scope| {
-        // One producer owns each bin through its last packet. A one-slot queue
-        // bounds packets in flight and lets a failed completer release the producer.
-        let (output, input) = std::sync::mpsc::sync_channel(1);
-        let merger = scope.spawn(move || {
-            let result = (|| {
-                let mut initial_bytes = 0;
-                let mut peak_bytes = 0;
-                while let Some(id) = ctoo_large_bins_queue_get_next(&mut bins) {
-                    let (size, peak) = ckmc_process_oversized_bin(
-                        storage,
-                        id as usize,
-                        k,
-                        memory,
-                        sorting_threads,
-                        sort_function,
-                        config,
-                        &output,
-                    )?;
-                    initial_bytes += size;
-                    peak_bytes = peak_bytes.max(peak);
-                }
-                Ok::<_, String>((initial_bytes, peak_bytes))
-            })();
-            if let Err(error) = &result {
-                let _ = output.send(Err(error.clone()));
+        let (ready, pending) = mpsc::sync_channel(0);
+        let pending = Arc::new(Mutex::new(pending));
+        let prepare = scope.spawn({
+            let disk_usage = disk_usage.clone();
+            let stopped = stopped.clone();
+            let output = output.clone();
+            move || {
+                let result = (|| {
+                    let mut initial_bytes = 0;
+                    while let Some(id) = ctoo_large_bins_queue_get_next(&mut bins) {
+                        if stopped.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let bin = ckmc_process_oversized_bin(
+                            storage,
+                            id as usize,
+                            k,
+                            memory,
+                            sorting_threads,
+                            uncompactors,
+                            sort_function,
+                            disk_usage.clone(),
+                            &stopped,
+                        )?;
+                        initial_bytes += bin.files.bytes;
+                        if ccompleted_bins_collector_push_stream(&ready, bin).is_err() {
+                            break;
+                        }
+                    }
+                    Ok::<_, String>(initial_bytes)
+                })();
+                strict_bin_record_worker_error(&output, &stopped, &result);
+                result
             }
-            result
         });
+        let workers: Vec<_> = (0..mergers)
+            .map(|_| {
+                let stopped = stopped.clone();
+                let output = output.clone();
+                let pending = pending.clone();
+                scope.spawn(move || {
+                    let result =
+                        cwbig_kmer_bin_merger_operator(&pending, k, config, &output, &stopped);
+                    strict_bin_record_worker_error(&output, &stopped, &result);
+                    result
+                })
+            })
+            .collect();
+        drop(pending);
+        drop(output);
 
         let parts = std::iter::from_fn(|| cbig_bin_kmer_part_queue_pop_stream(&input));
         let written = ckmer_bin_completer_process_bins_second_stage_from_queue(completer, parts);
+        if written.is_err() {
+            stopped.store(true, Ordering::Relaxed);
+        }
         drop(input);
-        let stats = merger
-            .join()
-            .map_err(|_| "Strict bin merger failed".to_string())?;
+        let prepared = prepare.join().map_err(|_| "Strict bin preparer failed")?;
+        let merged = workers
+            .into_iter()
+            .try_for_each(|worker| worker.join().map_err(|_| "Strict bin merger failed")?);
         written?;
-        stats
+        let initial_bytes = prepared?;
+        merged?;
+        let disk_usage = disk_usage.lock().unwrap();
+        debug_assert_eq!(disk_usage.bytes, 0);
+        Ok((initial_bytes, disk_usage.peak_bytes))
     })
+}
+
+fn strict_bin_record_worker_error<T>(
+    output: &strict_bin_part_sender,
+    stopped: &std::sync::atomic::AtomicBool,
+    result: &Result<T, String>,
+) {
+    let Err(error) = result else { return };
+    if !stopped.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        let _ = output.parts.send(Err(error.clone()));
+    }
+}
+
+struct strict_completed_bin {
+    id: i32,
+    files: csub_bin_files,
+    sub_bins: Vec<csub_bin_desc>,
+}
+
+#[doc = "Original function: CCompletedBinsCollector::push (KMC/kmc_core/queues.h:1981)"]
+fn ccompleted_bins_collector_push_stream(
+    ready: &std::sync::mpsc::SyncSender<strict_completed_bin>,
+    bin: strict_completed_bin,
+) -> Result<(), std::sync::mpsc::SendError<strict_completed_bin>> {
+    ready.send(bin)
+}
+
+#[doc = "Original function: CCompletedBinsCollector::pop (KMC/kmc_core/queues.h:1990)"]
+fn ccompleted_bins_collector_pop_stream(
+    pending: &std::sync::Mutex<std::sync::mpsc::Receiver<strict_completed_bin>>,
+) -> Option<strict_completed_bin> {
+    pending.lock().unwrap().recv().ok()
+}
+
+#[doc = "Original function: CWBigKmerBinMerger<SIZE>::operator() (KMC/kmc_core/bkb_merger.h:265)"]
+fn cwbig_kmer_bin_merger_operator(
+    pending: &std::sync::Mutex<std::sync::mpsc::Receiver<strict_completed_bin>>,
+    k: u32,
+    config: strict_bin_output_config,
+    output: &strict_bin_part_sender,
+    stopped: &std::sync::atomic::AtomicBool,
+) -> Result<(), String> {
+    cbig_kmer_bin_merger_process(pending, k, config, output, stopped)
+}
+
+#[doc = "Original function: CBigKmerBinMerger<SIZE>::Process (KMC/kmc_core/bkb_merger.h:132)"]
+fn cbig_kmer_bin_merger_process(
+    pending: &std::sync::Mutex<std::sync::mpsc::Receiver<strict_completed_bin>>,
+    k: u32,
+    config: strict_bin_output_config,
+    output: &strict_bin_part_sender,
+    stopped: &std::sync::atomic::AtomicBool,
+) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    while !stopped.load(Ordering::Relaxed) {
+        let Some(bin) = ccompleted_bins_collector_pop_stream(pending) else {
+            break;
+        };
+        if stopped.load(Ordering::Relaxed) {
+            break;
+        }
+        let mut active_bin = None;
+        cbig_kmer_bin_merger_process_completed_bin(bin, k, config, stopped, |part| {
+            if stopped.load(Ordering::Relaxed) {
+                return Err("Strict bin processing stopped".to_string());
+            }
+            cbig_bin_kmer_part_queue_push_stream(output, part, &mut active_bin)
+        })?;
+    }
+    Ok(())
 }
 
 fn ckmc_process_oversized_bin(
@@ -15673,10 +16515,11 @@ fn ckmc_process_oversized_bin(
     k: u32,
     memory: u64,
     sorting_threads: u32,
+    uncompactors: u32,
     sort_function: radix_sort_function,
-    config: strict_bin_output_config,
-    output: &strict_bin_part_sender,
-) -> Result<(u64, u64), String> {
+    disk_usage: std::sync::Arc<std::sync::Mutex<strict_sub_bin_disk_usage>>,
+    stopped: &std::sync::atomic::AtomicBool,
+) -> Result<strict_completed_bin, String> {
     let directory = storage
         .tmp_dir
         .as_ref()
@@ -15693,7 +16536,7 @@ fn ckmc_process_oversized_bin(
         directory,
         next_id: 0,
         bytes: 0,
-        peak_bytes: 0,
+        disk_usage,
     };
     let source_bytes = storage.desc.m[&(id as i32)].size as u64;
     macro_rules! stream_bin {
@@ -15706,12 +16549,14 @@ fn ckmc_process_oversized_bin(
                 storage.max_x,
                 memory,
                 sorting_threads,
+                uncompactors,
                 sort_function,
                 &mut files,
+                stopped,
             )
         };
     }
-    let mut sub_bins = match k.div_ceil(32) {
+    let sub_bins = match k.div_ceil(32) {
         1 => stream_bin!(1),
         2 => stream_bin!(2),
         3 => stream_bin!(3),
@@ -15722,14 +16567,37 @@ fn ckmc_process_oversized_bin(
         8 => stream_bin!(8),
         _ => return Err("Invalid k-mer length".to_string()),
     }?;
-    let tmp_size = files.bytes;
+    Ok(strict_completed_bin {
+        id: id as i32,
+        files,
+        sub_bins,
+    })
+}
+
+fn cbig_kmer_bin_merger_process_completed_bin(
+    bin: strict_completed_bin,
+    k: u32,
+    config: strict_bin_output_config,
+    stopped: &std::sync::atomic::AtomicBool,
+    emit: impl FnMut(strict_bin_part) -> Result<(), String>,
+) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+
+    let strict_completed_bin {
+        id,
+        mut files,
+        mut sub_bins,
+    } = bin;
     const MERGE_FAN_IN: usize = 32;
     while sub_bins.len() > MERGE_FAN_IN {
         let mut merged = Vec::new();
         for group in sub_bins.chunks(MERGE_FAN_IN) {
+            if stopped.load(Ordering::Relaxed) {
+                return Err("Strict bin processing stopped".to_string());
+            }
             let estimated_kmers = group.iter().map(|bin| bin.n_kmers).sum();
             let mut writer = csub_bin_output::new(k, estimated_kmers, &mut files)?;
-            cbig_kmer_bin_merger_process(group, k, |event| match event {
+            cbig_kmer_bin_merger_merge_runs(group, k, |event| match event {
                 strict_sub_bin_merge_event::Kmer(key, count) => {
                     writer.store(key, count, &mut files)
                 }
@@ -15740,9 +16608,9 @@ fn ckmc_process_oversized_bin(
         sub_bins = merged;
     }
 
-    cbig_kmer_bin_merger_process_final_bin(id as i32, &sub_bins, k, config, output, &mut files)?;
+    cbig_kmer_bin_merger_process_final_bin(id, &sub_bins, k, config, emit, &mut files)?;
     debug_assert_eq!(files.bytes, 0);
-    Ok((tmp_size, files.peak_bytes))
+    Ok(())
 }
 
 #[doc = "Original function: Runner::Runner (KMC/kmc_core/kmc_runner.cpp:428)"]
@@ -16110,23 +16978,38 @@ pub fn ckmer_bin_completer_process_bins_first_stage(
     let ready = std::mem::take(&mut completer.ready_bins);
     ckmer_bin_completer_process_bins_first_stage_from_queue(
         completer,
-        ready.into_iter().map(|bin| Ok((bin, ()))),
+        ready.into_iter().map(Ok),
         false,
+        ckmer_bin_completer_complete_bin,
     )
 }
 
 #[doc = "Original function: CKmerBinCompleter::ProcessBinsFirstStage (KMC/kmc_core/kb_completer.cpp:59)"]
 fn ckmer_bin_completer_process_bins_first_stage_from_queue<T>(
     completer: &mut ckmer_bin_completer,
-    bins: impl IntoIterator<Item = Result<(compacted_kmer_bin, T), String>>,
+    bins: impl IntoIterator<Item = Result<T, String>>,
     stream_kmc: bool,
+    mut complete: impl FnMut(&mut ckmer_bin_completer, T) -> Result<(), String>,
 ) -> Result<(), String> {
     ckmer_bin_completer_begin_first_stage(completer, stream_kmc)?;
     for result in bins {
-        let (bin, _reservation) = result?;
-        ckmer_bin_completer_complete_bin(completer, bin)?;
+        complete(completer, result?)?;
     }
     Ok(())
+}
+
+fn ckmer_bin_completer_complete_arena_bin(
+    completer: &mut ckmer_bin_completer,
+    (bin, mut lease): (arena_compacted_kmer_bin, bin_sorting_reservation<'_>),
+) -> Result<(), String> {
+    let geometry = lease.layout;
+    let bytes = lease.reserve();
+    let data = &bytes[geometry.second..geometry.second + geometry.suffixes];
+    let lut_start = geometry.lut_offset();
+    let lut = bytes[lut_start..lut_start + geometry.lut]
+        .chunks_exact(8)
+        .map(|entry| u64::from_ne_bytes(entry.try_into().unwrap()));
+    ckmer_bin_completer_complete_bin_parts(completer, bin.id, data, bin.packs, lut, bin.totals)
 }
 
 fn ckmer_bin_completer_begin_first_stage(
@@ -16207,6 +17090,27 @@ fn ckmer_bin_completer_complete_bin(
     bin: compacted_kmer_bin,
 ) -> Result<(), String> {
     let (bin_id, data, data_packs, lut, n_unique, n_cutoff_min, n_cutoff_max, n_total) = bin;
+    let lut = lut
+        .chunks_exact(8)
+        .map(|entry| u64::from_le_bytes(entry.try_into().unwrap()));
+    ckmer_bin_completer_complete_bin_parts(
+        completer,
+        bin_id,
+        &data,
+        data_packs,
+        lut,
+        [n_unique, n_cutoff_min, n_cutoff_max, n_total],
+    )
+}
+
+fn ckmer_bin_completer_complete_bin_parts(
+    completer: &mut ckmer_bin_completer,
+    bin_id: i32,
+    data: &[u8],
+    data_packs: Vec<(u64, u64)>,
+    lut: impl Iterator<Item = u64>,
+    [n_unique, n_cutoff_min, n_cutoff_max, n_total]: [u64; 4],
+) -> Result<(), String> {
     if !completer.without_output {
         match completer.output_type {
             OutputType::KMC => {
@@ -16253,8 +17157,7 @@ fn ckmer_bin_completer_complete_bin(
     }
 
     if !completer.without_output && completer.output_type == OutputType::KMC {
-        for chunk in lut.chunks_exact(8) {
-            let x = u64::from_le_bytes(chunk.try_into().unwrap());
+        for x in lut {
             completer
                 .out_lut
                 .extend_from_slice(&completer.n_recs.to_le_bytes());
@@ -17312,6 +18215,7 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         let mut files = Vec::new();
         let mut expected = Vec::new();
+        let mut total_bytes = 0;
         for marker in [0x11, 0x22] {
             let path = dir.join(format!("{marker}.bam"));
             let mut raw = b"BAM\x01".to_vec();
@@ -17320,17 +18224,22 @@ mod tests {
             record.extend_from_slice(&[marker; 32]);
             raw.extend_from_slice(&record);
             let compressed: Vec<u8> = raw.chunks(16).flat_map(make_bgzf).collect();
+            total_bytes += compressed.len() as u64;
             std::fs::write(&path, compressed).unwrap();
             files.push(path.to_string_lossy().into_owned());
             expected.push(record);
         }
 
         for stop in [false, true] {
-            let tasks = cbam_task_dispatcher::new(2);
+            let tasks = cbam_task_dispatcher::new(2, 16);
             let actual = std::sync::Mutex::new(Vec::new());
             std::thread::scope(|scope| {
                 let input_files = cinput_files_queue_cinput_files_queue(&files);
-                let raw = scope.spawn(|| cbinary_files_reader_process_bam(input_files, 64, &tasks));
+                let raw = scope.spawn(|| {
+                    let mut progress = cbinary_reader_progress::new(total_bytes, true, true);
+                    cbinary_files_reader_process_bam(input_files, 64, &tasks, &mut progress)?;
+                    Ok::<_, String>(progress.progress)
+                });
                 let readers: Vec<_> = (0..2)
                     .map(|_| {
                         scope.spawn(|| {
@@ -17355,14 +18264,54 @@ mod tests {
                 for reader in readers {
                     reader.join().unwrap().unwrap();
                 }
-                raw.join().unwrap().unwrap();
+                let progress = raw.join().unwrap().unwrap();
+                if !stop {
+                    assert_eq!(progress.curr_val, total_bytes);
+                    assert_eq!(progress.progress_events.last(), Some(&100));
+                }
             });
+            let state = tasks.state.lock().unwrap();
+            assert!(state.decoded_slots.is_empty());
+            assert_eq!(
+                state.decoded_pool.base.n_parts_free,
+                state.decoded_pool.base.n_parts_total
+            );
             assert_eq!(
                 actual.into_inner().unwrap(),
                 expected[..if stop { 1 } else { 2 }]
             );
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn bam_invalid_crc_cancels_the_active_reader() {
+        let path = std::env::temp_dir().join(format!("kmc_bam_crc_{}.bam", std::process::id()));
+        let mut bgzf = make_bgzf(b"BAM\x01\0\0\0\0\0\0\0\0");
+        let crc_pos = bgzf.len() - 8;
+        bgzf[crc_pos] ^= 1;
+        std::fs::write(&path, bgzf).unwrap();
+        let params = stage1_params {
+            input_file_type: InputFileType::Bam,
+            input_files: vec![path.to_string_lossy().into_owned()],
+            percent_progress_observer_set: true,
+            ..Default::default()
+        };
+        let (parts, _splitter) = std::sync::mpsc::sync_channel(1);
+        let result = cbinary_files_readers_process(
+            &params,
+            InputType::Bam,
+            1 << 20,
+            6 << 20,
+            2,
+            None,
+            &parts,
+        );
+        assert_eq!(
+            result.unwrap_err(),
+            "Error: BGZF CRC check error. Input file may be corrupted"
+        );
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -17594,9 +18543,8 @@ mod tests {
             &[(0, 900), (1, 300), (2, 90)],
         );
         let budget = bin_sorting_budget {
-            max_bytes: 1_024,
-            max_jobs: 3,
-            retain_scratch: false,
+            threads: 8,
+            strict: false,
             state: std::sync::Mutex::new(bin_sorting_budget_state {
                 sorters: Some(sorters),
                 ..Default::default()
@@ -17642,23 +18590,31 @@ mod tests {
     #[test]
     fn stage2_can_read_a_bin_before_its_full_reservation_fits() {
         let budget = bin_sorting_budget {
-            max_bytes: 64,
-            max_jobs: 2,
-            retain_scratch: false,
-            state: std::sync::Mutex::new(bin_sorting_budget_state::default()),
+            threads: 2,
+            strict: false,
+            state: std::sync::Mutex::new(bin_sorting_budget_state {
+                allocation: Some(cmemory_bins_allocation::prepare(1536, 2).unwrap()),
+                ..Default::default()
+            }),
             changed: std::sync::Condvar::new(),
             threads_changed: std::sync::Condvar::new(),
         };
-        let first = budget.init(56, 8).unwrap();
-        let mut next = budget.init(24, 8).unwrap();
-        assert_eq!(next.bytes, 8);
+        let layout = cmemory_bins_layout::new(9, 1, 8, 4, 8, 8, 8);
+        let first = budget.init(layout).unwrap().unwrap();
+        let mut next = budget.init(layout).unwrap().unwrap();
+        assert_eq!(next.base.as_ptr().align_offset(MEMORY_BINS_ALIGNMENT), 0);
+        assert_eq!(next.offset, 1024);
+        assert_eq!(next.bytes, 256);
+        next.file_mut().copy_from_slice(b"file-data");
         std::thread::scope(|scope| {
-            let extend = scope.spawn(|| next.extend(24));
+            let extend = scope.spawn(|| next.extend());
             drop(first);
-            assert!(extend.join().unwrap());
+            assert!(extend.join().unwrap().unwrap());
         });
-        assert_eq!(next.bytes, 24);
-        assert_eq!(budget.state.lock().unwrap().bytes, 24);
+        assert_eq!(next.offset, 0);
+        assert_eq!(next.bytes, 1024);
+        assert_eq!(next.file_mut(), b"file-data");
+        assert_eq!(budget.state.lock().unwrap().reserved.len(), 1);
     }
 
     #[test]
@@ -17699,17 +18655,15 @@ mod tests {
         let bins: Vec<_> = (0..4)
             .map(|id| bin_sorting_job {
                 id,
-                memory: 32,
-                input_memory: 9,
-                upstream_size: 16,
+                layout: cmemory_bins_layout::new(9, 1, 8, 0, 0, 0, 8),
+                upstream_size: 512,
             })
             .collect();
         let error = ckmer_bin_sorters_process(
             &storage,
             &bins,
             2,
-            64,
-            64,
+            1024,
             radix_sort_function::Portable,
             false,
             &mut completer,
@@ -17722,8 +18676,7 @@ mod tests {
             &storage,
             &bins,
             2,
-            64,
-            64,
+            1024,
             radix_sort_function::Portable,
             false,
             &mut completer,
@@ -17744,7 +18697,7 @@ mod tests {
                 "kmc_oversized_bin_{}_{k}_{output_type:?}_{without_output}",
                 std::process::id()
             ));
-            std::fs::create_dir(&dir).unwrap();
+            std::fs::create_dir_all(&dir).unwrap();
             let mut data = Vec::new();
             // The identical A key spans more than 32 sub-bins. The C key occurs once.
             let mut a = vec![0; 1 + (k + 1).div_ceil(4) as usize];
@@ -17757,13 +18710,24 @@ mod tests {
             *c.last_mut().unwrap() = 0x40;
             data.extend_from_slice(&c);
             std::fs::write(dir.join("kmc_00000.bin"), &data).unwrap();
-            let mut mapper = csignature_mapper_csignature_mapper(5, 1);
+            let two_bins = k == 65 && output_type == OutputType::KMC;
+            let bin_count = if two_bins { 2 } else { 1 };
+            let mut mapper = csignature_mapper_csignature_mapper(5, bin_count);
             mapper.signature_map.fill(0);
-            let mut desc = cbin_desc_cbin_desc(k, 1);
+            let mut desc = cbin_desc_cbin_desc(k, bin_count);
             cbin_desc_update(&mut desc, 0, data.len() as i64, 18_001, 9_001, 9_001);
+            if two_bins {
+                let mut g = vec![0xaa; 1 + k.div_ceil(4) as usize];
+                g[0] = 0;
+                g[1] = 0x2a;
+                *g.last_mut().unwrap() = 0x80;
+                std::fs::write(dir.join("kmc_00001.bin"), &g).unwrap();
+                cbin_desc_update(&mut desc, 1, g.len() as i64, 1, 1, 1);
+                mapper.signature_map[1] = 1;
+            }
             let storage = ckmc_bin_storage {
-                bins: vec![Vec::new()],
-                expander_parts: vec![Vec::new()],
+                bins: vec![Vec::new(); bin_count as usize],
+                expander_parts: vec![Vec::new(); bin_count as usize],
                 tmp_dir: Some(dir.clone()),
                 desc,
                 mapper,
@@ -17793,19 +18757,31 @@ mod tests {
             ckmer_bin_completer_begin_first_stage(&mut completer, false).unwrap();
             let mut oversized = ctoo_large_bins_queue_ctoo_large_bins_queue();
             ctoo_large_bins_queue_insert(&mut oversized, 0);
+            if two_bins {
+                ctoo_large_bins_queue_insert(&mut oversized, 1);
+            }
             let (initial_bytes, peak) = ckmc_process_oversized_bins(
                 &storage,
                 oversized,
                 k,
                 4096,
                 1,
+                3,
+                2,
                 radix_sort_function::Portable,
                 &mut completer,
             )
             .unwrap();
             assert!(initial_bytes > 0);
-            assert!(peak >= initial_bytes);
-            assert_eq!(ckmer_bin_completer_get_total(&completer), (2, 1, 0, 18_001));
+            assert!(peak > 0);
+            if !two_bins {
+                assert!(peak >= initial_bytes);
+            }
+            let extra = u64::from(two_bins);
+            assert_eq!(
+                ckmer_bin_completer_get_total(&completer),
+                (2 + extra, 1 + extra, 0, 18_001 + extra)
+            );
             if without_output {
                 assert!(completer.out_kmer.is_empty());
                 assert!(completer.out_lut.is_empty());
@@ -17816,12 +18792,32 @@ mod tests {
                 expected.push(255);
                 expected.extend_from_slice(b"KMCS");
                 assert_eq!(completer.out_kmer, expected);
-                let end_of_prefix_lut = 4 + 8 * (1usize << (2 * lut_prefix_len));
-                assert_eq!(&completer.out_lut[4..12], &0u64.to_le_bytes());
+                let lut_bytes = 8 * (1usize << (2 * lut_prefix_len));
+                let signature_map = 4 + lut_bytes * bin_count as usize + 8;
+                let first_bin_lut = u32::from_le_bytes(
+                    completer.out_lut[signature_map..signature_map + 4]
+                        .try_into()
+                        .unwrap(),
+                );
+                let start_of_prefix_lut = 4 + lut_bytes * first_bin_lut as usize;
+                let end_of_prefix_lut = start_of_prefix_lut + lut_bytes;
+                assert_eq!(
+                    &completer.out_lut[start_of_prefix_lut..start_of_prefix_lut + 8],
+                    &0u64.to_le_bytes()
+                );
                 assert_eq!(
                     &completer.out_lut[end_of_prefix_lut - 8..end_of_prefix_lut],
                     &1u64.to_le_bytes()
                 );
+                if two_bins {
+                    let second_bin_lut = u32::from_le_bytes(
+                        completer.out_lut[signature_map + 4..signature_map + 8]
+                            .try_into()
+                            .unwrap(),
+                    );
+                    assert_ne!(first_bin_lut, second_bin_lut);
+                    assert_eq!(completer.lut_pos, 2);
+                }
                 std::fs::remove_file(dir.join("out.kmc_pre")).unwrap();
                 std::fs::remove_file(dir.join("out.kmc_suf")).unwrap();
             } else {
@@ -17845,7 +18841,77 @@ mod tests {
             assert!(!std::fs::read_dir(&dir)
                 .unwrap()
                 .any(|entry| entry.unwrap().path().is_dir()));
+            std::fs::remove_dir_all(dir).unwrap();
         }
+    }
+
+    #[test]
+    fn oversized_bin_workers_cancel_on_reader_error() {
+        let dir =
+            std::env::temp_dir().join(format!("kmc_strict_reader_error_{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let k = 17;
+        let mut desc = cbin_desc_cbin_desc(k, 3);
+        let mut bins = ctoo_large_bins_queue_ctoo_large_bins_queue();
+        for id in 0..3 {
+            let records = 512;
+            let mut data = vec![0; records * 6];
+            if id == 1 {
+                data.pop();
+            }
+            std::fs::write(dir.join(format!("kmc_{id:05}.bin")), &data).unwrap();
+            cbin_desc_update(
+                &mut desc,
+                id,
+                data.len() as i64,
+                records as u64,
+                records as u64,
+                records as u64,
+            );
+            ctoo_large_bins_queue_insert(&mut bins, id);
+        }
+        let storage = ckmc_bin_storage {
+            bins: vec![Vec::new(); 3],
+            expander_parts: vec![Vec::new(); 3],
+            tmp_dir: Some(dir.clone()),
+            desc,
+            mapper: csignature_mapper_csignature_mapper(5, 3),
+            both_strands: true,
+            max_x: 0,
+        };
+        let mut completer = ckmer_bin_completer_ckmer_bin_completer(
+            String::new(),
+            k as i32,
+            5,
+            1,
+            255,
+            255,
+            5,
+            true,
+            true,
+            true,
+            8,
+            OutputType::KMC,
+        );
+        completer.s_mapper = storage.mapper.clone();
+        ckmer_bin_completer_begin_first_stage(&mut completer, false).unwrap();
+        let error = ckmc_process_oversized_bins(
+            &storage,
+            bins,
+            k,
+            4096,
+            1,
+            3,
+            2,
+            radix_sort_function::Portable,
+            &mut completer,
+        )
+        .unwrap_err();
+        assert_eq!(error, "Truncated super-k-mer bin");
+        assert!(!std::fs::read_dir(&dir)
+            .unwrap()
+            .any(|entry| entry.unwrap().path().is_dir()));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -19162,7 +20228,7 @@ mod tests {
         let queue = cbinary_pack_queue::with_raw_buffers(10);
         std::thread::scope(|scope| {
             let raw = scope.spawn(|| {
-                cwbinary_files_reader_operator(&params, std::slice::from_ref(&queue), None)
+                cwbinary_files_reader_operator(&params, std::slice::from_ref(&queue), None, false)
             });
             let mut reader = cfastq_reader_data_src::default();
             cfastq_reader_data_src_set_queue(&mut reader, queue.clone());

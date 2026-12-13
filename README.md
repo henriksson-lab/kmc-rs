@@ -10,7 +10,7 @@ The counter accepts FASTA, FASTQ, gzip-compressed text inputs, BAM, and KMC data
 
 ### Translation gaps
 
-- The [counting pipeline function map](analysis/ccc/counting-pipeline.md) tracks which translations the counter executes. The contiguous stage 2 allocator is still an open translation gap.
+- The [counting pipeline function map](analysis/ccc/counting-pipeline.md) tracks which translations the counter executes. It records the remaining differences in strict-mode worker lifetime and BAM input handling.
 - Sorted KMC2 and KFF readers use a direct merge. Some upstream worker scheduling remains open.
 - KMC2 bin order can vary between implementations. Compare k-mers and their counts when verifying database equivalence.
 

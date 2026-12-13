@@ -19,7 +19,8 @@ This inventory records the active function boundaries audited in `kmc` in the pi
 | `kb_storer.cpp` `CKmerBinStorer::OpenFiles`, `ProcessQueue`, `CheckBuffer`, `PutBinToTmpFile`, `ReleaseBuffer` | `ckmer_bin_storer_try_open_files`, `ckmer_bin_storer_process_queue_from_parts`, `ckmer_bin_storer_try_check_buffer`, `ckmer_bin_storer_try_put_bin_to_tmp_file`, `ckmer_bin_storer_try_release_buffer` |
 | `queues.h` `CExpanderPackDesc::push` | `cexpander_pack_desc_push` |
 | `kb_reader.h` `CWKmerBinReader::operator()`, `CKmerBinReader::ProcessBins` | `cwkmer_bin_reader_operator`, `ckmer_bin_reader_process_bins` |
-| `queues.h` `CMemoryBins::init`, `extend` | `bin_sorting_budget::init`, `bin_sorting_reservation::extend` |
+| `queues.h` `CMemoryBins::prepare`, `parallel_memory_init`, `release` | `cmemory_bins_allocation::prepare`, `parallel_memory_init`, and the allocation destructor |
+| `queues.h` `CMemoryBins::init`, `extend`, `reserve`, `free` | `bin_sorting_budget::init`, `bin_sorting_reservation::extend`, `reserve`, and the reservation destructor |
 | `queues.h` `CBinDesc::init_sort`, `reset_reading`, `get_next_sort_bin`, `read` | `cbin_desc_init_sort`, `cbin_desc_reset_reading`, `cbin_desc_get_next_sort_bin`, `cbin_desc_read` |
 | `queues.h` `CSortersManager` constructor, `GetNext`, `ReturnThreads` | `csorters_manager_csorters_manager`, `csorters_manager_get_next_from_channel`, `csorters_manager_return_threads` through the worker’s thread-credit guard |
 | `kb_sorter.h` `CKmerBinSorter::ProcessBins`, `Expand`, `Sort`, `Compact` | `ckmer_bin_sorter_process_bins`, `ckmer_bin_sorter_expand`, `ckmer_bin_sorter_sort`, `ckmer_bin_sorter_compact` |
@@ -34,13 +35,13 @@ This inventory records the active function boundaries audited in `kmc` in the pi
 | `bkb_uncompactor.h` `CWBigKmerBinUncompactor::operator()` and `CBigKmerBinUncompactor::Uncompact` | `cwbig_kmer_bin_uncompactor_operator`, `cbig_kmer_bin_uncompactor_uncompact` |
 | `bkb_sorter.h` `CBigKmerBinSorter::Process`, `Sort`, `PostProcessSort` | `cbig_kmer_bin_sorter_process`, `cbig_kmer_bin_sorter_sort`, `cbig_kmer_bin_sorter_post_process_sort` |
 | `bkb_writer.cpp` `CBigKmerBinWriter::Process` | `cbig_kmer_bin_writer_process_stream` |
-| `bkb_merger.h` `CBigKmerBinMerger::Process` | `cbig_kmer_bin_merger_process` and `cbig_kmer_bin_merger_process_final_bin` |
+| `bkb_merger.h` `CBigKmerBinMerger::init`, `get_min`, `Process` | `cbig_kmer_bin_merger_init`, `cbig_kmer_bin_merger_get_min`, `cbig_kmer_bin_merger_process` and the final-output worker |
 | `queues.h` `CBigBinKmerPartQueue::push`, `kb_completer.cpp` `CKmerBinCompleter::ProcessBinsSecondStage` | `cbig_bin_kmer_part_queue_push_stream`, `ckmer_bin_completer_process_bins_second_stage_from_queue` |
 
-The live queue adapters use bounded Rust channels with sender-drop completion. The temporary-file adapter uses vectored writes for the same buffered bin parts. KMC’s sorter arena aliases aligned regions for input, radix scratch, counters, suffixes, and LUTs. Rust uses owned allocations and phased reservations. `CMemoryBins::prepare`, `parallel_memory_init`, and the contiguous placement and relocation rules in `init` and `extend` remain gaps in the function-level port.
+The live queue adapters use Rust channels with sender-drop completion. The temporary-file adapter uses vectored writes for buffered bin parts. Regular stage 2 uses one 256-byte-aligned arena. The reader tries a full-bin reservation before a file-only reservation, then extends or relocates the file before queueing it. Radix-pass parity determines which region holds the compressed input, radix scratch, sorted keys, suffixes, and LUT. A Rust lease releases the full range after the completer writes the output. Stage 1 bin files stay available for repeated stage 2 calls on the same Rust runner.
 
-Strict mode processes one oversized bin at a time and merges with a bounded fan-in of 32. The upstream multi-uncompactor handoff and concurrent oversized-bin merger scheduling are still open.
+Strict mode uses the configured uncompactor and merger counts. The sorter derives its record capacity from two packed arrays in the strict sort pool. It reuses the non-result array for k+x-mer counters. The reader, uncompactors, sorter, and writer are scoped to one oversized bin at a time. The merger workers stay active across bins, and Rust uses 32-way merge passes to bound open files.
 
-BAM processing preserves the Rust reader’s acceptance of streams without the conventional empty BGZF EOF marker. The pinned C++ reader requires that marker. Rust uses bounded buffer credits for BAM ownership. The original memory-pool calls and byte-progress callbacks are still open.
+BAM uses the mapped decoded-part and split-record memory-pool calls. Raw Stage 1 progress counts bytes for text, gzip, and BAM inputs, and records for KMC input. Rust continues to accept BAM streams without the conventional empty BGZF EOF marker. The pinned C++ reader requires that marker. Compressed BAM input uses the bounded Rust recycler.
 
 To regenerate the structural inventory from the pinned checkout, run `python3 scripts/ccc_inventory.py --ccc /path/to/ccc-rs --out /tmp/kmc-ccc kmc_core`. Treat `order.annotated.csv` as a symbol and dependency map. A fixture comparison or a CCC symbol match alone leaves function behavior unverified.
