@@ -206,7 +206,7 @@ other = "CWFastqReader::~CWFastqReader"
 other_path = "KMC/kmc_core/fastq_reader.cpp"
 
 [[entries]]
-rust = "cwfastq_reader_operator"
+rust = "cwfastq_reader_operator_with_sink"
 rust_path = "src/kmc_core.rs"
 other = "CWFastqReader::operator()"
 other_path = "KMC/kmc_core/fastq_reader.cpp"
@@ -224,7 +224,7 @@ other = "CWStatsFastqReader::~CWStatsFastqReader"
 other_path = "KMC/kmc_core/fastq_reader.cpp"
 
 [[entries]]
-rust = "cwstats_fastq_reader_operator"
+rust = "cwstats_fastq_reader_operator_with_sink"
 rust_path = "src/kmc_core.rs"
 other = "CWStatsFastqReader::operator()"
 other_path = "KMC/kmc_core/fastq_reader.cpp"
@@ -308,7 +308,7 @@ other = "CWSplitter::CWSplitter"
 other_path = "KMC/kmc_core/splitter.cpp"
 
 [[entries]]
-rust = "cwsplitter_operator"
+rust = "cwsplitter_operator_from_queue"
 rust_path = "src/kmc_core.rs"
 other = "CWSplitter::operator()"
 other_path = "KMC/kmc_core/splitter.cpp"
@@ -938,7 +938,7 @@ other = "CKmerBinStorer::Release"
 other_path = "KMC/kmc_core/kb_storer.cpp"
 
 [[entries]]
-rust = "ckmer_bin_storer_release_buffer"
+rust = "ckmer_bin_storer_try_release_buffer"
 rust_path = "src/kmc_core.rs"
 other = "CKmerBinStorer::ReleaseBuffer"
 other_path = "KMC/kmc_core/kb_storer.cpp"
@@ -950,37 +950,37 @@ other = "CKmerBinStorer::GetName"
 other_path = "KMC/kmc_core/kb_storer.cpp"
 
 [[entries]]
-rust = "ckmer_bin_storer_check_buffer"
+rust = "ckmer_bin_storer_try_check_buffer"
 rust_path = "src/kmc_core.rs"
 other = "CKmerBinStorer::CheckBuffer"
 other_path = "KMC/kmc_core/kb_storer.cpp"
 
 [[entries]]
-rust = "ckmer_bin_storer_put_bin_to_tmp_file"
+rust = "ckmer_bin_storer_try_put_bin_to_tmp_file"
 rust_path = "src/kmc_core.rs"
 other = "CKmerBinStorer::PutBinToTmpFile"
 other_path = "KMC/kmc_core/kb_storer.cpp"
 
 [[entries]]
-rust = "ckmer_bin_storer_open_files"
+rust = "ckmer_bin_storer_try_open_files"
 rust_path = "src/kmc_core.rs"
 other = "CKmerBinStorer::OpenFiles"
 other_path = "KMC/kmc_core/kb_storer.cpp"
 
 [[entries]]
-rust = "ckmer_bin_storer_process_queue"
+rust = "ckmer_bin_storer_process_queue_from_parts"
 rust_path = "src/kmc_core.rs"
 other = "CKmerBinStorer::ProcessQueue"
 other_path = "KMC/kmc_core/kb_storer.cpp"
 
 [[entries]]
-rust = "cwkmer_bin_storer_cwkmer_bin_storer"
+rust = "cwkmer_bin_storer_try_construct"
 rust_path = "src/kmc_core.rs"
 other = "CWKmerBinStorer::CWKmerBinStorer"
 other_path = "KMC/kmc_core/kb_storer.cpp"
 
 [[entries]]
-rust = "cwkmer_bin_storer_operator"
+rust = "cwkmer_bin_storer_operator_from_queue"
 rust_path = "src/kmc_core.rs"
 other = "CWKmerBinStorer::operator()"
 other_path = "KMC/kmc_core/kb_storer.cpp"
@@ -1370,7 +1370,7 @@ other = "CKmerBinCompleter::CKmerBinCompleter"
 other_path = "KMC/kmc_core/kb_completer.cpp"
 
 [[entries]]
-rust = "ckmer_bin_completer_process_bins_first_stage"
+rust = "ckmer_bin_completer_process_bins_first_stage_from_queue"
 rust_path = "src/kmc_core.rs"
 other = "CKmerBinCompleter::ProcessBinsFirstStage"
 other_path = "KMC/kmc_core/kb_completer.cpp"

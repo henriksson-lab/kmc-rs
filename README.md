@@ -10,7 +10,7 @@ The counter accepts FASTA, FASTQ, gzip-compressed text inputs, BAM, and KMC data
 
 ### Translation gaps
 
-- The function-by-function audit is in progress. The x86 RADULS port uses SSE2 streaming stores. Upstream's separate AVX kernels remain open.
+- The [counting pipeline function map](analysis/ccc/counting-pipeline.md) tracks which translations the counter executes. The contiguous stage 2 allocator is still an open translation gap.
 - Sorted KMC2 and KFF readers use a direct merge. Some upstream worker scheduling remains open.
 - KMC2 bin order can vary between implementations. Compare k-mers and their counts when verifying database equivalence.
 
@@ -92,7 +92,8 @@ Benchmark results describe a particular input and machine. For a comparison with
 
 A local scale test uses 10 million synthetic 150-base reads in four FASTQ files
 (3.17 GB total), sampled in both orientations from a seeded 64 MiB DNA template
-with simulated substitutions and ambiguous bases. Both counters use
+with simulated substitutions and ambiguous bases. Use the first two files for
+5-million-read development runs and all four for scale checks. Both counters use
 `-t8 -m8 -ci2 -cs255 -fq` and write KMC databases.
 
 ```sh
