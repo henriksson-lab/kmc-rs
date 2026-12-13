@@ -1,58 +1,117 @@
 # kmc-rs
 
-Rust translation of KMC, targeting faithful output compatibility with the upstream C++ implementation.
+Rust port of [KMC](https://github.com/refresh-bio/KMC), a disk-based k-mer counter and database toolkit. Based on KMC 3.2.4 at [commit `00f1264`](https://github.com/refresh-bio/KMC/tree/00f126469e43762632edd33b9235be1777c8b1d2).
 
-## Upstream Source
+## Project status
 
-- Project: KMC, a disk-based k-mer counter and k-mer database toolkit.
-- Upstream repository: https://github.com/refresh-bio/KMC
-- Translated checkout: `KMC/`
-- Upstream git hash: `00f126469e43762632edd33b9235be1777c8b1d2`
-- Upstream version constants in this checkout: KMC `3.2.4`, date `2024-02-09`.
+This is an experimental, LLM-assisted translation that targets the behavior of the pinned C++ release. That includes output-affecting quirks that matter for reproducing results. Use the upstream release as a reference when validating a workflow and report issues with the Rust port in this repository.
 
-## Translation Approach
+The counter accepts FASTA, FASTQ, gzip-compressed text inputs, BAM, and KMC databases. It writes KMC and KFF and can estimate k-mer histograms. The companion tools list, transform, and compare databases. The CLI uses Clap and accepts upstream compact switches such as `-k31` and `-ci2`.
 
-This crate is being translated with an audit-friendly layout. Each original function reported by `code-complexity-comparator` has a Rust counterpart with a doc comment pointing to the original function and source location. Original classes and structs have Rust counterparts so behavior can be compared function by function.
+### Translation gaps
 
-Translation work proceeds bottom-up using CCC order files, keeping a one-original-function to one-Rust-function correspondence wherever possible. Template-heavy C++ should generally become Rust generics rather than macro expansion or duplicated hand ports.
+- The function-by-function audit is in progress. The x86 RADULS port uses SSE2 streaming stores. Upstream's separate AVX kernels remain open.
+- Sorted KMC2 and KFF readers use a direct merge. Some upstream worker scheduling remains open.
+- KMC2 bin order can vary between implementations. Compare k-mers and their counts when verifying database equivalence.
 
-Helper functions introduced only for Rust convenience should be treated as suspicious until proven necessary, because they make audit and output-equivalence checking harder.
-
-## CCC Workflow
-
-Audit reports are maintained with `code-complexity-comparator` from:
-
-`/data/henriksson/github/claude/code-complexity-comparator`
-
-Generated and maintained audit files:
-
-- `ccc_mapping.toml`: explicit Rust-to-C++ function mapping for translated functions.
-- `*.order.csv`: bottom-up order files for the analyzed C++ components.
-- `*.cpp.json`: source reports for the analyzed C++ components.
-
-Typical commands:
+## Building
 
 ```sh
-cargo check
-/data/henriksson/github/claude/code-complexity-comparator/target/release/ccc-rs analyze src -l rust --recurse -o rust.json
-/data/henriksson/github/claude/code-complexity-comparator/target/release/ccc-rs missing rust.json kmc_core.cpp.json --mapping ccc_mapping.toml
-/data/henriksson/github/claude/code-complexity-comparator/target/release/ccc-rs order KMC/kmc_core -l cpp --recurse -o kmc_core.order.csv
+cargo build --locked --release --bins
 ```
 
-## Testing Priority
+Cargo builds `kmc`, `kmc_tools`, `kmc_dump`, and `kmc_dump_sample` in `target/release/`. The crate also exposes the `kmc_rs` library.
 
-The test suite prioritizes real FASTQ/FASTA/KMC/KFF-style fixtures where practical. The upstream repository includes CLI tests under `KMC/tests/kmc_CLI/`; those should continue to be supplemented with real sequencing data fixtures for compatibility checks as executable behavior broadens.
+### Python extension
 
-## License
+On Linux, build and import with the same Python installation.
 
-KMC's README states: "KMC software distributed under GNU GPL 3 licence." No standalone upstream top-level `LICENSE` file is present in this checkout. This crate therefore declares `GPL-3.0-only`; verify the exact upstream licensing terms before redistribution.
+```sh
+PYO3_BUILD_EXTENSION_MODULE=1 PYO3_PYTHON="$(command -v python3)" \
+  cargo rustc --locked --release --lib --features python --crate-type cdylib
+cp target/release/libkmc_rs.so "target/release/py_kmc_api$(python3-config --extension-suffix)"
+PYTHONPATH="$PWD/target/release" python3 -c 'import py_kmc_api'
+```
 
-The upstream pybind11 license file present at `KMC/py_kmc_api/libs/pybind11/LICENSE` was copied to `licenses/pybind11-LICENSE`.
+## Usage
+
+```sh
+workdir=$(mktemp -d)
+target/release/kmc -k31 -ci2 -t8 -fq reads.fastq counts "$workdir"
+target/release/kmc_tools transform counts dump -s counts.tsv
+target/release/kmc_dump counts counts-in-bin-order.tsv
+```
+
+The counter writes `counts.kmc_pre` and `counts.kmc_suf`. Pass the database prefix `counts` to the companion tools. Use `-okff` with `kmc` to write a KFF database.
+
+### Library usage
+
+List the k-mers and counts in a database through the translated KMC API.
+
+```rust,no_run
+use kmc_rs::kmc_api::{
+    ckmer_api_ckmer_api, ckmer_api_to_string, ckmcfile_ckmcfile, ckmcfile_close,
+    ckmcfile_kmer_length, ckmcfile_open_for_listing, ckmcfile_read_next_kmer,
+};
+
+let mut db = ckmcfile_ckmcfile();
+assert!(ckmcfile_open_for_listing(&mut db, "counts"));
+let mut kmer = ckmer_api_ckmer_api(ckmcfile_kmer_length(&db));
+let mut count = 0;
+while ckmcfile_read_next_kmer(&mut db, &mut kmer, &mut count) {
+    println!("{}\t{count}", ckmer_api_to_string(&kmer));
+}
+ckmcfile_close(&mut db);
+```
+
+## Testing and translation audit
+
+```sh
+cargo test --locked
+```
+
+To audit against the pinned source, clone KMC into `KMC/` and run the [CCC inventory script](scripts/ccc_inventory.py). It inventories headers and writes the source-file map, dependency order, and translation coverage. Historical reports and the explicit mapping live in [analysis/ccc](analysis/ccc).
+
+```sh
+git clone --no-checkout https://github.com/refresh-bio/KMC.git KMC
+git -C KMC checkout --detach 00f126469e43762632edd33b9235be1777c8b1d2
+
+reports=$(mktemp -d)
+python3 scripts/ccc_inventory.py --ccc /path/to/ccc-rs --out "$reports"
+```
+
+To verify semantic compatibility, compare databases from the same input and options.
+
+```sh
+target/release/kmc_tools -t8 -hp compare cpp-counts rust-counts
+```
+
+## Benchmarking
+
+Benchmark results describe a particular input and machine. For a comparison with upstream, run release builds on the same input, thread count, memory limit, and storage. Measure the complete commands, including database writes.
+
+A local scale test uses 10 million synthetic 150-base reads in four FASTQ files
+(3.17 GB total), sampled in both orientations from a seeded 64 MiB DNA template
+with simulated substitutions and ambiguous bases. Both counters use
+`-t8 -m8 -ci2 -cs255 -fq` and write KMC databases.
+
+```sh
+workdir=$(mktemp -d)
+/usr/bin/time -v target/release/kmc -k31 -t8 -m8 -ci2 -cs255 -hp -fq @inputs.list counts "$workdir"
+```
+
+The `k=21` and `k=31` database comparisons exercise roughly 1.30 billion and
+1.20 billion k-mer occurrences respectively. Use full database comparisons to
+validate results alongside the timing measurements.
 
 ## Citation
 
-Please cite the upstream KMC publications when using this translation:
+Please cite the upstream KMC publications when using the port.
 
-- Marek Kokot, Maciej Dlugosz, Sebastian Deorowicz. KMC 3: counting and manipulating k-mer statistics. Bioinformatics 33(17), 2017, 2759-2761. https://doi.org/10.1093/bioinformatics/btx304
-- Sebastian Deorowicz, Marek Kokot, Szymon Grabowski, Agnieszka Debudaj-Grabysz. KMC 2: fast and resource-frugal k-mer counting. Bioinformatics 31(10), 2015, 1569-1576. https://doi.org/10.1093/bioinformatics/btv022
-- Sebastian Deorowicz, Agnieszka Debudaj-Grabysz, Szymon Grabowski. Disk-based k-mer counting on a PC. BMC Bioinformatics 14, 160, 2013. https://doi.org/10.1186/1471-2105-14-160
+- Kokot, Dlugosz, and Deorowicz. *KMC 3: counting and manipulating k-mer statistics*. Bioinformatics 33(17), 2017. [DOI](https://doi.org/10.1093/bioinformatics/btx304)
+- Deorowicz, Kokot, Grabowski, and Debudaj-Grabysz. *KMC 2: fast and resource-frugal k-mer counting*. Bioinformatics 31(10), 2015. [DOI](https://doi.org/10.1093/bioinformatics/btv022)
+- Deorowicz, Debudaj-Grabysz, and Kokot. *Disk-based k-mer counting on a PC*. BMC Bioinformatics 14, 2013. [DOI](https://doi.org/10.1186/1471-2105-14-160)
+
+## License
+
+[GNU GPL v3](LICENSE). The upstream pybind11 license text is preserved in [licenses/](licenses/).

@@ -14,6 +14,14 @@ const SEED_C: u64 = 0x3193_c185_62a0_2b4c;
 const SEED_G: u64 = 0x2032_3ed0_8257_2324;
 const SEED_T: u64 = 0x2955_49f5_4be2_4456;
 const SEED_N: u64 = 0;
+const M_SEED_TAB: [u64; 256] = {
+    let mut tab = [SEED_N; 256];
+    tab[0] = SEED_A;
+    tab[1] = SEED_C;
+    tab[2] = SEED_G;
+    tab[3] = SEED_T;
+    tab
+};
 const SEED_TAB: [u64; 256] = {
     let mut tab = [SEED_N; 256];
     tab[b'A' as usize] = SEED_A;
@@ -46,6 +54,7 @@ pub struct cyclic_buffer<T: Clone + Default = u8> {
 }
 
 #[doc = "Original class: CntHashEstimator (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:97)"]
+#[doc = "Collection drop frees the counters released by CntHashEstimator::~CntHashEstimator (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:357)."]
 #[derive(Clone, Debug)]
 pub struct cnt_hash_estimator {
     pub k: u32,
@@ -58,6 +67,8 @@ pub struct cnt_hash_estimator {
     pub sparse_counters: [HashMap<u64, u32>; 2],
     pub counters_size: u32,
     pub max_occ_value: u32,
+    p_ms_tab: [u64; 256],
+    p_ms_tab_seed_tab: [[u64; 4]; 4],
 }
 
 impl<T: Clone + Default> Default for cyclic_buffer<T> {
@@ -79,22 +90,27 @@ impl Default for cnt_hash_estimator {
     }
 }
 
-#[doc = "Original function: cyclic_buffer::cyclic_buffer (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:31)"]
+#[doc = "Original function: cyclic_buffer::cyclic_buffer (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:35)"]
 pub fn cyclic_buffer_cyclic_buffer<T: Clone + Default>(size: usize) -> cyclic_buffer<T> {
     let mut result = cyclic_buffer::default();
-    cyclic_buffer_resize(&mut result, size);
+    cyclic_buffer_resize_impl(&mut result, size);
     result
 }
 
-#[doc = "Original function: cyclic_buffer::resize (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:36)"]
+#[doc = "Original function: cyclic_buffer::resize (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:40)"]
 pub fn cyclic_buffer_resize<T: Clone + Default>(buffer: &mut cyclic_buffer<T>, size: usize) {
+    cyclic_buffer_resize_impl(buffer, size);
+}
+
+#[doc = "Original function: cyclic_buffer::_resize (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:26)"]
+fn cyclic_buffer_resize_impl<T: Clone + Default>(buffer: &mut cyclic_buffer<T>, size: usize) {
     buffer.size = size;
     buffer.size_m1 = size.wrapping_sub(1);
     buffer.buf.resize(size, T::default());
     cyclic_buffer_clear(buffer);
 }
 
-#[doc = "Original function: cyclic_buffer::push (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:41)"]
+#[doc = "Original function: cyclic_buffer::push (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:45)"]
 pub fn cyclic_buffer_push<T: Clone + Default>(buffer: &mut cyclic_buffer<T>, x: T) {
     if buffer.size == 0 {
         return;
@@ -107,7 +123,7 @@ pub fn cyclic_buffer_push<T: Clone + Default>(buffer: &mut cyclic_buffer<T>, x: 
     buffer.no_elements = buffer.no_elements.wrapping_add(1);
 }
 
-#[doc = "Original function: cyclic_buffer::pop (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:55)"]
+#[doc = "Original function: cyclic_buffer::pop (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:59)"]
 pub fn cyclic_buffer_pop<T: Clone + Default>(buffer: &mut cyclic_buffer<T>, x: &mut T) {
     if buffer.no_elements == 0 || buffer.size == 0 {
         return;
@@ -120,29 +136,29 @@ pub fn cyclic_buffer_pop<T: Clone + Default>(buffer: &mut cyclic_buffer<T>, x: &
     buffer.no_elements = buffer.no_elements.wrapping_sub(1);
 }
 
-#[doc = "Original function: cyclic_buffer::clear (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:69)"]
+#[doc = "Original function: cyclic_buffer::clear (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:74)"]
 pub fn cyclic_buffer_clear<T: Clone + Default>(buffer: &mut cyclic_buffer<T>) {
     buffer.idx_start = 0;
     buffer.idx_end = 0;
     buffer.no_elements = 0;
 }
 
-#[doc = "Original function: cyclic_buffer::count (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:76)"]
+#[doc = "Original function: cyclic_buffer::count (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:81)"]
 pub fn cyclic_buffer_count<T: Clone + Default>(buffer: &cyclic_buffer<T>) -> usize {
     buffer.no_elements
 }
 
-#[doc = "Original function: cyclic_buffer::full (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:81)"]
+#[doc = "Original function: cyclic_buffer::full (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:86)"]
 pub fn cyclic_buffer_full<T: Clone + Default>(buffer: &cyclic_buffer<T>) -> bool {
     buffer.no_elements == buffer.size
 }
 
-#[doc = "Original function: cyclic_buffer::almost_full (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:86)"]
+#[doc = "Original function: cyclic_buffer::almost_full (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:91)"]
 pub fn cyclic_buffer_almost_full<T: Clone + Default>(buffer: &cyclic_buffer<T>) -> bool {
     buffer.no_elements == buffer.size_m1
 }
 
-#[doc = "Original function: CntHashEstimator::CntHashEstimator (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:285)"]
+#[doc = "Original function: CntHashEstimator::CntHashEstimator (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:331)"]
 pub fn cnt_hash_estimator_cnt_hash_estimator(k: u32, s: u32, r: u32) -> cnt_hash_estimator {
     let counters_size = if r >= usize::BITS {
         usize::MAX
@@ -158,6 +174,17 @@ pub fn cnt_hash_estimator_cnt_hash_estimator(k: u32, s: u32, r: u32) -> cnt_hash
     } else {
         u64::MAX >> (64 - r)
     };
+    let mut p_ms_tab = [0; 256];
+    for (i, &seed) in M_SEED_TAB.iter().enumerate() {
+        p_ms_tab[i] = (rol31(seed >> 33, k % 31) << 33) | rol33(seed & 0x1_ffff_ffff, k % 33);
+    }
+    let mut p_ms_tab_seed_tab = [[0; 4]; 4];
+    for i in 0..4 {
+        for j in 0..4 {
+            p_ms_tab_seed_tab[i][j] = p_ms_tab[i] ^ M_SEED_TAB[j];
+        }
+    }
+
     cnt_hash_estimator {
         k,
         s,
@@ -179,10 +206,86 @@ pub fn cnt_hash_estimator_cnt_hash_estimator(k: u32, s: u32, r: u32) -> cnt_hash
         sparse_counters: [HashMap::new(), HashMap::new()],
         counters_size: counters_size as u32,
         max_occ_value: 65_536,
+        p_ms_tab,
+        p_ms_tab_seed_tab,
     }
 }
 
-#[doc = "Original function: CntHashEstimator::try_insert (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:264)"]
+#[doc = "Original function: CntHashEstimator::M_ror1 (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:239)"]
+fn cnt_hash_estimator_m_ror1(v: u64) -> u64 {
+    v.rotate_right(1)
+}
+
+#[doc = "Original function: CntHashEstimator::M_rol1 (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:246)"]
+fn cnt_hash_estimator_m_rol1(v: u64) -> u64 {
+    v.rotate_left(1)
+}
+
+#[doc = "Original function: CntHashEstimator::M_NTF64 (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:253)"]
+fn cnt_hash_estimator_m_ntf64(
+    estimator: &cnt_hash_estimator,
+    fh_val: u64,
+    char_out: u8,
+    char_in: u8,
+) -> u64 {
+    let h_val = cnt_hash_estimator_m_rol1(fh_val);
+    let h_val = swapbits033(h_val);
+    h_val ^ estimator.p_ms_tab_seed_tab[char_out as usize][char_in as usize]
+}
+
+#[doc = "Original function: CntHashEstimator::M_NTF64_N (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:264)"]
+fn cnt_hash_estimator_m_ntf64_n(fh_val: u64, char_in: u8) -> u64 {
+    let h_val = cnt_hash_estimator_m_rol1(fh_val);
+    let h_val = swapbits033(h_val);
+    h_val ^ M_SEED_TAB[char_in as usize]
+}
+
+#[doc = "Original function: CntHashEstimator::M_NTR64 (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:273)"]
+fn cnt_hash_estimator_m_ntr64(
+    estimator: &cnt_hash_estimator,
+    rh_val: u64,
+    char_out: u8,
+    char_in: u8,
+) -> u64 {
+    let h_val =
+        rh_val ^ estimator.p_ms_tab_seed_tab[(3 - char_in) as usize][(3 - char_out) as usize];
+    let h_val = ror1(h_val);
+    swapbits3263(h_val)
+}
+
+#[doc = "Original function: CntHashEstimator::M_NTR64_N (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:284)"]
+fn cnt_hash_estimator_m_ntr64_n(estimator: &cnt_hash_estimator, rh_val: u64, char_in: u8) -> u64 {
+    let h_val = rh_val ^ estimator.p_ms_tab[(3 - char_in) as usize];
+    let h_val = cnt_hash_estimator_m_ror1(h_val);
+    swapbits3263(h_val)
+}
+
+#[doc = "Original function: CntHashEstimator::M_NTC64 (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:292)"]
+fn cnt_hash_estimator_m_ntc64(
+    estimator: &cnt_hash_estimator,
+    char_out: u8,
+    char_in: u8,
+    fh_val: &mut u64,
+    rh_val: &mut u64,
+) -> u64 {
+    *fh_val = cnt_hash_estimator_m_ntf64(estimator, *fh_val, char_out, char_in);
+    *rh_val = cnt_hash_estimator_m_ntr64(estimator, *rh_val, char_out, char_in);
+    (*fh_val).min(*rh_val)
+}
+
+#[doc = "Original function: CntHashEstimator::M_NTC64_N (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:299)"]
+fn cnt_hash_estimator_m_ntc64_n(
+    estimator: &cnt_hash_estimator,
+    char_in: u8,
+    fh_val: &mut u64,
+    rh_val: &mut u64,
+) -> u64 {
+    *fh_val = cnt_hash_estimator_m_ntf64_n(*fh_val, char_in);
+    *rh_val = cnt_hash_estimator_m_ntr64_n(estimator, *rh_val, char_in);
+    (*fh_val).min(*rh_val)
+}
+
+#[doc = "Original function: CntHashEstimator::try_insert (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:306)"]
 pub fn cnt_hash_estimator_try_insert(estimator: &mut cnt_hash_estimator, x: u64) {
     let mut pref = if estimator.s >= 63 {
         x
@@ -198,7 +301,7 @@ pub fn cnt_hash_estimator_try_insert(estimator: &mut cnt_hash_estimator, x: u64)
     }
 }
 
-#[doc = "Original function: CntHashEstimator::insert (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:278)"]
+#[doc = "Original function: CntHashEstimator::insert (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:319)"]
 pub fn cnt_hash_estimator_insert(estimator: &mut cnt_hash_estimator, typ: u32, x: u64) {
     let typ = typ as usize;
     let idx = x as usize;
@@ -218,7 +321,7 @@ pub fn cnt_hash_estimator_insert(estimator: &mut cnt_hash_estimator, typ: u32, x
     }
 }
 
-#[doc = "Original function: CntHashEstimator::Process (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:314)"]
+#[doc = "Original function: CntHashEstimator::Process (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:364)"]
 pub fn cnt_hash_estimator_process(estimator: &mut cnt_hash_estimator, str_: &[i8], len: u32) {
     if len < estimator.k || estimator.k == 0 {
         return;
@@ -230,7 +333,7 @@ pub fn cnt_hash_estimator_process(estimator: &mut cnt_hash_estimator, str_: &[i8
 
     for &c in str_.iter().take(len as usize) {
         let c_in = c as u8;
-        if c_in == 255 {
+        if c_in > 3 {
             cyclic_buffer_clear(&mut c_buf);
             fh_val = 0;
             rh_val = 0;
@@ -241,89 +344,12 @@ pub fn cnt_hash_estimator_process(estimator: &mut cnt_hash_estimator, str_: &[i8
             let mut c_out = 0;
             cyclic_buffer_pop(&mut c_buf, &mut c_out);
 
-            let mut h_val = rol1(fh_val);
-            h_val = swapbits033(h_val);
-            let seed_in = match c_in {
-                0 => SEED_A,
-                1 => SEED_C,
-                2 => SEED_G,
-                3 => SEED_T,
-                _ => SEED_N,
-            };
-            let seed_out = match c_out {
-                0 => SEED_A,
-                1 => SEED_C,
-                2 => SEED_G,
-                3 => SEED_T,
-                _ => SEED_N,
-            };
-            let mut p_ms_tab = seed_out;
-            for _ in 0..estimator.k {
-                p_ms_tab = rol1(p_ms_tab);
-                p_ms_tab = swapbits033(p_ms_tab);
-            }
-            h_val ^= p_ms_tab ^ seed_in;
-            fh_val = h_val;
-
-            let comp_in = 3u8.wrapping_sub(c_in);
-            let comp_out = 3u8.wrapping_sub(c_out);
-            let seed_comp_in = match comp_in {
-                0 => SEED_A,
-                1 => SEED_C,
-                2 => SEED_G,
-                3 => SEED_T,
-                _ => SEED_N,
-            };
-            let seed_comp_out = match comp_out {
-                0 => SEED_A,
-                1 => SEED_C,
-                2 => SEED_G,
-                3 => SEED_T,
-                _ => SEED_N,
-            };
-            let mut p_ms_tab = seed_comp_in;
-            for _ in 0..estimator.k {
-                p_ms_tab = rol1(p_ms_tab);
-                p_ms_tab = swapbits033(p_ms_tab);
-            }
-            h_val = rh_val ^ (p_ms_tab ^ seed_comp_out);
-            h_val = ror1(h_val);
-            h_val = swapbits3263(h_val);
-            rh_val = h_val;
-
-            let h_val = rh_val.min(fh_val);
+            let h_val =
+                cnt_hash_estimator_m_ntc64(estimator, c_out, c_in, &mut fh_val, &mut rh_val);
             cnt_hash_estimator_try_insert(estimator, h_val);
         } else {
-            let mut h_val = rol1(fh_val);
-            h_val = swapbits033(h_val);
-            h_val ^= match c_in {
-                0 => SEED_A,
-                1 => SEED_C,
-                2 => SEED_G,
-                3 => SEED_T,
-                _ => SEED_N,
-            };
-            fh_val = h_val;
-
-            let comp_in = 3u8.wrapping_sub(c_in);
-            let mut p_ms_tab = match comp_in {
-                0 => SEED_A,
-                1 => SEED_C,
-                2 => SEED_G,
-                3 => SEED_T,
-                _ => SEED_N,
-            };
-            for _ in 0..estimator.k {
-                p_ms_tab = rol1(p_ms_tab);
-                p_ms_tab = swapbits033(p_ms_tab);
-            }
-            h_val = rh_val ^ p_ms_tab;
-            h_val = ror1(h_val);
-            h_val = swapbits3263(h_val);
-            rh_val = h_val;
-
+            let h_val = cnt_hash_estimator_m_ntc64_n(estimator, c_in, &mut fh_val, &mut rh_val);
             if cyclic_buffer_almost_full(&c_buf) {
-                let h_val = rh_val.min(fh_val);
                 cnt_hash_estimator_try_insert(estimator, h_val);
             }
         }
@@ -332,7 +358,27 @@ pub fn cnt_hash_estimator_process(estimator: &mut cnt_hash_estimator, str_: &[i8
     }
 }
 
-#[doc = "Original function: CntHashEstimator::EstimateHistogram (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:355)"]
+// Each counting worker uses the same sampling scheme. Reduce its counters
+// into the histogram estimator once the splitters finish.
+pub(crate) fn cnt_hash_estimator_merge(total: &mut cnt_hash_estimator, worker: cnt_hash_estimator) {
+    debug_assert_eq!((total.k, total.r, total.s), (worker.k, worker.r, worker.s));
+    for (counts, contribution) in total.counters.iter_mut().zip(worker.counters) {
+        for (sum, count) in counts.iter_mut().zip(contribution) {
+            *sum = sum.wrapping_add(count);
+        }
+    }
+    for (counts, contribution) in total.sparse_counters.iter_mut().zip(worker.sparse_counters) {
+        for (key, count) in contribution {
+            let value = counts.entry(key).or_default();
+            *value = value.wrapping_add(count);
+            if *value == 0 {
+                counts.remove(&key);
+            }
+        }
+    }
+}
+
+#[doc = "Original function: CntHashEstimator::EstimateHistogram (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:409)"]
 pub fn cnt_hash_estimator_estimate_histogram(
     estimator: &cnt_hash_estimator,
     v_histogram: &mut Vec<u64>,

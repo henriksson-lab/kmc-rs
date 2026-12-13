@@ -4,7 +4,12 @@
 
 //! Auditable Rust translation for `kmc_dump` from `kmc_dump.cpp.json`.
 
-use crate::kmc_api;
+use std::io::{BufWriter, Write};
+
+use crate::{
+    kmc_api,
+    kmc_cli::{parse_compact_args, CompactOption, CompactOptions, CompactValue},
+};
 
 pub const KMC_VER: &str = "3.2.4";
 pub const KMC_DATE: &str = "2024-02-09";
@@ -13,9 +18,44 @@ pub const KMC_DATE: &str = "2024-02-09";
 #[derive(Clone, Debug, Default)]
 pub struct cnumeric_conversions {}
 
-#[doc = "Original struct: _si (KMC/kmc_dump/nc_utils.h:24)"]
-#[derive(Clone, Debug, Default)]
-pub struct si {}
+#[doc = "Original struct: CNumericConversions::_si (KMC/kmc_dump/nc_utils.h:24)"]
+#[derive(Clone, Debug)]
+pub struct si {
+    digits: Vec<[u8; 5]>,
+    pow_of_10: [f64; 30],
+}
+
+impl Default for si {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl si {
+    #[doc = "Original function: CNumericConversions::_si::_si (KMC/kmc_dump/nc_utils.h:25)"]
+    fn new() -> Self {
+        let digits = (0..100_000)
+            .map(|mut value| {
+                let mut digits = [0; 5];
+                for digit in digits.iter_mut().rev() {
+                    *digit = b'0' + (value % 10) as u8;
+                    value /= 10;
+                }
+                digits
+            })
+            .collect();
+        let mut pow_of_10 = [1.0; 30];
+        for i in 1..pow_of_10.len() {
+            pow_of_10[i] = pow_of_10[i - 1] * 10.0;
+        }
+        Self { digits, pow_of_10 }
+    }
+
+    fn get() -> &'static Self {
+        static TABLES: std::sync::OnceLock<si> = std::sync::OnceLock::new();
+        TABLES.get_or_init(si::new)
+    }
+}
 
 impl cnumeric_conversions {
     #[doc = "Original function: CNumericConversions::NDigits (KMC/kmc_dump/nc_utils.h:44)"]
@@ -33,18 +73,50 @@ impl cnumeric_conversions {
         }
     }
 
-    #[doc = "Original function: CNumericConversions::Int2PChar (KMC/kmc_dump/nc_utils.h:57)"]
     pub fn int2_pchar(val: u64) -> String {
-        val.to_string()
+        let mut bytes = [0; 20];
+        let len = Self::int2_pchar_into(val, &mut bytes);
+        std::str::from_utf8(&bytes[..len]).unwrap().to_owned()
+    }
+
+    #[doc = "Original function: CNumericConversions::Int2PChar (KMC/kmc_dump/nc_utils.h:57)"]
+    pub(crate) fn int2_pchar_into(mut val: u64, out: &mut [u8]) -> usize {
+        const GROUP_BASE: u64 = 100_000;
+        let table = &si::get().digits;
+        if val < GROUP_BASE {
+            let digits = Self::n_digits(val);
+            out[..digits].copy_from_slice(&table[val as usize][5 - digits..]);
+            return digits;
+        }
+
+        let mut groups = [0; 3];
+        let mut group_count = 0;
+        while val >= GROUP_BASE {
+            groups[group_count] = (val % GROUP_BASE) as usize;
+            group_count += 1;
+            val /= GROUP_BASE;
+        }
+        let leading = Self::n_digits(val);
+        out[..leading].copy_from_slice(&table[val as usize][5 - leading..]);
+        let mut end = leading;
+        for &group in groups[..group_count].iter().rev() {
+            out[end..end + 5].copy_from_slice(&table[group]);
+            end += 5;
+        }
+        end
     }
 
     #[doc = "Original function: CNumericConversions::Double2PChar (KMC/kmc_dump/nc_utils.h:101)"]
     pub fn double2_pchar(mut val: f64, prec: usize) -> String {
-        let pow10 = 10_i32.pow(prec as u32) as f64;
+        let pow10 = si::get()
+            .pow_of_10
+            .get(prec)
+            .copied()
+            .unwrap_or_else(|| 10f64.powf(prec as f64));
         val += 0.5 / pow10;
         let int_part = val.trunc() as u32;
         let mut fract_part = val.fract();
-        let mut out = int_part.to_string();
+        let mut out = Self::int2_pchar(u64::from(int_part));
         out.push('.');
         for _ in 0..prec {
             fract_part *= 10.0;
@@ -64,6 +136,31 @@ pub fn help_or_version(argv: &[String]) -> bool {
     false
 }
 
+pub(crate) struct DumpArguments {
+    pub input_file_name: String,
+    pub output_file_name: String,
+    pub min_count_to_set: u32,
+    pub max_count_to_set: u32,
+}
+
+pub(crate) fn parse_dump_args(argv: &[String]) -> Option<DumpArguments> {
+    const OPTIONS: CompactOptions = &[("-ci", CompactOption::Int), ("-cx", CompactOption::Int)];
+    let matches = parse_compact_args("kmc_dump", argv, OPTIONS, &["input", "output"]).ok()?;
+    let count = |name| match matches
+        .get_many::<CompactValue>(name)
+        .and_then(|values| values.last())
+    {
+        Some(CompactValue::Int(value)) => *value as u32,
+        _ => 0,
+    };
+    Some(DumpArguments {
+        input_file_name: matches.get_one::<String>("input")?.clone(),
+        output_file_name: matches.get_one::<String>("output")?.clone(),
+        min_count_to_set: count("ci"),
+        max_count_to_set: count("cx"),
+    })
+}
+
 #[doc = "Original function: main (KMC/kmc_dump/kmc_dump.cpp:36)"]
 pub fn main(argv: &[String]) -> i32 {
     if argv.len() == 1 || help_or_version(argv) {
@@ -71,73 +168,19 @@ pub fn main(argv: &[String]) -> i32 {
         return 0;
     }
 
-    if argv.len() < 3 {
+    let Some(DumpArguments {
+        input_file_name,
+        output_file_name,
+        min_count_to_set,
+        max_count_to_set,
+    }) = parse_dump_args(argv)
+    else {
         print!("{}", print_info());
         return 1;
-    }
+    };
 
-    let mut i = 1;
-    let mut min_count_to_set = 0u32;
-    let mut max_count_to_set = 0u32;
-    while i < argv.len() {
-        let arg = &argv[i];
-        if arg.starts_with('-') {
-            if arg.starts_with("-ci") {
-                let value = &arg[3..];
-                let bytes = value.as_bytes();
-                let mut start = 0usize;
-                while bytes.get(start).is_some_and(u8::is_ascii_whitespace) {
-                    start += 1;
-                }
-                let mut end = start;
-                if bytes.get(end).is_some_and(|c| *c == b'+' || *c == b'-') {
-                    end += 1;
-                }
-                while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-                    end += 1;
-                }
-                min_count_to_set =
-                    if end == start || (end == start + 1 && matches!(bytes[start], b'+' | b'-')) {
-                        0
-                    } else {
-                        value[start..end].parse::<i64>().unwrap_or(0) as u32
-                    };
-            } else if arg.starts_with("-cx") {
-                let value = &arg[3..];
-                let bytes = value.as_bytes();
-                let mut start = 0usize;
-                while bytes.get(start).is_some_and(u8::is_ascii_whitespace) {
-                    start += 1;
-                }
-                let mut end = start;
-                if bytes.get(end).is_some_and(|c| *c == b'+' || *c == b'-') {
-                    end += 1;
-                }
-                while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-                    end += 1;
-                }
-                max_count_to_set =
-                    if end == start || (end == start + 1 && matches!(bytes[start], b'+' | b'-')) {
-                        0
-                    } else {
-                        value[start..end].parse::<i64>().unwrap_or(0) as u32
-                    };
-            }
-            i += 1;
-        } else {
-            break;
-        }
-    }
-
-    if argv.len() - i < 2 {
-        print!("{}", print_info());
-        return 1;
-    }
-
-    let input_file_name = &argv[i];
-    let output_file_name = &argv[i + 1];
     let mut out = match std::fs::File::create(output_file_name) {
-        Ok(file) => file,
+        Ok(file) => BufWriter::with_capacity(1 << 24, file),
         Err(_) => {
             print!("{}", print_info());
             return 1;
@@ -145,7 +188,7 @@ pub fn main(argv: &[String]) -> i32 {
     };
 
     let mut kmer_data_base = kmc_api::ckmcfile_ckmcfile();
-    if !kmc_api::ckmcfile_open_for_listing(&mut kmer_data_base, input_file_name) {
+    if !kmc_api::ckmcfile_open_for_listing(&mut kmer_data_base, &input_file_name) {
         print!("{}", print_info());
         return 1;
     }
@@ -164,36 +207,27 @@ pub fn main(argv: &[String]) -> i32 {
         return 1;
     }
 
-    let mut kmer_object = kmc_api::ckmer_api {
-        kmer_length,
-        byte_alignment: if kmer_length % 4 != 0 {
-            4 - kmer_length % 4
-        } else {
-            0
-        },
-        ..Default::default()
-    };
-    let aligned_kmer_length = kmer_object
-        .kmer_length
-        .wrapping_add(kmer_object.byte_alignment);
-    kmer_object.no_of_rows = if aligned_kmer_length % 32 != 0 {
-        aligned_kmer_length / 32 + 1
-    } else {
-        aligned_kmer_length / 32
-    };
-    kmer_object
-        .kmer_data
-        .resize(kmer_object.no_of_rows as usize, 0);
+    let mut kmer_object = kmc_api::ckmer_api_ckmer_api(kmer_length);
+    let mut line = [0u8; 1024];
     let mut counter = 0u64;
-    while kmc_api::ckmcfile_read_next_kmer_88daf4e6(
+    let kmer_length = kmer_length as usize;
+    while kmc_api::ckmcfile_read_next_listing_record::<false>(
         &mut kmer_data_base,
         &mut kmer_object,
         &mut counter,
     ) {
-        use std::io::Write;
-        if writeln!(out, "{}\t{}", kmer_object.symbols, counter).is_err() {
+        kmc_api::ckmer_api_to_string_2d1564fd(&kmer_object, &mut line);
+        line[kmer_length] = b'\t';
+        let count_pos = kmer_length + 1;
+        let end =
+            count_pos + cnumeric_conversions::int2_pchar_into(counter, &mut line[count_pos..]);
+        line[end] = b'\n';
+        if out.write_all(&line[..=end]).is_err() {
             return 1;
         }
+    }
+    if out.flush().is_err() {
+        return 1;
     }
     let _ = kmc_api::ckmcfile_close(&mut kmer_data_base);
     0
@@ -267,20 +301,42 @@ Options:\n\
     }
 
     #[test]
+    fn compact_dump_cutoffs_keep_the_last_occurrence_before_paths() {
+        let argv = [
+            "kmc_dump",
+            "-unrecognized",
+            "-ci5",
+            "-cx4294967299suffix",
+            "-ci",
+            "database",
+            "-output",
+            "-ci100",
+        ]
+        .map(str::to_string);
+        let args = parse_dump_args(&argv).unwrap();
+        assert_eq!(args.input_file_name, "database");
+        assert_eq!(args.output_file_name, "-output");
+        assert_eq!(args.min_count_to_set, 0);
+        assert_eq!(args.max_count_to_set, 3);
+    }
+
+    #[test]
     fn main_matches_initial_argument_gate() {
         assert_eq!(main(&["kmc_dump".to_string()]), 0);
         assert_eq!(main(&["kmc_dump".to_string(), "--version".to_string()]), 0);
         assert_eq!(main(&["kmc_dump".to_string(), "-ci2".to_string()]), 1);
+        let out = std::env::temp_dir().join(format!("kmc_dump_invalid_{}", std::process::id()));
         assert_eq!(
             main(&[
                 "kmc_dump".to_string(),
                 "-ci2".to_string(),
                 "-cx9".to_string(),
                 "db".to_string(),
-                "out".to_string()
+                out.to_string_lossy().to_string()
             ]),
             1
         );
+        std::fs::remove_file(out).unwrap();
     }
 
     #[test]

@@ -21,23 +21,22 @@ The translation is **bottom-up** and **1:1**. Each upstream C++ function/class/s
 
 ## CCC (code-complexity-comparator) workflow
 
-Translation progress is tracked using the `ccc-rs` tool from `/data/henriksson/github/claude/code-complexity-comparator/` (a separate repo). Its artifacts live at the crate root:
+Translation progress is tracked using the `ccc-rs` tool from `/data/henriksson/github/claude/code-complexity-comparator/` (a separate repo). The checked-in reports and mapping live under `analysis/ccc/`:
 
 - `*.cpp.json` — per-component reports for the upstream C++ source.
 - `*.order.csv` — bottom-up translation order (leaf functions first). Translate in this order.
-- `rust.json` — current Rust-side report. Regenerate after porting work.
+- `rust.json` — historical Rust-side report. Generate a fresh report after porting work.
 - `ccc_mapping.toml` — explicit Rust ↔ C++ name+path mapping table. Add a `[[entries]]` block for any Rust item whose name doesn't trivially derive from the C++ name (overload-suffixed, template instantiation, helper-renamed, etc.) so CCC can match them.
 
 Typical commands:
 
 ```sh
 cargo check
-/data/henriksson/github/claude/code-complexity-comparator/target/release/ccc-rs analyze src -l rust --recurse -o rust.json
-/data/henriksson/github/claude/code-complexity-comparator/target/release/ccc-rs missing rust.json kmc_core.cpp.json --mapping ccc_mapping.toml
-/data/henriksson/github/claude/code-complexity-comparator/target/release/ccc-rs order KMC/kmc_core -l cpp --recurse -o kmc_core.order.csv
+reports=$(mktemp -d)
+python3 scripts/ccc_inventory.py --ccc /path/to/ccc-rs --out "$reports"
 ```
 
-Use `ccc-rs missing` to find what still needs porting for a given component.
+Use `scripts/ccc_inventory.py` to include upstream headers in the audit. It writes the function order, source-file index, and CCC matches for each selected component. Review behavioral gaps against the original C++ and use fixture comparisons to verify the translation.
 
 ## Build, test, lint
 
@@ -48,7 +47,7 @@ cargo test           # unit tests live alongside translated code via #[cfg(test)
 cargo test <name>    # run a single test by name substring
 ```
 
-The crate is a library (`[lib] name = "kmc_rs"`). There are no binaries yet — CLI entry points (`kmc_cli`, `kmc_dump`, `kmc_tools`, …) are translated as library modules awaiting wiring.
+The crate exposes the `kmc_rs` library. Cargo builds `kmc`, `kmc_tools`, `kmc_dump`, and `kmc_dump_sample` from the entry points in `src/bin/`. Build the optional `py_kmc_api` extension using the commands in README.md.
 
 ## Testing approach
 

@@ -4,13 +4,19 @@
 
 //! Auditable Rust translation for `kmc_tools` from `kmc_tools.cpp.json`.
 
-use std::collections::{HashMap, VecDeque};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, VecDeque};
+use std::fs::File;
+use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::kmc_api::{
-    ckmcfile, ckmcfile_check_kmer, ckmcfile_ckmcfile, ckmcfile_get_counters_for_read,
-    ckmcfile_open_for_listing, ckmcfile_open_for_ra, ckmcfile_read_next_kmer,
-    ckmcfile_set_max_count, ckmcfile_set_min_count, ckmer_api, ckmer_api_ckmer_api,
+    ckmcfile, ckmcfile_ckmcfile, ckmcfile_get_counters_for_read, ckmcfile_open_for_ra,
+    ckmcfile_set_max_count, ckmcfile_set_min_count, cmmer_cmmer, cmmer_get, cmmer_insert,
+    cmmer_operator_less, cmmer_set, KmcFileOpenMode,
 };
 use crate::kmc_core::{
     ckffwriter, ckffwriter_ckffwriter, ckffwriter_destructor_ckffwriter, ckffwriter_finish_section,
@@ -19,11 +25,17 @@ use crate::kmc_core::{
 
 const KMC2_DB_READER_PREFIX_BUFF_BYTES: u64 = 1 << 24;
 const KMC2_DB_READER_SUFFIX_BUFF_BYTES: u64 = 1 << 24;
+const KMC2_BIN_BUFFER_BYTES: u32 = 1 << 21;
 const KMC1_DB_READER_PREFIX_BUFF_BYTES: u64 = 1 << 24;
 const KMC1_DB_READER_SUFFIX_BUFF_BYTES: u64 = 1 << 24;
+const KMC1_DB_WRITER_PREFIX_BUFF_BYTES: u32 = 1 << 24;
+const KMC1_DB_WRITER_SUFFIX_BUFF_BYTES: u32 = 1 << 24;
+const SUFFIX_WRITE_QUEUE_CAPACITY: u32 = 10;
 const KFF_DB_READER_BUFF_BYTES: u64 = 1 << 24;
+const KFF_SECTION_BUFFER_BYTES: u32 = 1 << 21;
 const SUFFIX_BUFF_EXTRA_BYTES: usize = 16;
 const BUNDLE_CAPACITY: u32 = 1 << 12;
+const DUMP_BUF_SIZE: usize = 1 << 24;
 
 macro_rules! c_atoi_i32 {
     ($value:expr) => {{
@@ -122,9 +134,13 @@ pub struct cbundle {
 }
 
 #[doc = "Original class: CInput (KMC/kmc_tools/bundle.h:37)"]
-#[derive(Clone, Debug, Default)]
-pub struct cinput {
-    pub finished: bool,
+#[derive(Clone, Debug)]
+pub enum cinput {
+    Database(db_reader_factory_result),
+    Union(cunion),
+    Intersection(cintersection),
+    KmersSubtract(ckmers_subtract),
+    CountersSubtract(ccounters_subtract),
 }
 
 #[doc = "Original class: CSimpleOperation (KMC/kmc_tools/bundle.h:49)"]
@@ -167,6 +183,7 @@ pub struct ckmer_with_counter {
 #[derive(Clone, Debug, Default)]
 pub struct cbundle_27145af4 {
     pub data: cbundle_data,
+    pub input: Option<Box<cinput>>,
     pub finished: bool,
     pub ignored_rest: bool,
 }
@@ -199,7 +216,7 @@ pub fn cbundle_data_cbundle_data(size: u32) -> cbundle_data {
 
 #[doc = "Original function: CBundleData::CBundleData (KMC/kmc_tools/bundle.h:71)"]
 pub fn cbundle_data_cbundle_data_ea8d2f9f() -> cbundle_data {
-    cbundle_data_cbundle_data(256)
+    cbundle_data_cbundle_data(BUNDLE_CAPACITY)
 }
 
 #[doc = "Original function: CBundleData::~CBundleData (KMC/kmc_tools/bundle.h:75)"]
@@ -209,45 +226,48 @@ pub fn cbundle_data_destructor_cbundle_data(data: &mut cbundle_data) {
     data.get_pos = 0;
 }
 
-#[doc = "Original function: CBundleData::TopKmer (KMC/kmc_tools/bundle.h:104)"]
+#[doc = "Original function: CBundleData::TopKmer (KMC/kmc_tools/bundle.h:115)"]
 pub fn cbundle_data_top_kmer(data: &cbundle_data) -> Option<&str> {
     data.kmers_with_counters
         .get(data.get_pos)
         .map(|item| item.kmer.as_str())
 }
 
-#[doc = "Original function: CBundleData::TopCounter (KMC/kmc_tools/bundle.h:109)"]
+#[doc = "Original function: CBundleData::TopCounter (KMC/kmc_tools/bundle.h:120)"]
 pub fn cbundle_data_top_counter(data: &cbundle_data) -> Option<u32> {
     data.kmers_with_counters
         .get(data.get_pos)
         .map(|item| item.counter)
 }
 
-#[doc = "Original function: CBundleData::Full (KMC/kmc_tools/bundle.h:114)"]
+#[doc = "Original function: CBundleData::Full (KMC/kmc_tools/bundle.h:125)"]
 pub fn cbundle_data_full(data: &cbundle_data) -> bool {
     data.insert_pos >= data.size
 }
 
-#[doc = "Original function: CBundleData::Empty (KMC/kmc_tools/bundle.h:119)"]
+#[doc = "Original function: CBundleData::Empty (KMC/kmc_tools/bundle.h:130)"]
 pub fn cbundle_data_empty(data: &cbundle_data) -> bool {
     data.get_pos >= data.insert_pos
 }
 
-#[doc = "Original function: CBundleData::Insert (KMC/kmc_tools/bundle.h:124)"]
+#[doc = "Original function: CBundleData::Insert (KMC/kmc_tools/bundle.h:135)"]
 pub fn cbundle_data_insert(data: &mut cbundle_data, kmer: String, counter: u32) {
     if cbundle_data_full(data) {
         return;
     }
-    if data.insert_pos == data.kmers_with_counters.len() {
-        data.kmers_with_counters
-            .push(ckmer_with_counter { kmer, counter });
-    } else {
-        data.kmers_with_counters[data.insert_pos] = ckmer_with_counter { kmer, counter };
-    }
-    data.insert_pos = data.insert_pos.wrapping_add(1);
+    *cbundle_data_insert_slot(data) = ckmer_with_counter { kmer, counter };
 }
 
-#[doc = "Original function: CBundleData::Pop (KMC/kmc_tools/bundle.h:129)"]
+fn cbundle_data_insert_slot(data: &mut cbundle_data) -> &mut ckmer_with_counter {
+    if data.insert_pos == data.kmers_with_counters.len() {
+        data.kmers_with_counters.push(ckmer_with_counter::default());
+    }
+    let slot = &mut data.kmers_with_counters[data.insert_pos];
+    data.insert_pos = data.insert_pos.wrapping_add(1);
+    slot
+}
+
+#[doc = "Original function: CBundleData::Pop (KMC/kmc_tools/bundle.h:140)"]
 pub fn cbundle_data_pop(data: &mut cbundle_data) {
     data.get_pos = data.get_pos.wrapping_add(1);
 }
@@ -258,7 +278,7 @@ pub fn cbundle_data_clear(data: &mut cbundle_data) {
     data.get_pos = 0;
 }
 
-#[doc = "Original function: CBundleData::NRecLeft (KMC/kmc_tools/bundle.h:139)"]
+#[doc = "Original function: CBundleData::NRecLeft (KMC/kmc_tools/bundle.h:150)"]
 pub fn cbundle_data_nrec_left(data: &cbundle_data) -> u32 {
     (data.insert_pos as u32).wrapping_sub(data.get_pos as u32)
 }
@@ -267,32 +287,33 @@ pub fn cbundle_data_nrec_left(data: &cbundle_data) -> u32 {
 pub fn cbundle_cbundle(size: u32) -> cbundle_27145af4 {
     cbundle_27145af4 {
         data: cbundle_data_cbundle_data(size),
+        input: None,
         finished: false,
         ignored_rest: false,
     }
 }
 
-#[doc = "Original function: CBundle::TopKmer (KMC/kmc_tools/bundle.h:184)"]
+#[doc = "Original function: CBundle::TopKmer (KMC/kmc_tools/bundle.h:185)"]
 pub fn cbundle_top_kmer(bundle: &cbundle_27145af4) -> Option<&str> {
     cbundle_data_top_kmer(&bundle.data)
 }
 
-#[doc = "Original function: CBundle::TopCounter (KMC/kmc_tools/bundle.h:189)"]
+#[doc = "Original function: CBundle::TopCounter (KMC/kmc_tools/bundle.h:190)"]
 pub fn cbundle_top_counter(bundle: &cbundle_27145af4) -> Option<u32> {
     cbundle_data_top_counter(&bundle.data)
 }
 
-#[doc = "Original function: CBundle::Full (KMC/kmc_tools/bundle.h:195)"]
+#[doc = "Original function: CBundle::Full (KMC/kmc_tools/bundle.h:196)"]
 pub fn cbundle_full(bundle: &cbundle_27145af4) -> bool {
     cbundle_data_full(&bundle.data)
 }
 
-#[doc = "Original function: CBundle::Insert (KMC/kmc_tools/bundle.h:199)"]
+#[doc = "Original function: CBundle::Insert (KMC/kmc_tools/bundle.h:200)"]
 pub fn cbundle_insert(bundle: &mut cbundle_27145af4, kmer: String, counter: u32) {
     cbundle_data_insert(&mut bundle.data, kmer, counter);
 }
 
-#[doc = "Original function: CBundle::Pop (KMC/kmc_tools/bundle.h:203)"]
+#[doc = "Original function: CBundle::Pop (KMC/kmc_tools/bundle.h:204)"]
 pub fn cbundle_pop(bundle: &mut cbundle_27145af4) {
     cbundle_data_pop(&mut bundle.data);
 }
@@ -303,7 +324,7 @@ pub fn cbundle_destructor_cbundle(bundle: &mut cbundle_27145af4) {
     bundle.finished = true;
 }
 
-#[doc = "Original function: CBundle::Empty (KMC/kmc_tools/bundle.h:212)"]
+#[doc = "Original function: CBundle::Empty (KMC/kmc_tools/bundle.h:213)"]
 pub fn cbundle_empty(bundle: &cbundle_27145af4) -> bool {
     cbundle_data_empty(&bundle.data)
 }
@@ -313,19 +334,54 @@ pub fn cbundle_data(bundle: &mut cbundle_27145af4) -> &mut cbundle_data {
     &mut bundle.data
 }
 
-#[doc = "Original function: CBundle::Finished (KMC/kmc_tools/bundle.h:307)"]
-pub fn cbundle_finished(bundle: &mut cbundle_27145af4) -> bool {
-    if bundle.finished {
-        return true;
-    }
-    if cbundle_data_empty(&bundle.data) {
-        bundle.finished = true;
+#[doc = "Original function: CBundle::Finished (KMC/kmc_tools/bundle.h:313)"]
+pub fn cbundle_finished(bundle: &mut cbundle_27145af4, progress: &mut cpercent_progress) -> bool {
+    if !bundle.finished && cbundle_data_empty(&bundle.data) {
+        cbundle_data_clear(&mut bundle.data);
+        if let Some(mut input) = bundle.input.take() {
+            match input.as_mut() {
+                cinput::Database(db_reader_factory_result::Kmc1(reader)) => {
+                    ckmc1_db_reader_cbf37d2f_next_bundle(reader, bundle, progress);
+                }
+                cinput::Database(db_reader_factory_result::Kmc2(reader)) => {
+                    ckmc2_db_reader_next_bundle(reader, bundle, progress);
+                }
+                cinput::Database(db_reader_factory_result::Kff(reader)) => {
+                    ckffdb_reader_next_bundle(reader, bundle, progress);
+                }
+                cinput::Union(oper) => cunion_next_bundle(oper, bundle, progress),
+                cinput::Intersection(oper) => cintersection_next_bundle(oper, bundle, progress),
+                cinput::KmersSubtract(oper) => ckmers_subtract_next_bundle(oper, bundle, progress),
+                cinput::CountersSubtract(oper) => {
+                    ccounters_subtract_next_bundle(oper, bundle, progress);
+                }
+            }
+            bundle.input = Some(input);
+        }
+        bundle.finished = cbundle_data_empty(&bundle.data);
     }
     bundle.finished
 }
 
 #[doc = "Original function: CBundle::IgnoreRest (KMC/kmc_tools/bundle.h:222)"]
 pub fn cbundle_ignore_rest(bundle: &mut cbundle_27145af4) {
+    if let Some(input) = bundle.input.as_deref_mut() {
+        match input {
+            cinput::Database(db_reader_factory_result::Kmc1(reader)) => {
+                ckmc1_db_reader_cbf37d2f_ignore_rest(reader);
+            }
+            cinput::Database(db_reader_factory_result::Kmc2(reader)) => {
+                ckmc2_db_reader_ignore_rest(reader);
+            }
+            cinput::Database(db_reader_factory_result::Kff(reader)) => {
+                ckffdb_reader_ignore_rest(reader);
+            }
+            cinput::Union(oper) => c2_arg_oper_ignore_rest(&mut oper.base),
+            cinput::Intersection(oper) => c2_arg_oper_ignore_rest(&mut oper.base),
+            cinput::KmersSubtract(oper) => c2_arg_oper_ignore_rest(&mut oper.base),
+            cinput::CountersSubtract(oper) => c2_arg_oper_ignore_rest(&mut oper.base),
+        }
+    }
     bundle.data.get_pos = bundle.data.insert_pos;
     bundle.finished = true;
     bundle.ignored_rest = true;
@@ -336,7 +392,7 @@ pub fn cbundle_size(bundle: &cbundle_27145af4) -> u32 {
     bundle.data.insert_pos as u32
 }
 
-#[doc = "Original function: CBundle::NRecLeft (KMC/kmc_tools/bundle.h:231)"]
+#[doc = "Original function: CBundle::NRecLeft (KMC/kmc_tools/bundle.h:233)"]
 pub fn cbundle_nrec_left(bundle: &cbundle_27145af4) -> u32 {
     cbundle_data_nrec_left(&bundle.data)
 }
@@ -378,28 +434,33 @@ pub fn coutput_bundle_insert_and_send_if_full(
     output: &mut coutput_bundle,
     kmer: String,
     counter: u32,
-) {
+    writer: Option<&mut cdb_writer_0a2b36d3>,
+) -> Result<(), String> {
     cbundle_insert(&mut output.bundle, kmer, counter);
     if cbundle_full(&output.bundle) {
-        let part = output.bundle.data.kmers_with_counters[..output.bundle.data.insert_pos]
-            .iter()
-            .map(|item| (item.kmer.clone(), item.counter))
-            .collect::<Vec<_>>();
-        output.sent_parts.push(part);
-        cbundle_data_clear(&mut output.bundle.data);
+        coutput_bundle_notify_finish(output, writer)?;
     }
+    Ok(())
 }
 
 #[doc = "Original function: COutputBundle::NotifyFinish (KMC/kmc_tools/bundle.h:300)"]
-pub fn coutput_bundle_notify_finish(output: &mut coutput_bundle) {
+pub fn coutput_bundle_notify_finish(
+    output: &mut coutput_bundle,
+    writer: Option<&mut cdb_writer_0a2b36d3>,
+) -> Result<(), String> {
     if !cbundle_empty(&output.bundle) {
-        let part = output.bundle.data.kmers_with_counters[..output.bundle.data.insert_pos]
-            .iter()
-            .map(|item| (item.kmer.clone(), item.counter))
-            .collect::<Vec<_>>();
-        output.sent_parts.push(part);
+        if let Some(writer) = writer {
+            cdb_writer_0a2b36d3_multi_optput_add_result_part_output_bundle(writer, output)?;
+        } else {
+            let part = output.bundle.data.kmers_with_counters[..output.bundle.data.insert_pos]
+                .iter()
+                .map(|item| (item.kmer.clone(), item.counter))
+                .collect();
+            output.sent_parts.push(part);
+        }
         cbundle_data_clear(&mut output.bundle.data);
     }
+    Ok(())
 }
 
 #[doc = "Original class: CKmerCheck (KMC/kmc_tools/check_kmer.h:20)"]
@@ -409,6 +470,8 @@ pub struct ckmer_check {
     pub input_desc: cinput_desc,
     pub max_prefix: u64,
     pub record_size: u32,
+    pub prefix_file: Option<Arc<Mutex<File>>>,
+    pub suffix_file: Option<Arc<Mutex<File>>>,
 }
 
 #[doc = "Original class: CKmerCheckKFF (KMC/kmc_tools/check_kmer.h:248)"]
@@ -419,73 +482,124 @@ pub struct ckmer_check_kff {
 }
 
 #[doc = "Original function: CKmerCheck::check_in_suffix_file (KMC/kmc_tools/check_kmer.h:32)"]
-pub fn ckmer_check_check_in_suffix_file(checker: &ckmer_check, kmer: &str) -> Result<u32, String> {
-    let mut kmc_file = ckmcfile_ckmcfile();
-    if !ckmcfile_open_for_ra(&mut kmc_file, &checker.input_desc.file_src) {
-        return Err(format!(
-            "Error: cannot open: {} by KMC API",
-            checker.input_desc.file_src
-        ));
+pub fn ckmer_check_check_in_suffix_file(
+    checker: &ckmer_check,
+    mut lower: u64,
+    mut upper: u64,
+    kmer_suffix: &[u8],
+) -> Result<u32, String> {
+    let record_size = checker.record_size as usize;
+    let suffix_size = record_size
+        .checked_sub(checker.header.counter_size as usize)
+        .filter(|&size| size == kmer_suffix.len())
+        .ok_or("Error: invalid KMC record size")?;
+    let cutoff_range = checker
+        .input_desc
+        .cutoff_max
+        .wrapping_sub(u64::from(checker.input_desc.cutoff_min)) as u32;
+    let mut file = checker
+        .suffix_file
+        .as_ref()
+        .ok_or("unexpected EOF")?
+        .lock()
+        .map_err(|_| "unexpected EOF")?;
+    let mut record = vec![0; record_size];
+    while lower < upper {
+        let middle = lower + (upper - lower) / 2;
+        let offset = middle
+            .checked_mul(record_size as u64)
+            .and_then(|offset| offset.checked_add(4))
+            .ok_or("unexpected EOF")?;
+        file.seek(SeekFrom::Start(offset))
+            .map_err(|_| "unexpected EOF")?;
+        file.read_exact(&mut record).map_err(|_| "unexpected EOF")?;
+        match record[..suffix_size].cmp(kmer_suffix) {
+            std::cmp::Ordering::Less => lower = middle + 1,
+            std::cmp::Ordering::Greater => upper = middle,
+            std::cmp::Ordering::Equal => {
+                let counter = record[suffix_size..]
+                    .iter()
+                    .rev()
+                    .fold(0u32, |acc, &byte| (acc << 8) | u32::from(byte));
+                return Ok(
+                    if counter.wrapping_sub(checker.input_desc.cutoff_min) < cutoff_range {
+                        counter
+                    } else {
+                        0
+                    },
+                );
+            }
+        }
     }
-    let query = ckmer_api {
-        kmer_length: checker.header.kmer_len,
-        byte_alignment: 0,
-        no_of_rows: 0,
-        kmer_data: Vec::new(),
-        symbols: kmer.to_ascii_uppercase(),
-    };
-    let mut counter = 0;
-    if ckmcfile_check_kmer(&kmc_file, &query, &mut counter)
-        && counter >= checker.input_desc.cutoff_min
-        && (counter as u64) <= checker.input_desc.cutoff_max
-    {
-        Ok(counter)
-    } else {
-        Ok(0)
-    }
+    Ok(0)
 }
 
 #[doc = "Original function: CKmerCheck::get_lower_upper (KMC/kmc_tools/check_kmer.h:86)"]
 pub fn ckmer_check_get_lower_upper(
     checker: &ckmer_check,
     prefix: u64,
+    kmer: &[u8],
 ) -> Result<(u64, u64), String> {
-    let mut listing = ckmcfile_ckmcfile();
-    if !ckmcfile_open_for_listing(&mut listing, &checker.input_desc.file_src) {
-        return Err(format!(
-            "Error: cannot open: {} by KMC API",
-            checker.input_desc.file_src
-        ));
+    let mut file = checker
+        .prefix_file
+        .as_ref()
+        .ok_or("unexpected EOF")?
+        .lock()
+        .map_err(|_| "unexpected EOF")?;
+    let mut pos = prefix
+        .checked_mul(8)
+        .and_then(|offset| offset.checked_add(4))
+        .ok_or("unexpected EOF")?;
+    if checker.header.kmer_file_type == KmerFileType::Kmc2 {
+        let sig_len = checker.header.signature_len as usize;
+        if sig_len > kmer.len() || sig_len > 11 {
+            return Err("Error: invalid KMC2 signature length".to_string());
+        }
+        let mut cur_mmr = cmmer_cmmer(sig_len as u32);
+        for &base in &kmer[..sig_len] {
+            cmmer_insert(&mut cur_mmr, base);
+        }
+        let mut min_mmr = cur_mmr.clone();
+        for &base in &kmer[sig_len..] {
+            cmmer_insert(&mut cur_mmr, base);
+            if cmmer_operator_less(&cur_mmr, &min_mmr) {
+                cmmer_set(&mut min_mmr, &cur_mmr);
+            }
+        }
+        let signature = u64::from(cmmer_get(&min_mmr));
+        let map_size = 4 * (1u64.wrapping_shl(2 * sig_len as u32) + 1);
+        let map_start = file
+            .metadata()
+            .map_err(|_| "unexpected EOF")?
+            .len()
+            .checked_sub(8 + u64::from(checker.header.header_offset) + map_size)
+            .ok_or("unexpected EOF")?;
+        file.seek(SeekFrom::Start(map_start + signature * 4))
+            .map_err(|_| "unexpected EOF")?;
+        let mut bin = [0; 4];
+        file.read_exact(&mut bin).map_err(|_| "unexpected EOF")?;
+        let prefix_array_size = (checker.max_prefix + 1)
+            .checked_mul(8)
+            .ok_or("unexpected EOF")?;
+        pos = u64::from(u32::from_le_bytes(bin))
+            .checked_mul(prefix_array_size)
+            .and_then(|offset| pos.checked_add(offset))
+            .ok_or("unexpected EOF")?;
     }
-    let mut kmer = ckmer_api_ckmer_api(listing.kmer_length);
-    let mut counter = 0;
-    let mut lower = 0;
-    let mut upper = 0;
-    let mut pos = 0;
-    while ckmcfile_read_next_kmer(&mut listing, &mut kmer, &mut counter) {
-        let mut cur_prefix = 0u64;
-        for base in kmer
-            .symbols
-            .bytes()
-            .take(checker.header.lut_prefix_len as usize)
-        {
-            cur_prefix = (cur_prefix << 2)
-                | match base {
-                    b'A' | b'a' => 0,
-                    b'C' | b'c' => 1,
-                    b'G' | b'g' => 2,
-                    b'T' | b't' => 3,
-                    _ => 0,
-                };
-        }
-        if cur_prefix < prefix {
-            lower = pos + 1;
-        }
-        if cur_prefix <= prefix {
-            upper = pos + 1;
-        }
-        pos += 1;
-    }
+    file.seek(SeekFrom::Start(pos))
+        .map_err(|_| "unexpected EOF")?;
+    let mut lut_value = [0; 8];
+    file.read_exact(&mut lut_value)
+        .map_err(|_| "unexpected EOF")?;
+    let lower = u64::from_le_bytes(lut_value);
+    let upper =
+        if checker.header.kmer_file_type == KmerFileType::Kmc1 && prefix == checker.max_prefix {
+            checker.header.total_kmers
+        } else {
+            file.read_exact(&mut lut_value)
+                .map_err(|_| "unexpected EOF")?;
+            u64::from_le_bytes(lut_value)
+        };
     Ok((lower, upper))
 }
 
@@ -493,7 +607,7 @@ pub fn ckmer_check_get_lower_upper(
 pub fn ckmer_check_ckmer_check(
     header: &ckmer_file_header,
     input_desc: &cinput_desc,
-) -> ckmer_check {
+) -> Result<ckmer_check, String> {
     let max_prefix = 1u64
         .wrapping_shl(header.lut_prefix_len.wrapping_mul(2))
         .wrapping_sub(1);
@@ -502,12 +616,20 @@ pub fn ckmer_check_ckmer_check(
         .wrapping_sub(header.lut_prefix_len)
         .wrapping_div(4)
         .wrapping_add(header.counter_size);
-    ckmer_check {
+    let prefix_file = format!("{}.kmc_pre", input_desc.file_src);
+    let suffix_file = format!("{}.kmc_suf", input_desc.file_src);
+    let prefix_file = File::open(&prefix_file)
+        .map_err(|_| format!("Error: cannot open file : {prefix_file}\n"))?;
+    let suffix_file = File::open(&suffix_file)
+        .map_err(|_| format!("Error: cannot open file : {suffix_file}\n"))?;
+    Ok(ckmer_check {
         header: header.clone(),
         input_desc: input_desc.clone(),
         max_prefix,
         record_size,
-    }
+        prefix_file: Some(Arc::new(Mutex::new(prefix_file))),
+        suffix_file: Some(Arc::new(Mutex::new(suffix_file))),
+    })
 }
 
 #[doc = "Original function: CKmerCheck::~CKmerCheck (KMC/kmc_tools/check_kmer.h:177)"]
@@ -518,13 +640,30 @@ pub fn ckmer_check_check_kmer(checker: &ckmer_check, kmer: &str) -> Result<u32, 
     if kmer.len() != checker.header.kmer_len as usize {
         return Err("Error: invalid k-mer length\n".to_string());
     }
-    if !kmer
-        .bytes()
-        .all(|c| matches!(c, b'A' | b'a' | b'C' | b'c' | b'G' | b'g' | b'T' | b't'))
-    {
-        return Err("Error: invalid k-mer format\n".to_string());
+    let mut encoded = Vec::with_capacity(kmer.len());
+    for base in kmer.bytes() {
+        let code = match base.to_ascii_uppercase() {
+            b'A' => 0,
+            b'C' => 1,
+            b'G' => 2,
+            b'T' => 3,
+            _ => return Err("Error: invalid k-mer format\n".to_string()),
+        };
+        encoded.push(code);
     }
-    ckmer_check_check_in_suffix_file(checker, kmer)
+    let prefix_len = checker.header.lut_prefix_len as usize;
+    if prefix_len > encoded.len() || prefix_len > 32 {
+        return Err("Error: invalid KMC prefix length".to_string());
+    }
+    let prefix = encoded[..prefix_len]
+        .iter()
+        .fold(0u64, |acc, &base| (acc << 2) | u64::from(base));
+    let (lower, upper) = ckmer_check_get_lower_upper(checker, prefix, &encoded)?;
+    let suffix: Vec<_> = encoded[prefix_len..]
+        .chunks_exact(4)
+        .map(|bases| bases.iter().fold(0u8, |acc, &base| (acc << 2) | base))
+        .collect();
+    ckmer_check_check_in_suffix_file(checker, lower, upper, &suffix)
 }
 
 #[doc = "Original function: CKmerCheck::CheckKmer (KMC/kmc_tools/check_kmer.h:193)"]
@@ -549,29 +688,61 @@ pub fn ckmer_check_kff_check_in_file(
     {
         return Err("Error: invalid k-mer format\n".to_string());
     }
-    let mut desc = checker.input_desc.clone();
-    if desc.cutoff_max == 0 {
-        desc.cutoff_max = u64::MAX;
+    let path = &checker.input_desc.file_src;
+    let mut file = File::open(path)
+        .or_else(|_| File::open(format!("{path}.kff")))
+        .map_err(|_| format!("Error: cannot open file {path}\n"))?;
+    let encoding = ckmer_file_header_get_encoding(&checker.header);
+    let query_bits = |base: u8| {
+        let shift = match base.to_ascii_uppercase() {
+            b'A' => 6,
+            b'C' => 4,
+            b'G' => 2,
+            _ => 0,
+        };
+        (encoding >> shift) & 3
+    };
+    let kmer_bytes = kmer.len().div_ceil(4);
+    let padding = 4 * kmer_bytes - kmer.len();
+    let mut query = vec![0u8; kmer_bytes];
+    for (i, base) in kmer.bytes().enumerate() {
+        let pos = i + padding;
+        query[pos / 4] |= query_bits(base) << (6 - 2 * (pos % 4));
     }
-    let mut progress = cpercent_progress::default();
-    let mut reader = ckffdb_reader_ckffdb_reader(
-        &checker.header,
-        &desc,
-        &mut progress,
-        KmerDBOpenMode::Sequential,
-    )?;
-    let query = kmer.to_ascii_uppercase();
-    let mut current_kmer = String::new();
-    let mut counter = 0u32;
+    let cutoff_range = checker
+        .input_desc
+        .cutoff_max
+        .wrapping_sub(u64::from(checker.input_desc.cutoff_min)) as u32;
     let mut counters = Vec::new();
-    while ckffdb_reader_next_kmer_sequential(
-        &mut reader,
-        &mut current_kmer,
-        &mut counter,
-        &mut progress,
-    ) {
-        if current_kmer == query {
-            counters.push(counter);
+    for scope in &checker.header.kff_file_struct.scopes {
+        let record_size = kmer_bytes + scope.data_size as usize;
+        let mut record = vec![0; record_size];
+        for section in &scope.data_sections {
+            let mut lower = 0;
+            let mut upper = section.nb_blocks;
+            while lower < upper {
+                let middle = lower + (upper - lower) / 2;
+                let offset = middle
+                    .checked_mul(record_size as u64)
+                    .and_then(|offset| section.data_start_pos.checked_add(offset))
+                    .ok_or("unexpected EOF")?;
+                file.seek(SeekFrom::Start(offset))
+                    .map_err(|_| "unexpected EOF")?;
+                file.read_exact(&mut record).map_err(|_| "unexpected EOF")?;
+                match record[..kmer_bytes].cmp(&query) {
+                    std::cmp::Ordering::Less => lower = middle + 1,
+                    std::cmp::Ordering::Greater => upper = middle,
+                    std::cmp::Ordering::Equal => {
+                        let counter = record[kmer_bytes..]
+                            .iter()
+                            .fold(0u32, |acc, &byte| (acc << 8) | u32::from(byte));
+                        if counter.wrapping_sub(checker.input_desc.cutoff_min) < cutoff_range {
+                            counters.push(counter);
+                        }
+                        break;
+                    }
+                }
+            }
         }
     }
     Ok(counters)
@@ -1004,7 +1175,7 @@ pub fn cgeneral_usage_displayer_cgeneral_usage_displayer() -> cgeneral_usage_dis
     }
 }
 
-#[doc = "Original function: CGeneralUsageDisplayer::Display (KMC/kmc_tools/config.h:275)"]
+#[doc = "Original function: CGeneralUsageDisplayer::Display (KMC/kmc_tools/config.h:274)"]
 pub fn cgeneral_usage_displayer_display(_displayer: &cgeneral_usage_displayer) -> String {
     concat!(
         "kmc_tools ver. 3.2.4 (2024-02-09)\n",
@@ -1049,7 +1220,10 @@ pub fn csimple_operation_usage_displayer_display(
         "  intersect                  - output database will contains only k-mers that are present in both input sets\n",
         "  union                      - output database will contains each k-mer present in any of input sets\n",
         "  kmers_subtract             - difference of input sets based on k-mers. \n",
+        "                               Output database will contains only k-mers that are present in first input set but absent in the second one\n",
         "  counters_subtract          - difference of input sets based on k-mers and their counters (weaker version of kmers_subtract).\n",
+        "                               Output database will contains all k-mers that are present in first input, \n",
+        "                               beyond those for which counter operation will lead to remove (i.e. counter equal to 0 or negative number)\n",
         "  reverse_kmers_subtract     - same as kmers_subtract but treat input2 as first and input1 as second\n",
         "  reverse_counters_subtract  - same as counters_subtract but treat input2 as first and input1 as second\n",
         " For each input there are additional parameters:\n",
@@ -1061,6 +1235,13 @@ pub fn csimple_operation_usage_displayer_display(
         "  -cs<value>  - maximal value of a counter\n",
         "  -o<kmc|kff> - output in KMC or KFF format (default: kmc) \n",
         "  -oc<value>  - redefine counter calculation mode for equal k-mers\n",
+        "    Available values : \n",
+        "      min   - get lower value of a k-mer counter (default value for intersect operation)\n",
+        "      max   - get upper value of a k-mer counter\n",
+        "      sum   - get sum of counters from both databases\n",
+        "      diff  - get difference between counters (default for counters_subtract operation)\n",
+        "      left  - get counter from first database (input1)\n",
+        "      right - get counter from second database (input2)\n",
         "Example:\n",
         "kmc_tools simple kmers1 -ci3 -cx70000 kmers2 union kmers1_kmers2_union -cs65536 -ocfirst intersect intersect_kmers1_kmers2 intersect intersect_max_kmers1_kmers2 -ocmax\n"
     )
@@ -1084,6 +1265,8 @@ pub fn ctransform_operation_usage_displayer_display(
         "General syntax:\n",
         "kmc_tools transform <input> [input_params] <oper1 [oper_params1] output1 [output_params1]> [<oper2 [oper_params2] output2 [output_params2]>...]\n",
         "input - path to database generated by KMC \n",
+        "oper1, oper2, ..., operN          - transform operation name\n",
+        "output1, output2, ..., outputN    - paths to output\n",
         " Available operations:\n",
         "  sort                       - converts database produced by KMC2.x to KMC1.x database format (which contains k-mers in sorted order)\n",
         "  reduce                     - exclude too rare and too frequent k-mers\n",
@@ -1094,8 +1277,17 @@ pub fn ctransform_operation_usage_displayer_display(
         " For input there are additional parameters:\n",
         "  -ci<value> - exclude k-mers occurring less than <value> times \n",
         "  -cx<value> - exclude k-mers occurring more of than <value> times\n",
+        " For sort and reduce operations there are additional output_params:\n",
+        "  -ci<value> - exclude k-mers occurring less than <value> times \n",
+        "  -cx<value> - exclude k-mers occurring more of than <value> times\n",
+        "  -cs<value> - maximal value of a counter\n",
         " For compact, reduce, set_counts and sort operations is an additional output_params:\n",
         "  -o<kmc|kff> - output in KMC or KFF format (default: kmc) \n",
+        " For histogram operation there are additional output_params:\n",
+        "  -ci<value> - minimum value of counter to be stored in the otput file\n",
+        "  -cx<value> - maximum value of counter to be stored in the otput file\n",
+        " For dump operation there are additional oper_params:\n",
+        "  -s - sorted output\n",
         "Example:\n",
         "kmc_tools transform db reduce err_kmers -cx10 reduce valid_kmers -ci11 histogram histo.txt dump dump.txt\n"
     )
@@ -1109,18 +1301,47 @@ pub fn ccomplex_usage_displayer_ccomplex_usage_displayer() -> ccomplex_usage_dis
     }
 }
 
-#[doc = "Original function: CComplexUsageDisplayer::Display (KMC/kmc_tools/config.h:388)"]
+#[doc = "Original function: CComplexUsageDisplayer::Display (KMC/kmc_tools/config.h:387)"]
 pub fn ccomplex_usage_displayer_display(_displayer: &ccomplex_usage_displayer) -> String {
     concat!(
         "Complex operation allows one to define operations for more than 2 input k-mers sets. Command-line syntax:\n",
         "kmc_tools complex <operations_definition_file>\n",
         " operations_definition_file - path to file which define input sets and operations. It is text file with following syntax:\n",
-        "INPUT:\n",
-        "<input1>=<input1_db_path> [params]\n",
-        "OUTPUT:\n",
-        "<out_db>=<ref_input><oper[c_mode]><ref_input>[<oper[c_mode]><ref_input>[...]\n",
+        " ______________________________________________________________________________ \n",
+        "|INPUT:                                                                        |\n",
+        "|<input1>=<input1_db_path> [params]                                            |\n",
+        "|<input2>=<input2_db_path> [params]                                            |\n",
+        "|...                                                                           |\n",
+        "|<inputN>=<inputN_db_path> [params]                                            |\n",
+        "|OUTPUT:                                                                       |\n",
+        "|<out_db>=<ref_input><oper[c_mode]><ref_input>[<oper[c_mode]><ref_input>[...]  |\n",
+        "|[OUTPUT_PARAMS:                                                             __|\n",
+        "|<output_params>]                                                           |  /\n",
+        "|                                                                           | / \n",
+        "|___________________________________________________________________________|/  \n",
+        "input1, input2, ..., inputN - names of inputs used to define equation\n",
+        "input1_db, input2_db_path, ..., inputN_db_path - paths to k-mers sets\n",
+        "For each input there are additional parameters which can be set:\n",
+        "  -ci<value> - exclude k-mers occurring less than <value> times \n",
+        "  -cx<value> - exclude k-mers occurring more of than <value> times\n",
+        "out_db_path - path to output database\n",
+        "ref_input - one of input1, input2, ..., inputN\n",
         "oper - one of {*,-,~,+}, which refers to {intersect, kmers_subtract, counters_subtract, union}\n",
-        "operator * has the highest priority. Other operators has equal priorities. Order of operations can be changed with parentheses\n"
+        "operator * has the highest priority. Other operators has equal priorities. Order of operations can be changed with parentheses\n",
+        "for {*,~,+} it is possible to redefine counter calculation mode ([c_mode]). Available values: min, max, diff, sum, left, right (detailet description available in simple help message)\n",
+        "output_params are:\n",
+        "  -ci<value> - exclude k-mers occurring less than <value> times \n",
+        "  -cx<value> - exclude k-mers occurring more of than <value> times\n",
+        "  -cs<value> - maximal value of a counter\n",
+        "Example:\n",
+        " __________________________________________________________________ \n",
+        "|INPUT:                                                            |\n",
+        "|set1 = kmc_o1 -ci5                                                |\n",
+        "|set2 = kmc_o2                                                     |\n",
+        "|set3 = kmc_o3 -ci10 -cx100                                      __|\n",
+        "|OUTPUT:                                                        |  /\n",
+        "|result = (set3 + min set1) * right set2                        | / \n",
+        "|_______________________________________________________________|/  \n"
     )
     .to_string()
 }
@@ -1132,7 +1353,7 @@ pub fn cfilter_usage_displayer_cfilter_usage_displayer() -> cfilter_usage_displa
     }
 }
 
-#[doc = "Original function: CFilterUsageDisplayer::Display (KMC/kmc_tools/config.h:436)"]
+#[doc = "Original function: CFilterUsageDisplayer::Display (KMC/kmc_tools/config.h:437)"]
 pub fn cfilter_usage_displayer_display(displayer: &cfilter_usage_displayer) -> String {
     format!(
         " The '{}' is two arguments' operation. General syntax:\n kmc_tools {} [filter_params] <kmc_input_db> [kmc_input_db_params] <input_read_set> [input_read_set_params] <output_read_set> [output_read_set_params]\n filter_params:\n -t               - trim reads on first invalid k-mer instead of remove entirely\n -hm              - hard mask invalid k-mers in a read\n kmc_input_db     - path to database generated by KMC \n input_read_set   - path to input set of reads \n output_read_set  - path to output set of reads \n For k-mers' database there are additional parameters:\n  -ci<value> - exclude k-mers occurring less than <value> times \n  -cx<value> - exclude k-mers occurring more of than <value> times\n For input set of reads there are additional parameters:\n -ci<value> - remove reads containing less k-mers than value. It can be integer or floating number in range [0.0;1.0] (default: 2)\n -cx<value> - remove reads containing more k-mers than value. It can be integer or floating number in range [0.0;1.0] (default: 1e9)\n -f<a/q>    - input in FASTA format (-fa), FASTQ format (-fq); default: FASTQ\n For output set of reads there are additional parameters:\n -f<a/q>    - output in FASTA format (-fa), FASTQ format (-fq); default: same as input\nExample:\nkmc_tools filter kmc_db -ci3 input.fastq -ci0.5 -cx1.0 filtered.fastq\nkmc_tools filter kmc_db input.fastq -ci10 -cx100 filtered.fastq\n",
@@ -1194,10 +1415,11 @@ impl Default for cdb_writer_0a2b36d3 {
 pub fn cdb_writer_0a2b36d3_process(
     writer: &mut cdb_writer_0a2b36d3,
     bundle: &mut cbundle_27145af4,
+    progress: &mut cpercent_progress,
 ) -> Result<bool, String> {
     match writer {
-        cdb_writer_0a2b36d3::Kmc1(writer) => ckmc1_db_writer_process(writer, bundle),
-        cdb_writer_0a2b36d3::Kff(writer) => ckffdb_writer_process(writer, bundle),
+        cdb_writer_0a2b36d3::Kmc1(writer) => ckmc1_db_writer_process(writer, bundle, progress),
+        cdb_writer_0a2b36d3::Kff(writer) => ckffdb_writer_process(writer, bundle, progress),
         cdb_writer_0a2b36d3::Empty => {
             Err("CDbWriter::Process called without concrete writer".to_string())
         }
@@ -1209,10 +1431,7 @@ pub fn cdb_writer_0a2b36d3_multi_optput_init(
     writer: &mut cdb_writer_0a2b36d3,
 ) -> Result<(), String> {
     match writer {
-        cdb_writer_0a2b36d3::Kmc1(writer) => {
-            ckmc1_db_writer_multi_optput_init(writer);
-            Ok(())
-        }
+        cdb_writer_0a2b36d3::Kmc1(writer) => ckmc1_db_writer_multi_optput_init(writer),
         cdb_writer_0a2b36d3::Kff(writer) => ckffdb_writer_multi_optput_init(writer),
         cdb_writer_0a2b36d3::Empty => {
             Err("CDbWriter::MultiOptputInit called without concrete writer".to_string())
@@ -1227,12 +1446,10 @@ pub fn cdb_writer_0a2b36d3_multi_optput_add_result_part_output_bundle(
 ) -> Result<(), String> {
     match writer {
         cdb_writer_0a2b36d3::Kmc1(writer) => {
-            ckmc1_db_writer_multi_optput_add_result_part_output_bundle(writer, bundle);
-            Ok(())
+            ckmc1_db_writer_multi_optput_add_result_part_output_bundle(writer, bundle)
         }
         cdb_writer_0a2b36d3::Kff(writer) => {
-            ckffdb_writer_multi_optput_add_result_part_output_bundle(writer, bundle);
-            Ok(())
+            ckffdb_writer_multi_optput_add_result_part_output_bundle(writer, bundle)
         }
         cdb_writer_0a2b36d3::Empty => {
             Err("CDbWriter::MultiOptputAddResultPart called without concrete writer".to_string())
@@ -1247,12 +1464,10 @@ pub fn cdb_writer_0a2b36d3_multi_optput_add_result_part_bundle(
 ) -> Result<(), String> {
     match writer {
         cdb_writer_0a2b36d3::Kmc1(writer) => {
-            ckmc1_db_writer_multi_optput_add_result_part_bundle(writer, bundle);
-            Ok(())
+            ckmc1_db_writer_multi_optput_add_result_part_bundle(writer, bundle)
         }
         cdb_writer_0a2b36d3::Kff(writer) => {
-            ckffdb_writer_multi_optput_add_result_part_bundle(writer, bundle);
-            Ok(())
+            ckffdb_writer_multi_optput_add_result_part_bundle(writer, bundle)
         }
         cdb_writer_0a2b36d3::Empty => {
             Err("CDbWriter::MultiOptputAddResultPart called without concrete writer".to_string())
@@ -1317,17 +1532,28 @@ pub fn db_reader_factory(
 #[doc = "Original function: db_writer_factory (KMC/kmc_tools/db_writer_factory.h:8)"]
 pub fn db_writer_factory(
     output_desc: &coutput_desc,
-    header: &ckmer_file_header,
+    headers: &[ckmer_file_header],
 ) -> Result<cdb_writer_0a2b36d3, String> {
+    let header = headers
+        .first()
+        .ok_or("Error: missing input database header")?;
+    let both_strands = ckffdb_writer_canonical(headers);
     match output_desc.output_type {
-        OutputType::Kmc1 => Ok(cdb_writer_0a2b36d3::Kmc1(ckmc1_db_writer_ckmc1_db_writer(
-            output_desc,
-            header,
-        ))),
+        OutputType::Kmc1 => {
+            let input_header = ckmer_file_header {
+                lut_prefix_len: ckmc1_db_writer_calc_lut_prefix_len(headers),
+                both_strands,
+                ..header.clone()
+            };
+            Ok(cdb_writer_0a2b36d3::Kmc1(ckmc1_db_writer_ckmc1_db_writer(
+                output_desc,
+                &input_header,
+            )))
+        }
         OutputType::Kff1 => Ok(cdb_writer_0a2b36d3::Kff(ckffdb_writer_ckffdb_writer(
             output_desc,
             header.kmer_len,
-            header.both_strands,
+            both_strands,
         )?)),
     }
 }
@@ -1467,7 +1693,7 @@ pub struct ckmcdbfor_dump_4193fd4a {
     pub counter_size: u32,
 }
 
-#[doc = "Original function: CKMCDBForDump::CKMCDBForDump (KMC/kmc_tools/dump_writer.h:45)"]
+#[doc = "Original function: CKMCDBForDump::CKMCDBForDump (KMC/kmc_tools/dump_writer.h:44)"]
 pub fn ckmcdbfor_dump_4193fd4a_ckmcdbfor_dump(
     header: &ckmer_file_header,
     input_desc: &cinput_desc,
@@ -1499,7 +1725,7 @@ pub fn ckmcdbfor_dump_4193fd4a_next_kmer(
             &mut wrapper.percent_progress,
         );
     }
-    if !cbundle_finished(&mut wrapper.bundle) {
+    if !cbundle_finished(&mut wrapper.bundle, &mut wrapper.percent_progress) {
         *kmer = cbundle_top_kmer(&wrapper.bundle)
             .unwrap_or_default()
             .to_string();
@@ -1512,7 +1738,7 @@ pub fn ckmcdbfor_dump_4193fd4a_next_kmer(
 }
 
 #[doc = "Original class: CDumpWriterBase (KMC/kmc_tools/dump_writer.h:61)"]
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct cdump_writer_base {
     pub file_src: String,
     pub cutoff_max: u64,
@@ -1523,6 +1749,7 @@ pub struct cdump_writer_base {
     pub in_first_byte: u32,
     pub opt: dump_opt,
     pub buf: String,
+    pub file: Option<File>,
     pub finished: bool,
 }
 
@@ -1534,7 +1761,7 @@ pub struct dump_opt {
 }
 
 #[doc = "Original class: CDumpWriter (KMC/kmc_tools/dump_writer.h:200)"]
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct cdump_writer {
     pub base: cdump_writer_base,
     pub kmcdb: ckmcdbfor_dump,
@@ -1565,14 +1792,19 @@ pub fn cdump_writer_process(writer: &mut cdump_writer) -> Result<bool, String> {
     let mut counter = 0;
     cdump_writer_base_init(&mut writer.base)?;
     while ckmcdbfor_dump_next_kmer(&mut writer.kmcdb, &mut kmer, &mut counter) {
-        cdump_writer_base_process_kmer(&mut writer.base, &kmer, counter, writer.kmcdb.counter_size);
+        cdump_writer_base_process_kmer(
+            &mut writer.base,
+            &kmer,
+            counter,
+            writer.kmcdb.counter_size,
+        )?;
     }
     cdump_writer_base_finish(&mut writer.base)?;
     Ok(true)
 }
 
 #[doc = "Original class: CDumpWriterForTransform (KMC/kmc_tools/dump_writer.h:226)"]
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct cdump_writer_for_transform {
     pub base: cdump_writer_base,
 }
@@ -1621,13 +1853,15 @@ pub fn cdump_writer_base_kmer_to_str(writer: &cdump_writer_base, kmer_bytes: &[u
     kmer_str
 }
 
-#[doc = "Original function: CDumpWriterBase::Init (KMC/kmc_tools/dump_writer.h:123)"]
+#[doc = "Original function: CDumpWriterBase::Init (KMC/kmc_tools/dump_writer.h:129)"]
 pub fn cdump_writer_base_init(writer: &mut cdump_writer_base) -> Result<(), String> {
+    let file = File::create(&writer.file_src)
+        .map_err(|_| format!("Error: cannot open file: {}", writer.file_src))?;
+    writer.file = Some(file);
     writer.buf.clear();
+    writer.buf.reserve(DUMP_BUF_SIZE);
     writer.finished = false;
-    std::fs::File::create(&writer.file_src)
-        .map(|_| ())
-        .map_err(|_| format!("Error: cannot open file: {}", writer.file_src))
+    Ok(())
 }
 
 #[doc = "Original function: CDumpWriterBase::ProcessKmer (KMC/kmc_tools/dump_writer.h:136)"]
@@ -1636,20 +1870,46 @@ pub fn cdump_writer_base_process_kmer(
     kmer: &str,
     counter: u32,
     counter_size: u32,
-) {
+) -> Result<(), String> {
+    const OVERHEAD_SIZE: usize = 1000;
     if counter_size == 0 || (counter >= writer.cutoff_min && counter as u64 <= writer.cutoff_max) {
         let counter = counter.min(writer.counter_max);
-        writer.buf.push_str(kmer);
+        if writer.opt.encoding == 0b0001_1011 {
+            writer.buf.push_str(kmer);
+        } else {
+            writer.buf.extend(kmer.bytes().map(|base| {
+                let code = match base {
+                    b'A' => 0,
+                    b'C' => 1,
+                    b'G' => 2,
+                    _ => 3,
+                };
+                writer.opt.opt_acgt[4 * code + 3]
+            }));
+        }
+        let mut count_buf = [0; 20];
+        let count_len = cnumeric_conversions::int2_pchar_into(u64::from(counter), &mut count_buf);
         writer.buf.push('\t');
-        writer.buf.push_str(&counter.to_string());
+        writer.buf.push_str(std::str::from_utf8(&count_buf[..count_len]).unwrap());
         writer.buf.push('\n');
+        if writer.buf.len() + OVERHEAD_SIZE > DUMP_BUF_SIZE {
+            writer
+                .file
+                .as_mut()
+                .ok_or("Dump writer is closed")?
+                .write_all(writer.buf.as_bytes())
+                .map_err(|err| err.to_string())?;
+            writer.buf.clear();
+        }
     }
+    Ok(())
 }
 
 #[doc = "Original function: CDumpWriterBase::Finish (KMC/kmc_tools/dump_writer.h:158)"]
 pub fn cdump_writer_base_finish(writer: &mut cdump_writer_base) -> Result<(), String> {
-    std::fs::write(&writer.file_src, writer.buf.as_bytes())
-        .map_err(|_| format!("Error: cannot open file: {}", writer.file_src))?;
+    let mut file = writer.file.take().ok_or("Dump writer is closed")?;
+    file.write_all(writer.buf.as_bytes())
+        .map_err(|err| err.to_string())?;
     writer.buf.clear();
     writer.finished = true;
     Ok(())
@@ -1688,6 +1948,7 @@ pub fn cdump_writer_base_cdump_writer_base(
         in_first_byte,
         opt: dump_opt_dump_opt(encoding),
         buf: String::new(),
+        file: None,
         finished: false,
     }
 }
@@ -1709,7 +1970,7 @@ pub fn cdump_writer_for_transform_cdump_writer_for_transform(
     }
 }
 
-#[doc = "Original function: CDumpWriterForTransform::Init (KMC/kmc_tools/dump_writer.h:237)"]
+#[doc = "Original function: CDumpWriterForTransform::Init (KMC/kmc_tools/dump_writer.h:236)"]
 pub fn cdump_writer_for_transform_init(
     writer: &mut cdump_writer_for_transform,
 ) -> Result<(), String> {
@@ -1722,11 +1983,11 @@ pub fn cdump_writer_for_transform_put_kmer(
     kmer: &str,
     counter: u32,
     counter_size: u32,
-) {
-    cdump_writer_base_process_kmer(&mut writer.base, kmer, counter, counter_size);
+) -> Result<(), String> {
+    cdump_writer_base_process_kmer(&mut writer.base, kmer, counter, counter_size)
 }
 
-#[doc = "Original function: CDumpWriterForTransform::Finish (KMC/kmc_tools/dump_writer.h:247)"]
+#[doc = "Original function: CDumpWriterForTransform::Finish (KMC/kmc_tools/dump_writer.h:246)"]
 pub fn cdump_writer_for_transform_finish(
     writer: &mut cdump_writer_for_transform,
 ) -> Result<(), String> {
@@ -1844,9 +2105,22 @@ pub fn cunion_node_cunion_node() -> cunion_node {
     cunion_node { base }
 }
 
-#[doc = "Original function: CUnionNode::GetExecutionRoot (KMC/kmc_tools/expression_node.h:119)"]
-pub fn cunion_node_get_execution_root(node: &cunion_node) -> cexpression_node {
-    node.base.base.clone()
+#[doc = "Original function: CUnionNode::GetExecutionRoot (KMC/kmc_tools/expression_node.h:118)"]
+pub fn cunion_node_get_execution_root(
+    node: &cexpression_node,
+    config: &cconfig,
+    progress: &mut cpercent_progress,
+) -> Result<cbundle_27145af4, String> {
+    let left =
+        cexpression_node_get_left_child(node).ok_or("Error: malformed complex expression")?;
+    let right =
+        cexpression_node_get_right_child(node).ok_or("Error: malformed complex expression")?;
+    let input1 = cexpression_node_get_execution_root(left, config, progress)?;
+    let input2 = cexpression_node_get_execution_root(right, config, progress)?;
+    let mut bundle = cbundle_cbundle(BUNDLE_CAPACITY);
+    let operation = cunion_cunion(input1, input2, node.counter_op_type);
+    bundle.input = Some(Box::new(cinput::Union(operation)));
+    Ok(bundle)
 }
 
 #[doc = "Original function: CKmersSubtractionNode::CKmersSubtractionNode (KMC/kmc_tools/expression_node.h:138)"]
@@ -1856,11 +2130,22 @@ pub fn ckmers_subtraction_node_ckmers_subtraction_node() -> ckmers_subtraction_n
     ckmers_subtraction_node { base }
 }
 
-#[doc = "Original function: CKmersSubtractionNode::GetExecutionRoot (KMC/kmc_tools/expression_node.h:141)"]
+#[doc = "Original function: CKmersSubtractionNode::GetExecutionRoot (KMC/kmc_tools/expression_node.h:140)"]
 pub fn ckmers_subtraction_node_get_execution_root(
-    node: &ckmers_subtraction_node,
-) -> cexpression_node {
-    node.base.base.clone()
+    node: &cexpression_node,
+    config: &cconfig,
+    progress: &mut cpercent_progress,
+) -> Result<cbundle_27145af4, String> {
+    let left =
+        cexpression_node_get_left_child(node).ok_or("Error: malformed complex expression")?;
+    let right =
+        cexpression_node_get_right_child(node).ok_or("Error: malformed complex expression")?;
+    let input1 = cexpression_node_get_execution_root(left, config, progress)?;
+    let input2 = cexpression_node_get_execution_root(right, config, progress)?;
+    let mut bundle = cbundle_cbundle(BUNDLE_CAPACITY);
+    let operation = ckmers_subtract_ckmers_subtract(input1, input2);
+    bundle.input = Some(Box::new(cinput::KmersSubtract(operation)));
+    Ok(bundle)
 }
 
 #[doc = "Original function: CCountersSubtractionNode::CCountersSubtractionNode (KMC/kmc_tools/expression_node.h:157)"]
@@ -1870,11 +2155,22 @@ pub fn ccounters_subtraction_node_ccounters_subtraction_node() -> ccounters_subt
     ccounters_subtraction_node { base }
 }
 
-#[doc = "Original function: CCountersSubtractionNode::GetExecutionRoot (KMC/kmc_tools/expression_node.h:161)"]
+#[doc = "Original function: CCountersSubtractionNode::GetExecutionRoot (KMC/kmc_tools/expression_node.h:160)"]
 pub fn ccounters_subtraction_node_get_execution_root(
-    node: &ccounters_subtraction_node,
-) -> cexpression_node {
-    node.base.base.clone()
+    node: &cexpression_node,
+    config: &cconfig,
+    progress: &mut cpercent_progress,
+) -> Result<cbundle_27145af4, String> {
+    let left =
+        cexpression_node_get_left_child(node).ok_or("Error: malformed complex expression")?;
+    let right =
+        cexpression_node_get_right_child(node).ok_or("Error: malformed complex expression")?;
+    let input1 = cexpression_node_get_execution_root(left, config, progress)?;
+    let input2 = cexpression_node_get_execution_root(right, config, progress)?;
+    let mut bundle = cbundle_cbundle(BUNDLE_CAPACITY);
+    let operation = ccounters_subtract_ccounters_subtract(input1, input2, node.counter_op_type);
+    bundle.input = Some(Box::new(cinput::CountersSubtract(operation)));
+    Ok(bundle)
 }
 
 #[doc = "Original function: CIntersectionNode::CIntersectionNode (KMC/kmc_tools/expression_node.h:179)"]
@@ -1884,9 +2180,22 @@ pub fn cintersection_node_cintersection_node() -> cintersection_node {
     cintersection_node { base }
 }
 
-#[doc = "Original function: CIntersectionNode::GetExecutionRoot (KMC/kmc_tools/expression_node.h:182)"]
-pub fn cintersection_node_get_execution_root(node: &cintersection_node) -> cexpression_node {
-    node.base.base.clone()
+#[doc = "Original function: CIntersectionNode::GetExecutionRoot (KMC/kmc_tools/expression_node.h:181)"]
+pub fn cintersection_node_get_execution_root(
+    node: &cexpression_node,
+    config: &cconfig,
+    progress: &mut cpercent_progress,
+) -> Result<cbundle_27145af4, String> {
+    let left =
+        cexpression_node_get_left_child(node).ok_or("Error: malformed complex expression")?;
+    let right =
+        cexpression_node_get_right_child(node).ok_or("Error: malformed complex expression")?;
+    let input1 = cexpression_node_get_execution_root(left, config, progress)?;
+    let input2 = cexpression_node_get_execution_root(right, config, progress)?;
+    let mut bundle = cbundle_cbundle(BUNDLE_CAPACITY);
+    let operation = cintersection_cintersection(input1, input2, node.counter_op_type);
+    bundle.input = Some(Box::new(cinput::Intersection(operation)));
+    Ok(bundle)
 }
 
 #[doc = "Original function: CInputNode::CInputNode (KMC/kmc_tools/expression_node.h:201)"]
@@ -1901,9 +2210,49 @@ pub fn cinput_node_cinput_node(desc_pos: u32) -> cinput_node {
     }
 }
 
-#[doc = "Original function: CInputNode::GetExecutionRoot (KMC/kmc_tools/expression_node.h:204)"]
-pub fn cinput_node_get_execution_root(node: &cinput_node) -> cexpression_node {
-    node.base.clone()
+#[doc = "Original function: CInputNode::GetExecutionRoot (KMC/kmc_tools/expression_node.h:203)"]
+pub fn cinput_node_get_execution_root(
+    node: &cexpression_node,
+    config: &cconfig,
+    progress: &mut cpercent_progress,
+) -> Result<cbundle_27145af4, String> {
+    let pos = node
+        .desc_pos
+        .ok_or("Error: missing complex input descriptor")? as usize;
+    let input = config
+        .input_desc
+        .get(pos)
+        .ok_or("Error: missing complex input descriptor")?;
+    let header = config
+        .headers
+        .get(pos)
+        .ok_or("Error: missing complex input database header")?;
+    let source = db_reader_factory(header, input, progress, KmerDBOpenMode::Sorted)?;
+    let mut bundle = cbundle_cbundle(BUNDLE_CAPACITY);
+    bundle.input = Some(Box::new(cinput::Database(source)));
+    Ok(bundle)
+}
+
+#[doc = "Original function: CExpressionNode::GetExecutionRoot (KMC/kmc_tools/expression_node.h:45)"]
+pub fn cexpression_node_get_execution_root(
+    node: &cexpression_node,
+    config: &cconfig,
+    progress: &mut cpercent_progress,
+) -> Result<cbundle_27145af4, String> {
+    match node.kind {
+        ExpressionNodeKind::Input => cinput_node_get_execution_root(node, config, progress),
+        ExpressionNodeKind::Union => cunion_node_get_execution_root(node, config, progress),
+        ExpressionNodeKind::KmersSubtract => {
+            ckmers_subtraction_node_get_execution_root(node, config, progress)
+        }
+        ExpressionNodeKind::CountersSubtract => {
+            ccounters_subtraction_node_get_execution_root(node, config, progress)
+        }
+        ExpressionNodeKind::Intersection => {
+            cintersection_node_get_execution_root(node, config, progress)
+        }
+        ExpressionNodeKind::Empty => Err("Error: malformed complex expression".to_string()),
+    }
 }
 
 #[doc = "Original class: FastqToFastqHelper (KMC/kmc_tools/fastq_filter.cpp:379)"]
@@ -1966,6 +2315,7 @@ pub struct cfastq_filter {
     pub n_max_kmers: u32,
     pub n_min_kmers: u32,
     pub kmer_len: u32,
+    pub kmc_api: Option<Box<ckff_and_kmcrandom_access>>,
     pub counter_lookup: HashMap<String, Vec<u32>>,
     pub completed: bool,
 }
@@ -2025,8 +2375,23 @@ pub struct cwfastq_filter {
     pub filter: Option<cfastq_filter>,
 }
 
+#[derive(Debug)]
+enum FastqInput {
+    Plain(BufReader<File>),
+    Gzip(flate2::read::MultiGzDecoder<BufReader<File>>),
+}
+
+impl Read for FastqInput {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Plain(file) => file.read(buf),
+            Self::Gzip(file) => file.read(buf),
+        }
+    }
+}
+
 #[doc = "Original class: CFastqReader (KMC/kmc_tools/fastq_reader.h:28)"]
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct cfastq_reader {
     pub input_file_name: String,
     pub file_type: FilteringFileType,
@@ -2039,6 +2404,8 @@ pub struct cfastq_reader {
     pub opened: bool,
     pub cursor: usize,
     pub data: Vec<u8>,
+    input: Option<FastqInput>,
+    end_reached: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2095,7 +2462,7 @@ pub struct chistogram_writer_for_transform {
     pub base: chistogram_writer_base,
 }
 
-#[doc = "Original function: CHistogramWriterBase::Init (KMC/kmc_tools/histogram_writer.h:29)"]
+#[doc = "Original function: CHistogramWriterBase::Init (KMC/kmc_tools/histogram_writer.h:28)"]
 pub fn chistogram_writer_base_init(writer: &mut chistogram_writer_base) {
     writer.counters.clear();
     writer
@@ -2111,7 +2478,7 @@ pub fn chistogram_writer_base_process_counter(writer: &mut chistogram_writer_bas
     }
 }
 
-#[doc = "Original function: CHistogramWriterBase::Finish (KMC/kmc_tools/histogram_writer.h:38)"]
+#[doc = "Original function: CHistogramWriterBase::Finish (KMC/kmc_tools/histogram_writer.h:37)"]
 pub fn chistogram_writer_base_finish(writer: &mut chistogram_writer_base) -> Result<(), String> {
     let mut text = String::new();
     for i in writer.cutoff_min..=writer.cutoff_max {
@@ -2154,7 +2521,7 @@ pub fn chistogram_writer_for_transform_chistogram_writer_for_transform(
     }
 }
 
-#[doc = "Original function: CHistogramWriterForTransform::Init (KMC/kmc_tools/histogram_writer.h:94)"]
+#[doc = "Original function: CHistogramWriterForTransform::Init (KMC/kmc_tools/histogram_writer.h:93)"]
 pub fn chistogram_writer_for_transform_init(writer: &mut chistogram_writer_for_transform) {
     chistogram_writer_base_init(&mut writer.base);
 }
@@ -2167,7 +2534,7 @@ pub fn chistogram_writer_for_transform_put_counter(
     chistogram_writer_base_process_counter(&mut writer.base, counter);
 }
 
-#[doc = "Original function: CHistogramWriterForTransform::Finish (KMC/kmc_tools/histogram_writer.h:104)"]
+#[doc = "Original function: CHistogramWriterForTransform::Finish (KMC/kmc_tools/histogram_writer.h:103)"]
 pub fn chistogram_writer_for_transform_finish(
     writer: &mut chistogram_writer_for_transform,
 ) -> Result<(), String> {
@@ -2245,7 +2612,7 @@ pub fn ckffdb_reader_next_bundle(
     }
 }
 
-#[doc = "Original function: CKFFDbReader::IgnoreRest (KMC/kmc_tools/kff_db_reader.h:66)"]
+#[doc = "Original function: CKFFDbReader::IgnoreRest (KMC/kmc_tools/kff_db_reader.h:67)"]
 pub fn ckffdb_reader_ignore_rest(reader: &mut ckffdb_reader) {
     if reader.finished {
         return;
@@ -2349,9 +2716,9 @@ pub fn csection_buff_provider_init(
     provider.sections_left_to_read = sections.len() as u32;
     for section in sections.iter_mut() {
         let rec_size = csection_0c82ce4e_get_rec_size(section).max(1);
-        let max_section_bytes = (1 << 21) / rec_size * rec_size;
+        let max_section_bytes = KFF_SECTION_BUFFER_BYTES / rec_size * rec_size;
         let n_kmers = csection_0c82ce4e_get_tot_kmers(section);
-        let mem = ((n_kmers.wrapping_mul(u64::from(rec_size))) as u32).min(max_section_bytes);
+        let mem = n_kmers.min(u64::from(max_section_bytes / rec_size)) as u32 * rec_size;
         let start = csection_0c82ce4e_get_start_pos_in_file(section);
         let end = start.wrapping_add(n_kmers.wrapping_mul(u64::from(rec_size)));
         provider.desc.push((start, end, rec_size, true));
@@ -2371,7 +2738,7 @@ pub fn csection_buff_provider_init(
         let (start, end, rec_size, _) = provider.desc[section_id];
         let kmers_left = end.wrapping_sub(start) / u64::from(rec_size);
         if kmers_left != 0 {
-            let max_section_bytes = (1 << 21) / rec_size * rec_size;
+            let max_section_bytes = KFF_SECTION_BUFFER_BYTES / rec_size * rec_size;
             let kmers_to_read = kmers_left.min(u64::from(max_section_bytes / rec_size));
             let size = (kmers_to_read as u32).wrapping_mul(rec_size);
             provider.internal_bufs[section_id].size = size;
@@ -2399,7 +2766,7 @@ pub fn csection_buff_provider_pop(
     let (start, end, rec_size, _) = provider.desc[id as usize];
     let kmers_left = end.wrapping_sub(start) / u64::from(rec_size);
     if kmers_left != 0 {
-        let max_section_bytes = (1 << 21) / rec_size * rec_size;
+        let max_section_bytes = KFF_SECTION_BUFFER_BYTES / rec_size * rec_size;
         let kmers_to_read = kmers_left.min(u64::from(max_section_bytes / rec_size));
         let size = (kmers_to_read as u32).wrapping_mul(rec_size);
         provider.internal_bufs[id as usize].size = size;
@@ -2526,7 +2893,7 @@ pub fn csection_0c82ce4e_reload_if_needed(
 }
 
 #[doc = "Original function: CSection::GetNextRecord (KMC/kmc_tools/kff_db_reader.h:345)"]
-pub fn csection_0c82ce4e_get_next_record(section: &mut csection_0c82ce4e) -> Option<Vec<u8>> {
+pub fn csection_0c82ce4e_get_next_record(section: &mut csection_0c82ce4e) -> Option<&[u8]> {
     let rec_size = csection_0c82ce4e_get_rec_size(section) as usize;
     let start = section.pos as usize;
     let end = start + rec_size;
@@ -2534,7 +2901,7 @@ pub fn csection_0c82ce4e_get_next_record(section: &mut csection_0c82ce4e) -> Opt
         None
     } else {
         section.pos += rec_size as u32;
-        Some(section.section_buf.buf[start..end].to_vec())
+        Some(&section.section_buf.buf[start..end])
     }
 }
 
@@ -2551,21 +2918,41 @@ pub fn csection_0c82ce4e_reload_section_buf(
 }
 
 #[doc = "Original function: CSection::NextKmer (KMC/kmc_tools/kff_db_reader.h:372)"]
-pub fn csection_0c82ce4e_next_kmer(section: &mut csection_0c82ce4e) -> Option<(String, u32)> {
+pub fn csection_0c82ce4e_next_kmer<const WORDS: usize>(
+    section: &mut csection_0c82ce4e,
+    source: Option<&mut csection_data_source>,
+) -> Option<(ckmer<WORDS>, u32)> {
+    let (pos, counter) = csection_next_record(section, source)?;
+    let record = &section.section_buf.buf[pos..pos + section.kmer_bytes as usize];
+    let prefix_len = (section.kmer_size % 4) as u32;
+    let (prefix, suffix) = if prefix_len == 0 {
+        (0, record)
+    } else {
+        let mask = (1u8 << (prefix_len * 2)) - 1;
+        (u64::from(record[0] & mask), &record[1..])
+    };
+    Some((ckmer::from_prefix_and_suffix(prefix, prefix_len, suffix), counter))
+}
+
+fn csection_next_record(
+    section: &mut csection_0c82ce4e,
+    mut source: Option<&mut csection_data_source>,
+) -> Option<(usize, u32)> {
     while section.kmers_left != 0 {
-        let record = csection_0c82ce4e_get_next_record(section)?;
+        if section.pos >= section.section_buf.size {
+            let source = source.as_deref_mut()?;
+            if !csection_block_reader_operator(&mut source.block_reader, &mut source.buf_provider)
+                || !csection_0c82ce4e_reload_if_needed(section, &mut source.buf_provider)
+            {
+                return None;
+            }
+        }
+        let pos = section.pos as usize;
         let kmer_bytes = section.kmer_bytes as usize;
         let counter_bytes = section.counter_bytes as usize;
+        let record = csection_0c82ce4e_get_next_record(section)?;
         if record.len() < kmer_bytes + counter_bytes {
             return None;
-        }
-        let mut kmer = String::with_capacity(section.kmer_size as usize);
-        for byte in &record[..kmer_bytes] {
-            for shift in [6, 4, 2, 0] {
-                if kmer.len() < section.kmer_size as usize {
-                    kmer.push([b'A', b'C', b'G', b'T'][((byte >> shift) & 3) as usize] as char);
-                }
-            }
         }
         let mut counter = 1u32;
         if counter_bytes != 0 {
@@ -2576,7 +2963,7 @@ pub fn csection_0c82ce4e_next_kmer(section: &mut csection_0c82ce4e) -> Option<(S
         }
         section.kmers_left = section.kmers_left.wrapping_sub(1);
         if counter.wrapping_sub(section.cutoff_min) <= section.cutoff_range {
-            return Some((kmer, counter));
+            return Some((pos, counter));
         }
     }
     None
@@ -2608,7 +2995,7 @@ pub fn csection_merger_parent_c1ed7f9d_csection_merger_parent(
     }
 }
 
-#[doc = "Original function: CSectionMergerParent::operator() (KMC/kmc_tools/kff_db_reader.h:426)"]
+#[doc = "Original function: CSectionMergerParent::operator() (KMC/kmc_tools/kff_db_reader.h:425)"]
 pub fn csection_merger_parent_c1ed7f9d_operator(parent: &mut csection_merger_parent_c1ed7f9d) {
     cmerger_parent_2a3a2c06_operator(&mut parent.parent);
 }
@@ -2647,15 +3034,20 @@ pub fn csection_merger_parent_c1ed7f9d_last_lower_plus1(
 #[doc = "Original class: CSectionBlockReader (KMC/kmc_tools/kff_db_reader.h:894)"]
 #[derive(Clone, Debug, Default)]
 pub struct csection_block_reader {
-    pub data: Vec<u8>,
-    pub reads: Vec<(u32, u64, u32)>,
+    pub file: Option<Arc<Mutex<File>>>,
+}
+
+// The caller services buffer-provider requests synchronously in the Rust port.
+#[derive(Clone, Debug, Default)]
+pub struct csection_data_source {
+    pub buf_provider: csection_buff_provider,
+    pub block_reader: csection_block_reader,
 }
 
 #[doc = "Original function: CSectionBlockReader::CSectionBlockReader (KMC/kmc_tools/kff_db_reader.h:899)"]
-pub fn csection_block_reader_csection_block_reader(data: Vec<u8>) -> csection_block_reader {
+pub fn csection_block_reader_csection_block_reader(file: File) -> csection_block_reader {
     csection_block_reader {
-        data,
-        reads: Vec::new(),
+        file: Some(Arc::new(Mutex::new(file))),
     }
 }
 
@@ -2664,18 +3056,26 @@ pub fn csection_block_reader_operator(
     reader: &mut csection_block_reader,
     provider: &mut csection_buff_provider,
 ) -> bool {
+    if provider.to_read.is_empty() {
+        return true;
+    }
+    let Some(file) = &reader.file else {
+        return false;
+    };
+    let Ok(mut file) = file.lock() else {
+        return false;
+    };
     while let Some((id, file_pos, size)) = csection_buff_provider_get_next_to_read(provider) {
-        let start = file_pos as usize;
-        let end = start + size as usize;
-        if end > reader.data.len() {
+        let Some(internal) = provider.internal_bufs.get_mut(id as usize) else {
+            return false;
+        };
+        internal.buf.resize(size as usize, 0);
+        if file.seek(SeekFrom::Start(file_pos)).is_err()
+            || file.read_exact(&mut internal.buf).is_err()
+        {
             return false;
         }
-        if let Some(internal) = provider.internal_bufs.get_mut(id as usize) {
-            internal.buf.clear();
-            internal.buf.extend_from_slice(&reader.data[start..end]);
-            internal.size = size;
-        }
-        reader.reads.push((id, file_pos, size));
+        internal.size = size;
         csection_buff_provider_notify_section_filled(provider, id);
     }
     true
@@ -2683,49 +3083,77 @@ pub fn csection_block_reader_operator(
 
 #[doc = "Original class: CSectionKmerPQ (KMC/kmc_tools/kff_db_reader.h:929)"]
 #[derive(Clone, Debug, Default)]
-pub struct csection_kmer_pq_391a5b81 {
-    pub elems: Vec<(String, u32)>,
+pub struct csection_kmer_pq_391a5b81<const WORDS: usize = 8> {
+    pub elems: BinaryHeap<Reverse<(ckmer<WORDS>, usize, u32)>>,
+    bundle: cbundle_data,
 }
 
 #[doc = "Original function: CSectionKmerPQ::CSectionKmerPQ (KMC/kmc_tools/kff_db_reader.h:937)"]
-pub fn csection_kmer_pq_391a5b81_csection_kmer_pq(
-    _no_of_sections: u32,
-) -> csection_kmer_pq_391a5b81 {
-    csection_kmer_pq_391a5b81 { elems: Vec::new() }
+pub fn csection_kmer_pq_391a5b81_csection_kmer_pq<const WORDS: usize>(
+    no_of_sections: u32,
+) -> csection_kmer_pq_391a5b81<WORDS> {
+    csection_kmer_pq_391a5b81 {
+        elems: BinaryHeap::with_capacity(no_of_sections as usize),
+        bundle: cbundle_data::default(),
+    }
 }
 
 #[doc = "Original function: CSectionKmerPQ::reset (KMC/kmc_tools/kff_db_reader.h:953)"]
-pub fn csection_kmer_pq_391a5b81_reset(pq: &mut csection_kmer_pq_391a5b81) {
+pub fn csection_kmer_pq_391a5b81_reset<const WORDS: usize>(pq: &mut csection_kmer_pq_391a5b81<WORDS>) {
     pq.elems.clear();
 }
 
 #[doc = "Original function: CSectionKmerPQ::init_add (KMC/kmc_tools/kff_db_reader.h:1074)"]
-pub fn csection_kmer_pq_391a5b81_init_add(
-    pq: &mut csection_kmer_pq_391a5b81,
+pub fn csection_kmer_pq_391a5b81_init_add<const WORDS: usize>(
+    pq: &mut csection_kmer_pq_391a5b81<WORDS>,
+    index: usize,
     section: &mut csection_0c82ce4e,
+    source: Option<&mut csection_data_source>,
 ) {
-    if let Some(item) = csection_0c82ce4e_next_kmer(section) {
-        pq.elems.push(item);
-        pq.elems.sort_by(|a, b| a.0.cmp(&b.0));
+    if let Some((kmer, counter)) = csection_0c82ce4e_next_kmer(section, source) {
+        pq.elems.push(Reverse((kmer, index, counter)));
     }
 }
 
 #[doc = "Original function: CSectionKmerPQ::Process (KMC/kmc_tools/kff_db_reader.h:959)"]
-pub fn csection_kmer_pq_391a5b81_process(
-    pq: &mut csection_kmer_pq_391a5b81,
+pub fn csection_kmer_pq_391a5b81_process<const WORDS: usize>(
+    pq: &mut csection_kmer_pq_391a5b81<WORDS>,
+    sections: &mut [csection_0c82ce4e],
     output_queue: &mut ccircular_queue,
+    mut source: Option<&mut csection_data_source>,
 ) {
-    let mut bundle = cbundle_data_cbundle_data(256);
-    for (kmer, counter) in pq.elems.drain(..) {
-        cbundle_data_insert(&mut bundle, kmer, counter);
-        if cbundle_data_full(&bundle) {
-            let _ = ccircular_queue_push(output_queue, &mut bundle);
+    if output_queue.forced_to_finish || output_queue.buff.is_empty() {
+        return;
+    }
+    let capacity = output_queue.buff[output_queue.end].size.max(1) as u32;
+    let bundle = &mut pq.bundle;
+    if bundle.size == 0 {
+        *bundle = cbundle_data_cbundle_data(capacity);
+    }
+    while !output_queue.full && !pq.elems.is_empty() {
+        while !cbundle_data_full(bundle) {
+            let Some(mut top) = pq.elems.peek_mut() else {
+                break;
+            };
+            let Reverse((kmer, index, counter)) = *top;
+            let section = &mut sections[index];
+            let item = cbundle_data_insert_slot(bundle);
+            kmer.decode(section.kmer_size as usize, &mut item.kmer);
+            item.counter = counter;
+            if let Some((next, counter)) = csection_0c82ce4e_next_kmer(section, source.as_deref_mut()) {
+                *top = Reverse((next, index, counter));
+            } else {
+                std::collections::binary_heap::PeekMut::pop(top);
+            }
+        }
+        ccircular_queue_push(output_queue, bundle);
+        if bundle.size == 0 {
+            *bundle = cbundle_data_cbundle_data(capacity);
         }
     }
-    if !cbundle_data_empty(&bundle) {
-        let _ = ccircular_queue_push(output_queue, &mut bundle);
+    if pq.elems.is_empty() {
+        ccircular_queue_mark_completed(output_queue);
     }
-    ccircular_queue_mark_completed(output_queue);
 }
 
 #[doc = "Original class: CSectionMergerChild (KMC/kmc_tools/kff_db_reader.h:1090)"]
@@ -2733,6 +3161,8 @@ pub fn csection_kmer_pq_391a5b81_process(
 pub struct csection_merger_child {
     pub sections: Vec<csection_0c82ce4e>,
     pub output_queue: ccircular_queue,
+    pub kmers_pq: Option<csection_kmer_pq_391a5b81>,
+    short_kmers_pq: Option<csection_kmer_pq_391a5b81<1>>,
 }
 
 #[doc = "Original function: CSectionMergerChild::CSectionMergerChild (KMC/kmc_tools/kff_db_reader.h:1097)"]
@@ -2743,44 +3173,55 @@ pub fn csection_merger_child_csection_merger_child(
     csection_merger_child {
         sections,
         output_queue,
+        kmers_pq: None,
+        short_kmers_pq: None,
     }
 }
 
-#[doc = "Original function: CSectionMergerChild::operator() (KMC/kmc_tools/kff_db_reader.h:1108)"]
-pub fn csection_merger_child_operator(child: &mut csection_merger_child) {
-    let mut records = Vec::new();
-    for section in &mut child.sections {
-        while let Some(record) = csection_0c82ce4e_next_kmer(section) {
-            records.push(record);
+#[doc = "Original function: CSectionMergerChild::operator() (KMC/kmc_tools/kff_db_reader.h:1100)"]
+pub fn csection_merger_child_operator(
+    child: &mut csection_merger_child,
+    source: Option<&mut csection_data_source>,
+) {
+    let short = child.sections.first().is_some_and(|section| section.kmer_size <= 32);
+    if short {
+        section_merger_child_fill_output(
+            &mut child.short_kmers_pq,
+            &mut child.sections,
+            &mut child.output_queue,
+            source,
+        );
+    } else {
+        section_merger_child_fill_output(
+            &mut child.kmers_pq,
+            &mut child.sections,
+            &mut child.output_queue,
+            source,
+        );
+    }
+}
+
+fn section_merger_child_fill_output<const WORDS: usize>(
+    kmers_pq: &mut Option<csection_kmer_pq_391a5b81<WORDS>>,
+    sections: &mut [csection_0c82ce4e],
+    output_queue: &mut ccircular_queue,
+    mut source: Option<&mut csection_data_source>,
+) {
+    let kmers_pq = kmers_pq.get_or_insert_with(|| {
+        let mut pq = csection_kmer_pq_391a5b81_csection_kmer_pq(sections.len() as u32);
+        for (index, section) in sections.iter_mut().enumerate() {
+            csection_kmer_pq_391a5b81_init_add(&mut pq, index, section, source.as_deref_mut());
         }
-    }
-    records.sort_by(|a, b| a.0.cmp(&b.0));
-    let bundle_capacity = child
-        .output_queue
-        .buff
-        .first()
-        .map(|bundle| bundle.size as u32)
-        .unwrap_or(BUNDLE_CAPACITY);
-    let mut bundle = cbundle_data_cbundle_data(bundle_capacity);
-    for (kmer, counter) in records {
-        cbundle_data_insert(&mut bundle, kmer, counter);
-        if cbundle_data_full(&bundle) {
-            let _ = ccircular_queue_push(&mut child.output_queue, &mut bundle);
-        }
-    }
-    if !cbundle_data_empty(&bundle) {
-        let _ = ccircular_queue_push(&mut child.output_queue, &mut bundle);
-    }
-    ccircular_queue_mark_completed(&mut child.output_queue);
+        pq
+    });
+    csection_kmer_pq_391a5b81_process(kmers_pq, sections, output_queue, source);
 }
 
 #[doc = "Original class: CKFFDbReaderSorted (KMC/kmc_tools/kff_db_reader.h:1117)"]
 #[derive(Clone, Debug, Default)]
 pub struct ckffdb_reader_sorted_1bce5562 {
-    pub output_queue: ccircular_queue,
-    pub sections: Vec<csection_0c82ce4e>,
-    pub section_buf_provider: csection_buff_provider,
-    pub section_block_reader: csection_block_reader,
+    pub child: csection_merger_child,
+    pub source: csection_data_source,
     pub finished: bool,
 }
 
@@ -2789,14 +3230,18 @@ pub fn ckffdb_reader_sorted_1bce5562_ckffdb_reader_sorted(
     header: &ckmer_file_header,
     desc: &cinput_desc,
 ) -> Result<ckffdb_reader_sorted_1bce5562, String> {
-    let data = std::fs::read(&desc.file_src)
-        .or_else(|_| std::fs::read(format!("{}.kff", desc.file_src)))
+    let file = File::open(&desc.file_src)
+        .or_else(|_| File::open(format!("{}.kff", desc.file_src)))
         .map_err(|_| format!("Error: cannot open file {}", desc.file_src))?;
+    let file_size = file.metadata().map_err(|err| err.to_string())?.len();
     let cutoff_range = desc.cutoff_max.wrapping_sub(u64::from(desc.cutoff_min)) as u32;
     let cutoff_min = desc.cutoff_min;
     let mut sections = Vec::new();
     let mut section_id = 0u32;
     for scope in &header.kff_file_struct.scopes {
+        if scope.kmer_size == 0 || scope.kmer_size > 256 {
+            return Err("Error: invalid KFF k-mer size".to_string());
+        }
         for data_section in &scope.data_sections {
             let kmer_bytes = ((scope.kmer_size + 3) / 4) as u32;
             let mut section = csection_0c82ce4e_csection(
@@ -2808,46 +3253,39 @@ pub fn ckffdb_reader_sorted_1bce5562_ckffdb_reader_sorted(
                 cutoff_range,
                 cutoff_min,
             );
+            let record_size = u64::from(csection_0c82ce4e_get_rec_size(&section));
+            if record_size == 0 || record_size > u64::from(KFF_SECTION_BUFFER_BYTES) {
+                return Err("Error: invalid KFF record size".to_string());
+            }
+            section
+                .tot_kmers
+                .checked_mul(record_size)
+                .and_then(|size| section.start_pos_in_file.checked_add(size))
+                .filter(|&end| end <= file_size)
+                .ok_or("unexpected EOF")?;
             section.kmer_size = scope.kmer_size;
             sections.push(section);
             section_id = section_id.wrapping_add(1);
         }
     }
-    let mut section_buf_provider = csection_buff_provider::default();
-    csection_buff_provider_init(&mut section_buf_provider, &mut sections);
-    let mut section_block_reader = csection_block_reader_csection_block_reader(data);
-    if !csection_block_reader_operator(&mut section_block_reader, &mut section_buf_provider) {
+    let mut source = csection_data_source {
+        buf_provider: csection_buff_provider::default(),
+        block_reader: csection_block_reader_csection_block_reader(file),
+    };
+    csection_buff_provider_init(&mut source.buf_provider, &mut sections);
+    if !csection_block_reader_operator(&mut source.block_reader, &mut source.buf_provider) {
         return Err("unexpected EOF".to_string());
     }
-    for section in &mut sections {
-        let rec_size = csection_0c82ce4e_get_rec_size(section);
-        let start = section.start_pos_in_file as usize;
-        let size = section
-            .tot_kmers
-            .checked_mul(u64::from(rec_size))
-            .ok_or_else(|| "unexpected EOF".to_string())?;
-        let end = start
-            .checked_add(size as usize)
-            .ok_or_else(|| "unexpected EOF".to_string())?;
-        if size > u64::from(u32::MAX) || end > section_block_reader.data.len() {
-            return Err("unexpected EOF".to_string());
-        }
-        section.section_buf = csection_buff {
-            buf: section_block_reader.data[start..end].to_vec(),
-            size: size as u32,
-        };
-        section.pos = 0;
-    }
     let mut child = csection_merger_child_csection_merger_child(
-        sections.clone(),
+        sections,
         ccircular_queue_ccircular_queue(2, BUNDLE_CAPACITY),
     );
-    csection_merger_child_operator(&mut child);
+    if child.sections.len() != 1 {
+        csection_merger_child_operator(&mut child, Some(&mut source));
+    }
     Ok(ckffdb_reader_sorted_1bce5562 {
-        output_queue: child.output_queue,
-        sections,
-        section_buf_provider,
-        section_block_reader,
+        child,
+        source,
         finished: false,
     })
 }
@@ -2859,7 +3297,38 @@ pub fn ckffdb_reader_sorted_1bce5562_next_bundle(
     finished: &mut bool,
 ) {
     cbundle_data_clear(&mut bundle.data);
-    if ccircular_queue_pop(&mut reader.output_queue, &mut bundle.data) {
+    if reader.finished {
+        *finished = true;
+        bundle.finished = true;
+        return;
+    }
+    if let [section] = reader.child.sections.as_mut_slice() {
+        let kmer_bytes = section.kmer_bytes as usize;
+        let padding = kmer_bytes * 4 - section.kmer_size as usize;
+        while !cbundle_data_full(&bundle.data) {
+            let Some((pos, counter)) = csection_next_record(section, Some(&mut reader.source)) else {
+                reader.finished = true;
+                break;
+            };
+            let item = cbundle_data_insert_slot(&mut bundle.data);
+            item.kmer.clear();
+            append_packed_bases(
+                &mut item.kmer,
+                &section.section_buf.buf[pos..pos + kmer_bytes],
+                padding,
+            );
+            item.counter = counter;
+        }
+        if cbundle_data_empty(&bundle.data) {
+            *finished = true;
+            bundle.finished = true;
+        }
+        return;
+    }
+    if !reader.child.output_queue.is_completed {
+        csection_merger_child_operator(&mut reader.child, Some(&mut reader.source));
+    }
+    if ccircular_queue_pop(&mut reader.child.output_queue, &mut bundle.data) {
         return;
     }
     if cbundle_data_empty(&bundle.data) {
@@ -2871,8 +3340,8 @@ pub fn ckffdb_reader_sorted_1bce5562_next_bundle(
 
 #[doc = "Original function: CKFFDbReaderSorted::IgnoreRest (KMC/kmc_tools/kff_db_reader.h:1299)"]
 pub fn ckffdb_reader_sorted_1bce5562_ignore_rest(reader: &mut ckffdb_reader_sorted_1bce5562) {
-    ccircular_queue_force_finish(&mut reader.output_queue);
-    csection_buff_provider_force_to_finish(&mut reader.section_buf_provider);
+    ccircular_queue_force_finish(&mut reader.child.output_queue);
+    csection_buff_provider_force_to_finish(&mut reader.source.buf_provider);
     reader.finished = true;
 }
 
@@ -2880,10 +3349,10 @@ pub fn ckffdb_reader_sorted_1bce5562_ignore_rest(reader: &mut ckffdb_reader_sort
 pub fn ckffdb_reader_sorted_1bce5562_destructor_ckffdb_reader_sorted(
     reader: &mut ckffdb_reader_sorted_1bce5562,
 ) {
-    reader.output_queue.buff.clear();
-    reader.sections.clear();
-    reader.section_buf_provider.internal_bufs.clear();
-    reader.section_block_reader.data.clear();
+    reader.child.output_queue.buff.clear();
+    reader.child.sections.clear();
+    reader.source.buf_provider.internal_bufs.clear();
+    reader.source.block_reader.file = None;
     reader.finished = true;
 }
 
@@ -2891,7 +3360,7 @@ pub fn ckffdb_reader_sorted_1bce5562_destructor_ckffdb_reader_sorted(
 #[derive(Clone, Debug, Default)]
 pub struct ckffdb_reader_seq_fd3794b0 {
     pub desc: cinput_desc,
-    pub data: Vec<u8>,
+    pub file: Option<Arc<Mutex<File>>>,
     pub buff: Vec<u8>,
     pub buff_bytes: u64,
     pub buff_pos: u64,
@@ -2916,8 +3385,8 @@ pub fn ckffdb_reader_seq_fd3794b0_ckffdb_reader_seq(
     header: &ckmer_file_header,
     desc: &cinput_desc,
 ) -> Result<ckffdb_reader_seq_fd3794b0, String> {
-    let data = std::fs::read(&desc.file_src)
-        .or_else(|_| std::fs::read(format!("{}.kff", desc.file_src)))
+    let file = File::open(&desc.file_src)
+        .or_else(|_| File::open(format!("{}.kff", desc.file_src)))
         .map_err(|_| format!("Error: cannot open file {}", desc.file_src))?;
     let mut internal_sections = Vec::new();
     for scope in &header.kff_file_struct.scopes {
@@ -2936,8 +3405,8 @@ pub fn ckffdb_reader_seq_fd3794b0_ckffdb_reader_seq(
     }
     Ok(ckffdb_reader_seq_fd3794b0 {
         desc: desc.clone(),
-        data,
-        buff: vec![0; KFF_DB_READER_BUFF_BYTES as usize],
+        file: Some(Arc::new(Mutex::new(file))),
+        buff: Vec::new(),
         buff_bytes: 0,
         buff_pos: 0,
         internal_sections,
@@ -2959,21 +3428,27 @@ pub fn ckffdb_reader_seq_fd3794b0_reload_buff(reader: &mut ckffdb_reader_seq_fd3
         let rec_size = reader.internal_sections[section_id]
             .kmer_bytes
             .wrapping_add(reader.internal_sections[section_id].counter_bytes);
-        if rec_size == 0 {
+        if rec_size == 0 || rec_size > KFF_DB_READER_BUFF_BYTES {
             return false;
         }
         let max_rec_to_read = KFF_DB_READER_BUFF_BYTES / rec_size;
         let recs_left = reader.internal_sections[section_id].kmers_left;
         let buff_recs = max_rec_to_read.min(recs_left);
         let buff_bytes = buff_recs.wrapping_mul(rec_size);
-        let start = reader.internal_sections[section_id].pos_in_file as usize;
-        let end = start.saturating_add(buff_bytes as usize);
-        if end > reader.data.len() {
+        let start = reader.internal_sections[section_id].pos_in_file;
+        let Some(file) = &reader.file else {
+            return false;
+        };
+        let Ok(mut file) = file.lock() else {
+            return false;
+        };
+        if file.seek(SeekFrom::Start(start)).is_err() {
             return false;
         }
-        reader.buff.clear();
-        reader.buff.extend_from_slice(&reader.data[start..end]);
         reader.buff.resize(buff_bytes as usize, 0);
+        if file.read_exact(&mut reader.buff).is_err() {
+            return false;
+        }
         reader.internal_sections[section_id].pos_in_file = reader.internal_sections[section_id]
             .pos_in_file
             .wrapping_add(buff_bytes);
@@ -3012,14 +3487,6 @@ pub fn ckffdb_reader_seq_fd3794b0_next_kmer_sequential(
         if record_pos + rec_size > reader.buff.len() {
             return false;
         }
-        let mut decoded = String::with_capacity(section.kmer_size as usize);
-        for byte in &reader.buff[record_pos..record_pos + kmer_bytes] {
-            for shift in [6, 4, 2, 0] {
-                if decoded.len() < section.kmer_size as usize {
-                    decoded.push([b'A', b'C', b'G', b'T'][((byte >> shift) & 3) as usize] as char);
-                }
-            }
-        }
         let mut decoded_counter = 1u32;
         if counter_bytes != 0 {
             decoded_counter = 0;
@@ -3031,7 +3498,13 @@ pub fn ckffdb_reader_seq_fd3794b0_next_kmer_sequential(
         if decoded_counter >= reader.desc.cutoff_min
             && u64::from(decoded_counter) <= reader.desc.cutoff_max
         {
-            *kmer = decoded;
+            let padding = kmer_bytes * 4 - section.kmer_size as usize;
+            kmer.clear();
+            append_packed_bases(
+                kmer,
+                &reader.buff[record_pos..record_pos + kmer_bytes],
+                padding,
+            );
             *counter = decoded_counter;
             return true;
         }
@@ -3080,7 +3553,7 @@ pub fn ckffdb_reader_seq_fd3794b0_next_counter(
 pub fn ckffdb_reader_seq_fd3794b0_destructor_ckffdb_reader_seq(
     reader: &mut ckffdb_reader_seq_fd3794b0,
 ) {
-    reader.data.clear();
+    reader.file = None;
     reader.buff.clear();
     reader.internal_sections.clear();
 }
@@ -3119,33 +3592,12 @@ pub fn ckffdb_writer_ckffdb_writer(
     kmer_len: u32,
     canonical: bool,
 ) -> Result<ckffdb_writer, String> {
-    let counter_size = if output_desc.counter_value != 0 {
-        if output_desc.counter_value <= u8::MAX as u64 {
-            1
-        } else if output_desc.counter_value <= u16::MAX as u64 {
-            2
-        } else {
-            4
-        }
-    } else {
-        let counter_max_bytes = if output_desc.counter_max <= u8::MAX as u32 {
-            1
-        } else if output_desc.counter_max <= u16::MAX as u32 {
-            2
-        } else {
-            4
-        };
-        let cutoff_max_bytes = if output_desc.cutoff_max <= u8::MAX as u64 {
-            1
-        } else if output_desc.cutoff_max <= u16::MAX as u64 {
-            2
-        } else if output_desc.cutoff_max <= u32::MAX as u64 {
-            4
-        } else {
-            8
-        };
-        counter_max_bytes.min(cutoff_max_bytes)
-    };
+    let max_value = u64::from(output_desc.counter_max).min(output_desc.cutoff_max);
+    let counter_size = u64::from(
+        (u64::BITS - max_value.leading_zeros())
+            .div_ceil(8)
+            .clamp(1, 4),
+    );
     let kmer_bytes = u64::from((kmer_len + 3) / 4);
     let rec_bytes = kmer_bytes + counter_size;
     let kff_writer = ckffwriter_ckffwriter(
@@ -3187,16 +3639,17 @@ pub fn ckffdb_writer_store_buff(writer: &mut ckffdb_writer) -> Result<(), String
 pub fn ckffdb_writer_process_bundle_data(
     writer: &mut ckffdb_writer,
     bundle_data: &mut cbundle_data,
-) {
+) -> Result<(), String> {
     while !cbundle_data_empty(bundle_data) {
         let kmer = cbundle_data_top_kmer(bundle_data)
             .unwrap_or_default()
             .to_string();
         let counter = cbundle_data_top_counter(bundle_data).unwrap_or_default();
-        ckffdb_writer_add_kmer(writer, &kmer, counter);
+        ckffdb_writer_add_kmer(writer, &kmer, counter)?;
         cbundle_data_pop(bundle_data);
     }
     cbundle_data_clear(bundle_data);
+    Ok(())
 }
 
 #[doc = "Original function: CKFFDbWriter::start (KMC/kmc_tools/kff_db_writer.h:47)"]
@@ -3234,51 +3687,58 @@ pub fn ckffdb_writer_destructor_ckffdb_writer(writer: &mut ckffdb_writer) -> Res
 }
 
 #[doc = "Original function: CKFFDbWriter::add_kmer (KMC/kmc_tools/kff_db_writer.h:98)"]
-pub fn ckffdb_writer_add_kmer(writer: &mut ckffdb_writer, kmer: &str, mut counter: u32) {
+pub fn ckffdb_writer_add_kmer(
+    writer: &mut ckffdb_writer,
+    kmer: &str,
+    mut counter: u32,
+) -> Result<(), String> {
     if writer.output_desc.counter_value != 0 {
         counter = writer.output_desc.counter_value as u32;
     } else {
         if counter < writer.output_desc.cutoff_min
             || u64::from(counter) > writer.output_desc.cutoff_max
         {
-            return;
+            return Ok(());
         }
         counter = counter.min(writer.output_desc.counter_max);
     }
-    let mut rec = Vec::with_capacity(writer.rec_bytes as usize);
-    let bytes = kmer.as_bytes();
-    for chunk in bytes.chunks(4) {
-        let mut byte = 0u8;
-        for i in 0..4 {
-            let code = chunk.get(i).copied().map_or(0, |base| match base {
-                b'A' | b'a' => 0,
-                b'C' | b'c' => 1,
-                b'G' | b'g' => 2,
-                b'T' | b't' => 3,
-                _ => 0,
-            });
-            byte |= code << (6 - 2 * i);
-        }
-        rec.push(byte);
+    let kmer_bytes = writer.kmer_bytes as usize;
+    let padding = (kmer_bytes * 4)
+        .checked_sub(kmer.len())
+        .ok_or("Error: invalid KFF k-mer length")?;
+    let start = writer.buff.len();
+    writer.buff.resize(start + kmer_bytes, 0);
+    for (i, base) in kmer.bytes().enumerate() {
+        let code = match base.to_ascii_uppercase() {
+            b'C' => 1,
+            b'G' => 2,
+            b'T' => 3,
+            _ => 0,
+        };
+        let pos = i + padding;
+        writer.buff[start + pos / 4] |= code << (6 - 2 * (pos % 4));
     }
-    rec.resize(writer.kmer_bytes as usize, 0);
     for j in (0..writer.counter_size).rev() {
-        rec.push(((counter >> (8 * j)) & 0xff) as u8);
+        writer.buff.push(((counter >> (8 * j)) & 0xff) as u8);
     }
-    writer.buff.extend_from_slice(&rec);
     writer.buff_pos = writer.buff_pos.wrapping_add(1);
+    if writer.buff_pos == writer.buff_size {
+        ckffdb_writer_store_buff(writer)?;
+    }
+    Ok(())
 }
 
 #[doc = "Original function: CKFFDbWriter::Process (KMC/kmc_tools/kff_db_writer.h:118)"]
 pub fn ckffdb_writer_process(
     writer: &mut ckffdb_writer,
     bundle: &mut cbundle_27145af4,
+    progress: &mut cpercent_progress,
 ) -> Result<bool, String> {
     ckffdb_writer_start(writer)?;
-    while !cbundle_empty(bundle) {
-        let kmer = cbundle_top_kmer(bundle).unwrap_or_default().to_string();
+    while !cbundle_finished(bundle, progress) {
+        let kmer = cbundle_top_kmer(bundle).unwrap_or_default();
         let counter = cbundle_top_counter(bundle).unwrap_or_default();
-        ckffdb_writer_add_kmer(writer, &kmer, counter);
+        ckffdb_writer_add_kmer(writer, kmer, counter)?;
         cbundle_pop(bundle);
     }
     ckffdb_writer_finish(writer)?;
@@ -3294,16 +3754,16 @@ pub fn ckffdb_writer_multi_optput_init(writer: &mut ckffdb_writer) -> Result<(),
 pub fn ckffdb_writer_multi_optput_add_result_part_output_bundle(
     writer: &mut ckffdb_writer,
     bundle: &mut coutput_bundle,
-) {
-    ckffdb_writer_process_bundle_data(writer, &mut bundle.bundle.data);
+) -> Result<(), String> {
+    ckffdb_writer_process_bundle_data(writer, &mut bundle.bundle.data)
 }
 
 #[doc = "Original function: CKFFDbWriter::MultiOptputAddResultPart (KMC/kmc_tools/kff_db_writer.h:137)"]
 pub fn ckffdb_writer_multi_optput_add_result_part_bundle(
     writer: &mut ckffdb_writer,
     bundle: &mut cbundle_27145af4,
-) {
-    ckffdb_writer_process_bundle_data(writer, &mut bundle.data);
+) -> Result<(), String> {
+    ckffdb_writer_process_bundle_data(writer, &mut bundle.data)
 }
 
 #[doc = "Original function: CKFFDbWriter::MultiOptputFinish (KMC/kmc_tools/kff_db_writer.h:142)"]
@@ -3369,10 +3829,10 @@ pub struct ckfffile_struct {
 }
 
 #[doc = "Original class: CKFFInfoReader (KMC/kmc_tools/kff_info_reader.h:58)"]
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct ckffinfo_reader {
-    pub data: Vec<u8>,
-    pub pos: usize,
+    pub file: Option<BufReader<File>>,
+    pub pos: u64,
     pub index: Vec<ckffindex_pair>,
     pub kff_file_struct: ckfffile_struct,
 }
@@ -3562,9 +4022,71 @@ pub fn ckff_and_kmcrandom_access_store(
 pub fn ckff_and_kmcrandom_access_open_kff(
     access: &mut ckff_and_kmcrandom_access,
     kmer_file_header: &ckmer_file_header,
-) -> bool {
-    access.suffix_bits = ((kmer_file_header.kmer_len - kmer_file_header.lut_prefix_len) / 4) * 8;
+    input_desc: &cinput_desc,
+    progress: &mut cpercent_progress,
+) -> Result<(), String> {
+    let total_kmers = kmer_file_header
+        .kff_file_struct
+        .scopes
+        .iter()
+        .flat_map(|scope| &scope.data_sections)
+        .map(|section| section.nb_blocks)
+        .sum();
+    eprintln!(
+        "Reading {total_kmers} k-mers from KFF file using {} threads",
+        input_desc.threads
+    );
+    let kmer_length = kmer_file_header.kmer_len;
+    let lut_prefix_length = ckff_and_kmcrandom_access_calc_lut_prefix_len(
+        total_kmers,
+        kmer_length,
+        kmer_file_header.counter_size,
+    ) as u32;
+    let sufix_size = (kmer_length - lut_prefix_length) / 4;
+    access.suffix_bits = sufix_size * 8;
     access.counter_size = kmer_file_header.counter_size;
+    let mut bundle = cbundle_cbundle(BUNDLE_CAPACITY);
+    bundle.input = Some(Box::new(cinput::Database(db_reader_factory(
+        kmer_file_header,
+        input_desc,
+        progress,
+        KmerDBOpenMode::Sorted,
+    )?)));
+    let mut prefix_file_buf = vec![0u64; (1usize << (2 * lut_prefix_length)) + 1];
+    let mut sufix_file_buf = Vec::new();
+    let mut stored_kmers = 0u64;
+    while !cbundle_finished(&mut bundle, progress) {
+        let kmer = cbundle_top_kmer(&bundle).unwrap();
+        let counter = cbundle_top_counter(&bundle).unwrap();
+        let (prefix, record) = ckff_and_kmcrandom_access_store(access, kmer, counter);
+        prefix_file_buf[prefix as usize] += 1;
+        sufix_file_buf.extend(record);
+        stored_kmers += 1;
+        cbundle_pop(&mut bundle);
+    }
+    let mut sum = 0;
+    for prefix in &mut prefix_file_buf {
+        let count = *prefix;
+        *prefix = sum;
+        sum += count;
+    }
+    access.kmc_file = ckmcfile {
+        is_opened: KmcFileOpenMode::OpenedForRa,
+        both_strands: kmer_file_header.both_strands,
+        kmer_length,
+        total_kmers: stored_kmers,
+        counter_size: access.counter_size,
+        lut_prefix_length,
+        prefix_file_buf,
+        sufix_size,
+        sufix_rec_size: sufix_size + access.counter_size,
+        sufix_file_buf,
+        min_count: kmer_file_header.min_count,
+        max_count: kmer_file_header.max_count,
+        original_min_count: kmer_file_header.min_count,
+        original_max_count: kmer_file_header.max_count,
+        ..ckmcfile::default()
+    };
     let encoding = ckmer_file_header_get_encoding(kmer_file_header);
     access.need_to_encode_reads = encoding != 0b0001_1011;
     for (i, slot) in access.encode_reads_map.iter_mut().enumerate() {
@@ -3586,7 +4108,7 @@ pub fn ckff_and_kmcrandom_access_open_kff(
         access.encode_reads_map[b'T' as usize] = upper[t_representation as usize];
         access.encode_reads_map[b't' as usize] = lower[t_representation as usize];
     }
-    true
+    Ok(())
 }
 
 #[doc = "Original function: CKffAndKMCRandomAccess::GetCountersForRead (KMC/kmc_tools/kff_random_access.h:128)"]
@@ -3633,6 +4155,7 @@ pub fn ckff_and_kmcrandom_access_set_max_count(
 #[derive(Clone, Debug, Default)]
 pub struct csuff_buf_queue {
     pub data: VecDeque<(Vec<u8>, u64)>,
+    pub free_buffers: Vec<Vec<u8>>,
     pub capacity: usize,
     pub buff_size: u64,
     pub is_completed: bool,
@@ -3643,6 +4166,7 @@ pub struct csuff_buf_queue {
 pub fn csuff_buf_queue_csuff_buf_queue(n_recs: u32, buff_size: u64) -> csuff_buf_queue {
     csuff_buf_queue {
         data: VecDeque::with_capacity(n_recs as usize),
+        free_buffers: Vec::new(),
         capacity: n_recs as usize,
         buff_size,
         is_completed: false,
@@ -3660,6 +4184,7 @@ pub fn csuff_buf_queue_pop(queue: &mut csuff_buf_queue, suffix_buff: &mut Vec<u8
     }
     if let Some((mut stored_buff, size)) = queue.data.pop_front() {
         std::mem::swap(suffix_buff, &mut stored_buff);
+        queue.free_buffers.push(stored_buff);
         Some(size)
     } else {
         None
@@ -3675,7 +4200,8 @@ pub fn csuff_buf_queue_push(
     if queue.forced_to_finish || queue.data.len() >= queue.capacity {
         return false;
     }
-    let mut stored_buff = vec![0; queue.buff_size as usize + 16];
+    let mut stored_buff = queue.free_buffers.pop().unwrap_or_default();
+    stored_buff.resize(queue.buff_size as usize + SUFFIX_BUFF_EXTRA_BYTES, 0);
     std::mem::swap(&mut stored_buff, suffix_buff);
     queue.data.push_back((stored_buff, size));
     true
@@ -3698,6 +4224,7 @@ pub struct csuff_buff_reader {
     pub suffix_buf_size: u64,
     pub suff_buff: Vec<u8>,
     pub suffix_file_name: String,
+    pub suffix_file_pos: u64,
 }
 
 #[doc = "Original function: CSuffBuffReader::CSuffBuffReader (KMC/kmc_tools/kmc1_db_reader.h:125)"]
@@ -3711,31 +4238,42 @@ pub fn csuff_buff_reader_csuff_buff_reader(
         suffix_buf_size: suffix_buff_size,
         suff_buff: vec![0; suffix_buff_size as usize + 16],
         suffix_file_name: suffix_file_name.to_string(),
+        suffix_file_pos: 0,
     }
 }
 
 #[doc = "Original function: CSuffBuffReader::operator() (KMC/kmc_tools/kmc1_db_reader.h:142)"]
 pub fn csuff_buff_reader_operator(
     reader: &mut csuff_buff_reader,
-    suffix_bytes: &[u8],
+    suffix_file: &mut (impl Read + Seek),
     suff_buff_queue: &mut csuff_buf_queue,
-) -> bool {
-    let mut pos = 0usize;
-    while reader.suffix_left_to_read != 0 {
+) -> Result<(), String> {
+    let error = || {
+        format!(
+            "Error: some error while reading {}\n",
+            reader.suffix_file_name
+        )
+    };
+    suffix_file
+        .seek(SeekFrom::Start(reader.suffix_file_pos))
+        .map_err(|_| error())?;
+    while !suff_buff_queue.forced_to_finish && suff_buff_queue.data.len() < suff_buff_queue.capacity
+    {
         let to_read = reader.suffix_left_to_read.min(reader.suffix_buf_size) as usize;
-        if pos + to_read > suffix_bytes.len() {
-            csuff_buf_queue_mark_completed(suff_buff_queue);
-            return false;
-        }
-        reader.suff_buff[..to_read].copy_from_slice(&suffix_bytes[pos..pos + to_read]);
-        pos += to_read;
-        reader.suffix_left_to_read -= to_read as u64;
-        if !csuff_buf_queue_push(suff_buff_queue, &mut reader.suff_buff, to_read as u64) {
+        if to_read == 0 {
             break;
         }
+        suffix_file
+            .read_exact(&mut reader.suff_buff[..to_read])
+            .map_err(|_| error())?;
+        reader.suffix_file_pos += to_read as u64;
+        reader.suffix_left_to_read -= to_read as u64;
+        csuff_buf_queue_push(suff_buff_queue, &mut reader.suff_buff, to_read as u64);
     }
-    csuff_buf_queue_mark_completed(suff_buff_queue);
-    true
+    if reader.suffix_left_to_read == 0 || suff_buff_queue.forced_to_finish {
+        csuff_buf_queue_mark_completed(suff_buff_queue);
+    }
+    Ok(())
 }
 
 #[doc = "Original class: CKMC1DbReader (KMC/kmc_tools/kmc1_db_reader.h:170)"]
@@ -3761,9 +4299,11 @@ pub struct ckmc1_db_reader_cbf37d2f {
     pub suffix_number: u64,
     pub prefix_buff: Vec<u64>,
     pub suffix_buff: Vec<u8>,
-    pub prefix_data: Vec<u64>,
-    pub suffix_data: Vec<u8>,
-    pub suffix_data_pos: usize,
+    pub prefix_file: Option<Arc<Mutex<BufReader<File>>>>,
+    pub suffix_file: Option<Arc<Mutex<File>>>,
+    pub prefix_file_pos: u64,
+    pub suff_buff_reader: csuff_buff_reader,
+    pub suff_buff_queue: csuff_buf_queue,
     pub suffix_record_pos: usize,
     pub current_prefix: u64,
     pub suffix_bundle_get: cbundle_data,
@@ -3801,16 +4341,26 @@ pub fn ckmc1_db_reader_cbf37d2f_ckmc1_db_reader(
         suffix_file_name: format!("{}.kmc_suf", desc.file_src),
         ..ckmc1_db_reader_cbf37d2f::default()
     };
-    ckmc1_db_reader_cbf37d2f_open_files(&reader)?;
-    reader.suffix_bytes = (header.kmer_len - header.lut_prefix_len) / 4;
-    reader.record_size = reader.suffix_bytes + header.counter_size;
+
+    let suffix_bases = header
+        .kmer_len
+        .checked_sub(header.lut_prefix_len)
+        .filter(|&len| len % 4 == 0)
+        .ok_or("Error: invalid KMC1 suffix length")?;
+    reader.suffix_bytes = suffix_bases / 4;
+    reader.record_size = reader
+        .suffix_bytes
+        .checked_add(header.counter_size)
+        .filter(|&size| size != 0 || header.total_kmers == 0)
+        .ok_or("Error: invalid KMC1 record size")?;
     reader.suffix_buff_size = KMC1_DB_READER_SUFFIX_BUFF_BYTES
         / u64::from(reader.record_size).max(1)
         * u64::from(reader.record_size).max(1);
     reader.prefix_buff_size = KMC1_DB_READER_PREFIX_BUFF_BYTES / 8;
     let suffix_left_to_read = header
         .total_kmers
-        .wrapping_mul(u64::from(reader.record_size));
+        .checked_mul(u64::from(reader.record_size))
+        .ok_or("Error: invalid KMC1 record count")?;
     if suffix_left_to_read < reader.suffix_buff_size {
         reader.suffix_buff_size = suffix_left_to_read;
     }
@@ -3824,21 +4374,20 @@ pub fn ckmc1_db_reader_cbf37d2f_ckmc1_db_reader(
     }
     reader.prefix_bytes = (header.lut_prefix_len + 3) / 4;
     reader.kmer_bytes = reader.prefix_bytes + reader.suffix_bytes;
-    let suffix_file = std::fs::read(&reader.suffix_file_name)
-        .map_err(|_| format!("Error: cannot open file: {}\n", reader.suffix_file_name))?;
-    reader.suffix_data = suffix_file[4..suffix_file.len().saturating_sub(4)].to_vec();
-    let prefix_file = std::fs::read(&reader.prefix_file_name)
-        .map_err(|_| format!("Error: cannot open file: {}\n", reader.prefix_file_name))?;
-    let prefix_bytes = &prefix_file[12..];
-    let expected_prefix_values = reader.prefix_left_to_read as usize;
-    reader.prefix_data = prefix_bytes
-        .chunks_exact(8)
-        .take(expected_prefix_values)
-        .map(|chunk| u64::from_le_bytes(chunk.try_into().unwrap()))
-        .collect();
+    reader.suff_buff_reader = csuff_buff_reader_csuff_buff_reader(
+        suffix_left_to_read,
+        reader.suffix_buff_size,
+        &reader.suffix_file_name,
+    );
+    reader.suff_buff_reader.suffix_file_pos = 4;
+    reader.suff_buff_queue = csuff_buf_queue_csuff_buf_queue(4, reader.suffix_buff_size);
+    ckmc1_db_reader_cbf37d2f_open_files(&mut reader)?;
     ckmc1_db_reader_cbf37d2f_allocate_buffers(&mut reader);
-    ckmc1_db_reader_cbf37d2f_reload_pref_buff(&mut reader);
-    ckmc1_db_reader_cbf37d2f_reload_suf_buff(&mut reader);
+    ckmc1_db_reader_cbf37d2f_reload_pref_buff(&mut reader)?;
+    ckmc1_db_reader_cbf37d2f_reload_suf_buff(&mut reader)?;
+    if header.lut_prefix_len == 0 {
+        reader.kmers_left_for_current_prefix = header.total_kmers;
+    }
     reader.total_kmers_left = header.total_kmers;
     reader.suffix_number = 0;
 
@@ -3866,9 +4415,9 @@ pub fn ckmc1_db_reader_cbf37d2f_next_bundle(
         if cbundle_data_empty(&reader.bundle_data) {
             break;
         }
-        let item = reader.bundle_data.kmers_with_counters[reader.bundle_data.get_pos].clone();
+        let item = &mut reader.bundle_data.kmers_with_counters[reader.bundle_data.get_pos];
+        std::mem::swap(item, cbundle_data_insert_slot(&mut bundle.data));
         reader.bundle_data.get_pos = reader.bundle_data.get_pos.wrapping_add(1);
-        cbundle_data_insert(&mut bundle.data, item.kmer, item.counter);
     }
     cpercent_progress_update_item_d6753dff(
         percent_progress,
@@ -3887,6 +4436,7 @@ pub fn ckmc1_db_reader_cbf37d2f_ignore_rest(reader: &mut ckmc1_db_reader_cbf37d2
     if reader.finished {
         return;
     }
+    csuff_buf_queue_force_finish(&mut reader.suff_buff_queue);
     reader.ignored_rest = true;
     reader.finished = true;
     reader.total_kmers_left = 0;
@@ -3899,8 +4449,10 @@ pub fn ckmc1_db_reader_cbf37d2f_ignore_rest(reader: &mut ckmc1_db_reader_cbf37d2
 pub fn ckmc1_db_reader_cbf37d2f_destructor_ckmc1_db_reader(reader: &mut ckmc1_db_reader_cbf37d2f) {
     reader.prefix_buff.clear();
     reader.suffix_buff.clear();
-    reader.prefix_data.clear();
-    reader.suffix_data.clear();
+    reader.prefix_file = None;
+    reader.suffix_file = None;
+    reader.suff_buff_queue = csuff_buf_queue::default();
+    reader.suff_buff_reader = csuff_buff_reader::default();
     reader.finished = true;
 }
 
@@ -3924,8 +4476,8 @@ pub fn ckmc1_db_reader_cbf37d2f_next_kmer_sequential(
             return false;
         }
     }
-    let item = reader.bundle_data.kmers_with_counters[reader.bundle_data.get_pos].clone();
-    *kmer = item.kmer;
+    let item = &mut reader.bundle_data.kmers_with_counters[reader.bundle_data.get_pos];
+    std::mem::swap(kmer, &mut item.kmer);
     *counter = item.counter;
     reader.bundle_data.get_pos = reader.bundle_data.get_pos.wrapping_add(1);
     reader.sequential_pos += 1;
@@ -3961,30 +4513,42 @@ pub fn ckmc1_db_reader_cbf37d2f_next_counter(
 
 #[doc = "Original function: CKMC1DbReader::open_files (KMC/kmc_tools/kmc1_db_reader.h:406)"]
 pub fn ckmc1_db_reader_cbf37d2f_open_files(
-    reader: &ckmc1_db_reader_cbf37d2f,
+    reader: &mut ckmc1_db_reader_cbf37d2f,
 ) -> Result<(), String> {
-    let suffix = std::fs::read(&reader.suffix_file_name)
-        .map_err(|_| format!("Error: cannot open file: {}\n", reader.suffix_file_name))?;
-    if suffix.len() < 8 || &suffix[..4] != b"KMCS" {
+    let suffix_path = &reader.suffix_file_name;
+    let mut suffix =
+        File::open(suffix_path).map_err(|_| format!("Error: cannot open file: {suffix_path}\n"))?;
+    let mut marker = [0; 4];
+    if suffix.read_exact(&mut marker).is_err() || marker != *b"KMCS" {
         return Err(format!(
-            "Error: wrong start marker in file: {}\n",
-            reader.suffix_file_name
+            "Error: wrong start marker in file: {suffix_path}\n"
         ));
     }
-    if &suffix[suffix.len() - 4..] != b"KMCS" {
+    let payload_end = suffix
+        .seek(SeekFrom::End(-4))
+        .map_err(|_| format!("Error: wrong end marker in file: {suffix_path}\n"))?;
+    if payload_end < 4 || suffix.read_exact(&mut marker).is_err() || marker != *b"KMCS" {
+        return Err(format!("Error: wrong end marker in file: {suffix_path}\n"));
+    }
+    if reader.suff_buff_reader.suffix_left_to_read > payload_end - 4 {
+        return Err(format!("Error: some error while reading {suffix_path}\n"));
+    }
+
+    let prefix_path = &reader.prefix_file_name;
+    let mut prefix =
+        File::open(prefix_path).map_err(|_| format!("Error: cannot open file: {prefix_path}\n"))?;
+    if prefix.read_exact(&mut marker).is_err() || marker != *b"KMCP" {
         return Err(format!(
-            "Error: wrong end marker in file: {}\n",
-            reader.suffix_file_name
+            "Error: wrong start marker in file: {prefix_path}\n"
         ));
     }
-    let prefix = std::fs::read(&reader.prefix_file_name)
-        .map_err(|_| format!("Error: cannot open file: {}\n", reader.prefix_file_name))?;
-    if prefix.len() < 12 || &prefix[..4] != b"KMCP" {
-        return Err(format!(
-            "Error: wrong start marker in file: {}\n",
-            reader.prefix_file_name
-        ));
+    let file_size = prefix.metadata().map_err(|err| err.to_string())?.len();
+    if file_size < 12 || reader.prefix_left_to_read > (file_size - 12) / 8 {
+        return Err(format!("Error: some error while reading {prefix_path}\n"));
     }
+    reader.suffix_file = Some(Arc::new(Mutex::new(suffix)));
+    reader.prefix_file = Some(Arc::new(Mutex::new(BufReader::new(prefix))));
+    reader.prefix_file_pos = 12;
     Ok(())
 }
 
@@ -3995,57 +4559,73 @@ pub fn ckmc1_db_reader_cbf37d2f_allocate_buffers(reader: &mut ckmc1_db_reader_cb
 }
 
 #[doc = "Original function: CKMC1DbReader::reload_pref_buff (KMC/kmc_tools/kmc1_db_reader.h:386)"]
-pub fn ckmc1_db_reader_cbf37d2f_reload_pref_buff(reader: &mut ckmc1_db_reader_cbf37d2f) {
-    let to_read = reader.prefix_left_to_read.min(reader.prefix_buff_size);
+pub fn ckmc1_db_reader_cbf37d2f_reload_pref_buff(
+    reader: &mut ckmc1_db_reader_cbf37d2f,
+) -> Result<(), String> {
+    let to_read = reader.prefix_left_to_read.min(reader.prefix_buff_size) as usize;
     reader.prefix_buff_pos = 0;
-    if to_read == 0 {
-        if reader.prefix_buff.is_empty() {
-            reader.prefix_buff.push(reader.header.total_kmers);
-        } else {
-            reader.prefix_buff[0] = reader.header.total_kmers;
+    reader
+        .prefix_buff
+        .resize(to_read + 1, reader.header.total_kmers);
+    if to_read != 0 {
+        let error = || {
+            format!(
+                "Error: some error while reading {}\n",
+                reader.prefix_file_name
+            )
+        };
+        let mut file = reader
+            .prefix_file
+            .as_ref()
+            .ok_or_else(error)?
+            .lock()
+            .map_err(|_| error())?;
+        file.seek(SeekFrom::Start(reader.prefix_file_pos))
+            .map_err(|_| error())?;
+        let mut bytes = [0; 8];
+        for value in &mut reader.prefix_buff[..to_read] {
+            file.read_exact(&mut bytes).map_err(|_| error())?;
+            *value = u64::from_le_bytes(bytes);
         }
-        return;
+        reader.prefix_left_to_read -= to_read as u64;
+        reader.prefix_file_pos += (to_read as u64) * 8;
+        reader.kmers_left_for_current_prefix = reader.prefix_buff[0];
     }
-    let to_read_usize = to_read as usize;
-    if reader.prefix_buff.len() < to_read_usize + 1 {
-        reader.prefix_buff.resize(to_read_usize + 1, 0);
-    }
-    for i in 0..to_read_usize {
-        reader.prefix_buff[i] = reader.prefix_data.get(i).copied().unwrap_or(0);
-    }
-    reader.prefix_left_to_read -= to_read;
-    if to_read < reader.prefix_buff_size {
-        reader.prefix_buff[to_read_usize] = reader.header.total_kmers;
-    }
-    reader.kmers_left_for_current_prefix = reader.prefix_buff[0];
+    reader.prefix_buff[to_read] = reader.header.total_kmers;
+    Ok(())
 }
 
 #[doc = "Original function: CKMC1DbReader::reload_suf_buff (KMC/kmc_tools/kmc1_db_reader.h:417)"]
-pub fn ckmc1_db_reader_cbf37d2f_reload_suf_buff(reader: &mut ckmc1_db_reader_cbf37d2f) -> bool {
-    let record_size = reader.record_size as usize;
-    if record_size == 0 {
-        reader.suffix_buff_pos = 0;
-        return false;
+pub fn ckmc1_db_reader_cbf37d2f_reload_suf_buff(
+    reader: &mut ckmc1_db_reader_cbf37d2f,
+) -> Result<bool, String> {
+    reader.suffix_buff_pos = 0;
+    if reader.suff_buff_queue.data.is_empty() && !reader.suff_buff_queue.is_completed {
+        let error = || {
+            format!(
+                "Error: some error while reading {}\n",
+                reader.suffix_file_name
+            )
+        };
+        let mut file = reader
+            .suffix_file
+            .as_ref()
+            .ok_or_else(error)?
+            .lock()
+            .map_err(|_| error())?;
+        csuff_buff_reader_operator(
+            &mut reader.suff_buff_reader,
+            &mut *file,
+            &mut reader.suff_buff_queue,
+        )?;
     }
-    let already_loaded = reader.suffix_data_pos;
-    if already_loaded >= reader.suffix_data.len() {
-        reader.suffix_buff_pos = 0;
-        return false;
-    }
-    let to_read = reader
-        .suffix_buff_size
-        .min((reader.suffix_data.len() - already_loaded) as u64) as usize;
-    if reader.suffix_buff.len() < to_read + SUFFIX_BUFF_EXTRA_BYTES {
-        reader
-            .suffix_buff
-            .resize(to_read + SUFFIX_BUFF_EXTRA_BYTES, 0);
-    }
-    reader.suffix_buff[..to_read]
-        .copy_from_slice(&reader.suffix_data[already_loaded..already_loaded + to_read]);
-    reader.suffix_data_pos = reader.suffix_data_pos.saturating_add(to_read);
+    let Some(size) = csuff_buf_queue_pop(&mut reader.suff_buff_queue, &mut reader.suffix_buff)
+    else {
+        return Ok(false);
+    };
     reader.suffix_record_pos = 0;
-    reader.suffix_buff_pos = (to_read / record_size) as u64;
-    true
+    reader.suffix_buff_pos = size / u64::from(reader.record_size);
+    Ok(true)
 }
 
 #[doc = "Original function: CKMC1DbReader::fill_suffix (KMC/kmc_tools/kmc1_db_reader.h:522)"]
@@ -4064,7 +4644,9 @@ pub fn ckmc1_db_reader_cbf37d2f_fill_suffix(reader: &mut ckmc1_db_reader_cbf37d2
     };
 
     while !cbundle_data_full(&reader.suffix_bundle_insert) {
-        if reader.suffix_buff_pos == 0 && !ckmc1_db_reader_cbf37d2f_reload_suf_buff(reader) {
+        if reader.suffix_buff_pos == 0
+            && !matches!(ckmc1_db_reader_cbf37d2f_reload_suf_buff(reader), Ok(true))
+        {
             break;
         }
         if reader.suffix_buff_pos == 0 {
@@ -4075,31 +4657,24 @@ pub fn ckmc1_db_reader_cbf37d2f_fill_suffix(reader: &mut ckmc1_db_reader_cbf37d2
             break;
         }
 
-        let mut suffix = String::with_capacity(suffix_bytes * 4);
-        for base_idx in 0..(suffix_bytes * 4) {
-            let byte = reader.suffix_buff[local_record + base_idx / 4];
-            let two_bits = (byte >> (6 - 2 * (base_idx % 4))) & 3;
-            suffix.push(match two_bits {
-                0 => 'A',
-                1 => 'C',
-                2 => 'G',
-                _ => 'T',
-            });
-        }
-
-        let counter_start = local_record + suffix_bytes;
+        let mut counter_start = local_record + suffix_bytes;
         let mut counter = 0u32;
-        if little_endian {
-            for i in 0..counter_bytes {
-                counter |= (reader.suffix_buff[counter_start + i] as u32) << (8 * i);
-            }
-        } else {
-            for i in 0..counter_bytes {
-                counter = (counter << 8) | reader.suffix_buff[counter_start + i] as u32;
-            }
-        }
-        counter &= counter_mask;
-        cbundle_data_insert(&mut reader.suffix_bundle_insert, suffix, counter);
+        ccounter_builder::build_counter(
+            &mut counter,
+            &reader.suffix_buff,
+            &mut counter_start,
+            reader.counter_size,
+            counter_mask,
+            little_endian,
+        );
+        let item = cbundle_data_insert_slot(&mut reader.suffix_bundle_insert);
+        item.kmer.clear();
+        append_packed_bases(
+            &mut item.kmer,
+            &reader.suffix_buff[local_record..local_record + suffix_bytes],
+            0,
+        );
+        item.counter = counter;
         reader.suffix_record_pos = reader.suffix_record_pos.saturating_add(record_size);
         reader.suffix_buff_pos = reader.suffix_buff_pos.saturating_sub(1);
     }
@@ -4111,6 +4686,9 @@ pub fn ckmc1_db_reader_cbf37d2f_fill_bundle(reader: &mut ckmc1_db_reader_cbf37d2
     let cutoff_min = reader.desc.cutoff_min;
     let cutoff_max = reader.desc.cutoff_max;
     let cutoff_range = cutoff_max.wrapping_sub(cutoff_min as u64);
+    let prefix_len = reader.header.lut_prefix_len as usize;
+    let mut decoded_prefix = String::with_capacity(prefix_len);
+    let mut decoded_prefix_id = None;
 
     while !cbundle_data_full(&reader.bundle_data) && reader.total_kmers_left != 0 {
         while reader.kmers_left_for_current_prefix == 0 {
@@ -4121,8 +4699,11 @@ pub fn ckmc1_db_reader_cbf37d2f_fill_bundle(reader: &mut ckmc1_db_reader_cbf37d2
                 .copied()
                 .unwrap_or(reader.header.total_kmers);
             reader.prefix_buff_pos = reader.prefix_buff_pos.wrapping_add(1);
-            if reader.prefix_buff_pos >= reader.prefix_buff_size {
-                ckmc1_db_reader_cbf37d2f_reload_pref_buff(reader);
+            if reader.prefix_buff_pos >= reader.prefix_buff_size
+                && ckmc1_db_reader_cbf37d2f_reload_pref_buff(reader).is_err()
+            {
+                reader.total_kmers_left = 0;
+                return !cbundle_data_empty(&reader.bundle_data);
             }
             let next = reader
                 .prefix_buff
@@ -4138,15 +4719,17 @@ pub fn ckmc1_db_reader_cbf37d2f_fill_bundle(reader: &mut ckmc1_db_reader_cbf37d2
             {
                 break;
             }
-            reader.suffix_bundle_get = reader.suffix_bundle_insert.clone();
+            std::mem::swap(
+                &mut reader.suffix_bundle_get,
+                &mut reader.suffix_bundle_insert,
+            );
             cbundle_data_clear(&mut reader.suffix_bundle_insert);
         }
         if cbundle_data_empty(&reader.suffix_bundle_get) {
             break;
         }
 
-        let item =
-            reader.suffix_bundle_get.kmers_with_counters[reader.suffix_bundle_get.get_pos].clone();
+        let item = &reader.suffix_bundle_get.kmers_with_counters[reader.suffix_bundle_get.get_pos];
         reader.suffix_bundle_get.get_pos = reader.suffix_bundle_get.get_pos.wrapping_add(1);
         reader.kmers_left_for_current_prefix =
             reader.kmers_left_for_current_prefix.saturating_sub(1);
@@ -4154,57 +4737,197 @@ pub fn ckmc1_db_reader_cbf37d2f_fill_bundle(reader: &mut ckmc1_db_reader_cbf37d2
         reader.suffix_number = reader.suffix_number.wrapping_add(1);
 
         if item.counter.wrapping_sub(cutoff_min) as u64 <= cutoff_range {
-            let mut kmer = String::with_capacity(reader.header.kmer_len as usize);
-            for pos in 0..reader.header.lut_prefix_len {
-                let shift = 2 * (reader.header.lut_prefix_len - pos - 1);
-                let two_bits = ((reader.current_prefix >> shift) & 3) as u8;
-                kmer.push(match two_bits {
-                    0 => 'A',
-                    1 => 'C',
-                    2 => 'G',
-                    _ => 'T',
-                });
+            if decoded_prefix_id != Some(reader.current_prefix) {
+                let bytes = reader.current_prefix.to_be_bytes();
+                let prefix_bytes = prefix_len.div_ceil(4);
+                decoded_prefix.clear();
+                append_packed_bases(
+                    &mut decoded_prefix,
+                    &bytes[bytes.len() - prefix_bytes..],
+                    prefix_bytes * 4 - prefix_len,
+                );
+                decoded_prefix_id = Some(reader.current_prefix);
             }
-            kmer.push_str(&item.kmer);
-            cbundle_data_insert(&mut reader.bundle_data, kmer, item.counter);
+            let out = cbundle_data_insert_slot(&mut reader.bundle_data);
+            out.kmer.clear();
+            out.kmer.push_str(&decoded_prefix);
+            out.kmer.push_str(&item.kmer);
+            out.counter = item.counter;
         }
     }
     !cbundle_data_empty(&reader.bundle_data)
 }
 
+#[derive(Debug)]
+struct kmc1_output_file {
+    destination: PathBuf,
+    temporary: Option<PathBuf>,
+    file: Option<BufWriter<File>>,
+}
+
+impl kmc1_output_file {
+    fn create(destination: PathBuf) -> std::io::Result<Self> {
+        static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
+        // Keep the old database readable until a transform has consumed its input.
+        let destination = destination.canonicalize().unwrap_or(destination);
+        if destination.is_dir() {
+            return Err(std::io::ErrorKind::IsADirectory.into());
+        }
+        let parent = destination
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."));
+        loop {
+            let id = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
+            let temporary = parent.join(format!(".kmc-tools-{}-{id}", std::process::id()));
+            match File::options()
+                .write(true)
+                .create_new(true)
+                .open(&temporary)
+            {
+                Ok(file) => {
+                    return Ok(Self {
+                        destination,
+                        temporary: Some(temporary),
+                        file: Some(BufWriter::new(file)),
+                    })
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    fn close(&mut self) -> std::io::Result<()> {
+        self.flush()?;
+        self.file = None;
+        Ok(())
+    }
+
+    fn publish(&mut self) -> std::io::Result<()> {
+        let temporary = self
+            .temporary
+            .as_ref()
+            .ok_or(std::io::ErrorKind::NotFound)?;
+        std::fs::rename(temporary, &self.destination)?;
+        self.temporary = None;
+        Ok(())
+    }
+}
+
+impl Write for kmc1_output_file {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.file
+            .as_mut()
+            .ok_or(std::io::ErrorKind::BrokenPipe)?
+            .write(data)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file
+            .as_mut()
+            .ok_or(std::io::ErrorKind::BrokenPipe)?
+            .flush()
+    }
+}
+
+impl Drop for kmc1_output_file {
+    fn drop(&mut self) {
+        self.file = None;
+        if let Some(temporary) = self.temporary.take() {
+            let _ = std::fs::remove_file(temporary);
+        }
+    }
+}
+
 #[doc = "Original class: CKMC1SuffixFileWriter (KMC/kmc_tools/kmc1_db_writer.h:25)"]
-#[derive(Clone, Debug, Default)]
-pub struct ckmc1_suffix_file_writer {
-    pub written: Vec<u8>,
-    pub had_write_error: bool,
+#[derive(Debug)]
+pub struct ckmc1_suffix_file_writer<W: Write> {
+    pub output: W,
 }
 
 #[doc = "Original function: CKMC1SuffixFileWriter::CKMC1SuffixFileWriter (KMC/kmc_tools/kmc1_db_writer.h:29)"]
-pub fn ckmc1_suffix_file_writer_ckmc1_suffix_file_writer() -> ckmc1_suffix_file_writer {
-    ckmc1_suffix_file_writer {
-        written: Vec::new(),
-        had_write_error: false,
-    }
+pub fn ckmc1_suffix_file_writer_ckmc1_suffix_file_writer<W: Write>(
+    output: W,
+) -> ckmc1_suffix_file_writer<W> {
+    ckmc1_suffix_file_writer { output }
 }
 
 #[doc = "Original function: CKMC1SuffixFileWriter::operator() (KMC/kmc_tools/kmc1_db_writer.h:35)"]
 pub fn ckmc1_suffix_file_writer_operator(
-    writer: &mut ckmc1_suffix_file_writer,
+    writer: &mut ckmc1_suffix_file_writer<impl Write>,
     input_queue: &mut csuf_write_queue,
-) -> bool {
+) -> Result<(), String> {
     while let Some((buf, size)) = csuf_write_queue_pop(input_queue) {
-        let size = size as usize;
-        if size > buf.len() {
-            writer.had_write_error = true;
-            return false;
-        }
-        writer.written.extend_from_slice(&buf[..size]);
+        write_kmc1_suffix_part(writer, &buf, size)?;
     }
-    true
+    Ok(())
+}
+
+fn write_kmc1_suffix_part(
+    writer: &mut ckmc1_suffix_file_writer<impl Write>,
+    buf: &[u8],
+    size: u32,
+) -> Result<(), String> {
+    let data = buf
+        .get(..size as usize)
+        .ok_or("Error: invalid KMC1 suffix buffer size")?;
+    writer
+        .output
+        .write_all(data)
+        .map_err(|err| format!("Error while writing to kmc_suf file: {err}"))
+}
+
+#[derive(Debug)]
+struct kmc1_suffix_write_worker {
+    sender: Option<std::sync::mpsc::SyncSender<(Vec<u8>, u32)>>,
+    recycled: std::sync::mpsc::Receiver<Vec<u8>>,
+    thread: Option<std::thread::JoinHandle<Result<kmc1_output_file, String>>>,
+}
+
+impl kmc1_suffix_write_worker {
+    fn new(output: kmc1_output_file) -> Result<Self, String> {
+        let (sender, receiver) =
+            std::sync::mpsc::sync_channel::<(Vec<u8>, u32)>(SUFFIX_WRITE_QUEUE_CAPACITY as usize);
+        let (recycle, recycled) = std::sync::mpsc::sync_channel::<Vec<u8>>(2);
+        let thread = std::thread::Builder::new()
+            .name("kmc1-suffix-writer".to_owned())
+            .spawn(move || {
+                let mut writer = ckmc1_suffix_file_writer_ckmc1_suffix_file_writer(output);
+                while let Ok((mut buf, size)) = receiver.recv() {
+                    write_kmc1_suffix_part(&mut writer, &buf, size)?;
+                    buf.clear();
+                    let _ = recycle.try_send(buf);
+                }
+                Ok(writer.output)
+            })
+            .map_err(|err| format!("Error starting KMC1 suffix writer: {err}"))?;
+        Ok(Self {
+            sender: Some(sender),
+            recycled,
+            thread: Some(thread),
+        })
+    }
+
+    fn finish(&mut self) -> Result<kmc1_output_file, String> {
+        self.sender.take();
+        self.thread
+            .take()
+            .ok_or("KMC1 suffix writer is closed")?
+            .join()
+            .map_err(|_| "KMC1 suffix writer failed".to_owned())?
+    }
+}
+
+impl Drop for kmc1_suffix_write_worker {
+    fn drop(&mut self) {
+        if self.thread.is_some() {
+            let _ = self.finish();
+        }
+    }
 }
 
 #[doc = "Original class: CKMC1DbWriter (KMC/kmc_tools/kmc1_db_writer.h:55)"]
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct ckmc1_db_writer {
     pub header: ckmer_file_header,
     pub output_desc: coutput_desc,
@@ -4217,8 +4940,12 @@ pub struct ckmc1_db_writer {
     pub suffix_rec_bytes: u32,
     pub suf_pos: u32,
     pub pre_pos: u32,
+    pub pre_buff_size: u32,
+    pub suf_buff_size: u32,
     pub suf_buf_queue: csuf_write_queue,
     pub started: bool,
+    prefix_out: Option<kmc1_output_file>,
+    suffix_writer: Option<kmc1_suffix_write_worker>,
 }
 
 #[doc = "Original function: CKMC1DbWriter::CKMC1DbWriter (KMC/kmc_tools/kmc1_db_writer.h:91)"]
@@ -4226,37 +4953,19 @@ pub fn ckmc1_db_writer_ckmc1_db_writer(
     output_desc: &coutput_desc,
     header: &ckmer_file_header,
 ) -> ckmc1_db_writer {
+    let max_value = if output_desc.counter_value != 0 {
+        output_desc.counter_value
+    } else {
+        u64::from(output_desc.counter_max).min(output_desc.cutoff_max)
+    };
+    let counter_size = (u64::BITS - max_value.leading_zeros())
+        .div_ceil(8)
+        .clamp(1, 4);
     let mut writer = ckmc1_db_writer {
         header: header.clone(),
         output_desc: output_desc.clone(),
         lut_prefix_len: header.lut_prefix_len,
-        counter_size: if output_desc.counter_value != 0 {
-            if output_desc.counter_value <= u8::MAX as u64 {
-                1
-            } else if output_desc.counter_value <= u16::MAX as u64 {
-                2
-            } else {
-                4
-            }
-        } else {
-            let counter_max_bytes = if output_desc.counter_max <= u8::MAX as u32 {
-                1
-            } else if output_desc.counter_max <= u16::MAX as u32 {
-                2
-            } else {
-                4
-            };
-            let cutoff_max_bytes = if output_desc.cutoff_max <= u8::MAX as u64 {
-                1
-            } else if output_desc.cutoff_max <= u16::MAX as u64 {
-                2
-            } else if output_desc.cutoff_max <= u32::MAX as u64 {
-                4
-            } else {
-                8
-            };
-            counter_max_bytes.min(cutoff_max_bytes)
-        },
+        counter_size,
         ..ckmc1_db_writer::default()
     };
     if writer.lut_prefix_len == 0 {
@@ -4264,7 +4973,8 @@ pub fn ckmc1_db_writer_ckmc1_db_writer(
     }
     writer.suffix_rec_bytes = ((header.kmer_len.wrapping_sub(writer.lut_prefix_len)) / 4)
         .wrapping_add(writer.counter_size);
-    csuf_write_queue_init(&mut writer.suf_buf_queue, 0, 2);
+    writer.pre_buff_size = KMC1_DB_WRITER_PREFIX_BUFF_BYTES / 8;
+    writer.suf_buff_size = KMC1_DB_WRITER_SUFFIX_BUFF_BYTES / writer.suffix_rec_bytes.max(1);
     writer
 }
 
@@ -4272,12 +4982,13 @@ pub fn ckmc1_db_writer_ckmc1_db_writer(
 pub fn ckmc1_db_writer_process(
     writer: &mut ckmc1_db_writer,
     bundle: &mut cbundle_27145af4,
+    progress: &mut cpercent_progress,
 ) -> Result<bool, String> {
-    ckmc1_db_writer_multi_optput_init(writer);
-    while !cbundle_empty(bundle) {
-        let kmer = cbundle_top_kmer(bundle).unwrap_or_default().to_string();
+    ckmc1_db_writer_multi_optput_init(writer)?;
+    while !cbundle_finished(bundle, progress) {
+        let kmer = cbundle_top_kmer(bundle).unwrap_or_default();
         let counter = cbundle_top_counter(bundle).unwrap_or_default();
-        ckmc1_db_writer_add_kmer(writer, &kmer, counter);
+        ckmc1_db_writer_add_kmer(writer, kmer, counter)?;
         cbundle_pop(bundle);
     }
     ckmc1_db_writer_multi_optput_finish(writer)?;
@@ -4285,44 +4996,61 @@ pub fn ckmc1_db_writer_process(
 }
 
 #[doc = "Original function: CKMC1DbWriter::MultiOptputInit (KMC/kmc_tools/kmc1_db_writer.h:190)"]
-pub fn ckmc1_db_writer_multi_optput_init(writer: &mut ckmc1_db_writer) {
+pub fn ckmc1_db_writer_multi_optput_init(writer: &mut ckmc1_db_writer) -> Result<(), String> {
+    let output_prefix = &writer.output_desc.file_src;
+    let prefix_file = format!("{output_prefix}.kmc_pre");
+    let suffix_file = format!("{output_prefix}.kmc_suf");
+    let mut prefix = kmc1_output_file::create(PathBuf::from(&prefix_file))
+        .map_err(|err| format!("Error: cannot open file : {prefix_file}: {err}"))?;
+    let mut suffix = kmc1_output_file::create(PathBuf::from(&suffix_file))
+        .map_err(|err| format!("Error: cannot open file : {suffix_file}: {err}"))?;
+    ckmc1_db_writer_start_writing(&mut prefix, &mut suffix)?;
+    writer.suffix_writer = Some(kmc1_suffix_write_worker::new(suffix)?);
+    writer.prefix_out = Some(prefix);
     writer.pre_buff.clear();
     writer.pre_buff.push(0);
     writer.suf_buff.clear();
-    writer.suf_buff.extend_from_slice(b"KMCS");
     writer.current_prefix = 0;
     writer.added_kmers = 0;
     writer.suf_pos = 0;
     writer.pre_pos = 1;
+    csuf_write_queue_init(
+        &mut writer.suf_buf_queue,
+        writer.suf_buff_size * writer.suffix_rec_bytes,
+        SUFFIX_WRITE_QUEUE_CAPACITY,
+    );
     writer.started = true;
+    Ok(())
 }
 
 #[doc = "Original function: CKMC1DbWriter::MultiOptputAddResultPart (KMC/kmc_tools/kmc1_db_writer.h:212)"]
 pub fn ckmc1_db_writer_multi_optput_add_result_part_output_bundle(
     writer: &mut ckmc1_db_writer,
     bundle: &mut coutput_bundle,
-) {
+) -> Result<(), String> {
     while !cbundle_data_empty(&bundle.bundle.data) {
-        let kmer = cbundle_data_top_kmer(&bundle.bundle.data)
-            .unwrap_or_default()
-            .to_string();
+        let kmer = cbundle_data_top_kmer(&bundle.bundle.data).unwrap_or_default();
         let counter = cbundle_data_top_counter(&bundle.bundle.data).unwrap_or_default();
-        ckmc1_db_writer_add_kmer(writer, &kmer, counter);
+        ckmc1_db_writer_add_kmer(writer, kmer, counter)?;
         cbundle_data_pop(&mut bundle.bundle.data);
     }
+    cbundle_data_clear(&mut bundle.bundle.data);
+    Ok(())
 }
 
 #[doc = "Original function: CKMC1DbWriter::MultiOptputAddResultPart (KMC/kmc_tools/kmc1_db_writer.h:217)"]
 pub fn ckmc1_db_writer_multi_optput_add_result_part_bundle(
     writer: &mut ckmc1_db_writer,
     bundle: &mut cbundle_27145af4,
-) {
+) -> Result<(), String> {
     while !cbundle_empty(bundle) {
-        let kmer = cbundle_top_kmer(bundle).unwrap_or_default().to_string();
+        let kmer = cbundle_top_kmer(bundle).unwrap_or_default();
         let counter = cbundle_top_counter(bundle).unwrap_or_default();
-        ckmc1_db_writer_add_kmer(writer, &kmer, counter);
+        ckmc1_db_writer_add_kmer(writer, kmer, counter)?;
         cbundle_pop(bundle);
     }
+    cbundle_data_clear(&mut bundle.data);
+    Ok(())
 }
 
 #[doc = "Original function: CKMC1DbWriter::MultiOptputFinish (KMC/kmc_tools/kmc1_db_writer.h:222)"]
@@ -4339,79 +5067,101 @@ pub fn ckmc1_db_writer_write_header_part<T: Into<u64> + Copy>(data: T, out: &mut
 }
 
 #[doc = "Original function: CKMC1DbWriter::start_writing (KMC/kmc_tools/kmc1_db_writer.h:279)"]
-pub fn ckmc1_db_writer_start_writing(prefix_out: &mut Vec<u8>, suffix_out: &mut Vec<u8>) -> bool {
-    prefix_out.extend_from_slice(b"KMCP");
-    suffix_out.extend_from_slice(b"KMCS");
-    true
+pub fn ckmc1_db_writer_start_writing(
+    prefix_out: &mut impl Write,
+    suffix_out: &mut impl Write,
+) -> Result<(), String> {
+    prefix_out
+        .write_all(b"KMCP")
+        .map_err(|err| format!("Error while writing starting KMCP marker: {err}"))?;
+    suffix_out
+        .write_all(b"KMCS")
+        .map_err(|err| format!("Error while writing starting KMCS marker: {err}"))
 }
 
 #[doc = "Original function: CKMC1DbWriter::finish_writing (KMC/kmc_tools/kmc1_db_writer.h:298)"]
 pub fn ckmc1_db_writer_finish_writing(writer: &mut ckmc1_db_writer) -> Result<(), String> {
-    if !writer.started && writer.pre_buff.is_empty() && writer.suf_buff.is_empty() {
-        writer.pre_buff.push(0);
-        writer.suf_buff.extend_from_slice(b"KMCS");
-        writer.pre_pos = 1;
+    if !writer.started {
+        ckmc1_db_writer_multi_optput_init(writer)?;
     }
     let kmer_len = writer.header.kmer_len;
     let lut_prefix_len = writer.lut_prefix_len.min(kmer_len);
     let max_prefix = 1u32.wrapping_shl(lut_prefix_len.wrapping_mul(2));
+    let prefix = writer
+        .prefix_out
+        .as_mut()
+        .ok_or("KMC1 prefix writer is closed")?;
     while writer.current_prefix < max_prefix.wrapping_sub(1) {
         writer.pre_buff.push(writer.added_kmers);
-        writer.current_prefix = writer.current_prefix.wrapping_add(1);
+        writer.pre_pos += 1;
+        writer.current_prefix += 1;
+        if writer.pre_pos == writer.pre_buff_size {
+            ckmc1_db_writer_store_pre_buf(&mut writer.pre_buff, &mut writer.pre_pos, prefix)?;
+        }
     }
+    ckmc1_db_writer_store_pre_buf(&mut writer.pre_buff, &mut writer.pre_pos, prefix)?;
     let max_count = writer.output_desc.cutoff_max;
     let min_count = writer.output_desc.cutoff_min;
-    let mut suf = writer.suf_buff.clone();
-    suf.extend_from_slice(b"KMCS");
-    let mut pre = Vec::new();
-    pre.extend_from_slice(b"KMCP");
-    for value in &writer.pre_buff {
-        pre.extend_from_slice(&value.to_le_bytes());
-    }
     let mut header_bytes = Vec::new();
-    header_bytes.extend_from_slice(&kmer_len.to_le_bytes());
-    header_bytes.extend_from_slice(&writer.header.mode.to_le_bytes());
-    header_bytes.extend_from_slice(&writer.counter_size.to_le_bytes());
-    header_bytes.extend_from_slice(&lut_prefix_len.to_le_bytes());
-    header_bytes.extend_from_slice(&min_count.to_le_bytes());
-    header_bytes.extend_from_slice(&(max_count as u32).to_le_bytes());
-    header_bytes.extend_from_slice(&writer.added_kmers.to_le_bytes());
-    header_bytes.push(if writer.header.both_strands { 0 } else { 1 });
-    header_bytes.extend_from_slice(&[0, 0, 0]);
-    header_bytes.extend_from_slice(&((max_count >> 32) as u32).to_le_bytes());
-    header_bytes.extend_from_slice(&[0; 20]);
-    header_bytes.extend_from_slice(&0u32.to_le_bytes());
-    header_bytes.extend_from_slice(&64u32.to_le_bytes());
-    pre.extend_from_slice(&header_bytes);
-    pre.extend_from_slice(b"KMCP");
-    std::fs::write(format!("{}.kmc_pre", writer.output_desc.file_src), pre)
-        .map_err(|e| e.to_string())?;
-    std::fs::write(format!("{}.kmc_suf", writer.output_desc.file_src), suf)
-        .map_err(|e| e.to_string())?;
+    ckmc1_db_writer_write_header_part(kmer_len, &mut header_bytes);
+    ckmc1_db_writer_write_header_part(writer.header.mode, &mut header_bytes);
+    ckmc1_db_writer_write_header_part(writer.counter_size, &mut header_bytes);
+    ckmc1_db_writer_write_header_part(lut_prefix_len, &mut header_bytes);
+    ckmc1_db_writer_write_header_part(min_count, &mut header_bytes);
+    ckmc1_db_writer_write_header_part(max_count as u32, &mut header_bytes);
+    ckmc1_db_writer_write_header_part(writer.added_kmers, &mut header_bytes);
+    header_bytes.push(u8::from(!writer.header.both_strands));
+    header_bytes.extend_from_slice(&[0; 3]);
+    ckmc1_db_writer_write_header_part((max_count >> 32) as u32, &mut header_bytes);
+    header_bytes.extend_from_slice(&[0; 24]);
+    ckmc1_db_writer_write_header_part(64u32, &mut header_bytes);
+    header_bytes.extend_from_slice(b"KMCP");
+    prefix
+        .write_all(&header_bytes)
+        .map_err(|err| err.to_string())?;
+    prefix.close().map_err(|err| err.to_string())?;
+
+    ckmc1_db_writer_send_suf_buf_to_queue(writer)?;
+    csuf_write_queue_mark_completed(&mut writer.suf_buf_queue);
+    let mut suffix = writer
+        .suffix_writer
+        .as_mut()
+        .ok_or("KMC1 suffix writer is closed")?
+        .finish()?;
+    suffix.write_all(b"KMCS").map_err(|err| err.to_string())?;
+    suffix.close().map_err(|err| err.to_string())?;
+
+    // Publish the header after the suffix and leave both files closed.
+    suffix.publish().map_err(|err| err.to_string())?;
+    writer
+        .prefix_out
+        .as_mut()
+        .ok_or("KMC1 prefix writer is closed")?
+        .publish()
+        .map_err(|err| err.to_string())?;
+    writer.prefix_out = None;
+    writer.suffix_writer = None;
     writer.started = false;
     Ok(())
 }
 
 #[doc = "Original function: CKMC1DbWriter::add_kmer (KMC/kmc_tools/kmc1_db_writer.h:343)"]
-pub fn ckmc1_db_writer_add_kmer(writer: &mut ckmc1_db_writer, kmer: &str, mut counter: u32) {
+pub fn ckmc1_db_writer_add_kmer(
+    writer: &mut ckmc1_db_writer,
+    kmer: &str,
+    mut counter: u32,
+) -> Result<(), String> {
     if writer.output_desc.counter_value != 0 {
         counter = writer.output_desc.counter_value as u32;
     } else {
         if counter < writer.output_desc.cutoff_min
             || u64::from(counter) > writer.output_desc.cutoff_max
         {
-            return;
+            return Ok(());
         }
         if counter > writer.output_desc.counter_max {
             counter = writer.output_desc.counter_max;
         }
-    }
-    if writer.suf_buff.is_empty() {
-        writer.suf_buff.extend_from_slice(b"KMCS");
-    }
-    if writer.pre_buff.is_empty() {
-        writer.pre_buff.push(0);
-        writer.pre_pos = 1;
     }
     let mut kmer_prefix = 0u32;
     for base in kmer.bytes().take(writer.lut_prefix_len as usize) {
@@ -4427,7 +5177,14 @@ pub fn ckmc1_db_writer_add_kmer(writer: &mut ckmc1_db_writer, kmer: &str, mut co
     while writer.current_prefix < kmer_prefix {
         writer.pre_buff.push(writer.added_kmers);
         writer.current_prefix = writer.current_prefix.wrapping_add(1);
-        writer.pre_pos = writer.pre_buff.len() as u32;
+        writer.pre_pos += 1;
+        if writer.pre_pos == writer.pre_buff_size {
+            let prefix = writer
+                .prefix_out
+                .as_mut()
+                .ok_or("KMC1 prefix writer is closed")?;
+            ckmc1_db_writer_store_pre_buf(&mut writer.pre_buff, &mut writer.pre_pos, prefix)?;
+        }
     }
     let suffix = &kmer.as_bytes()[writer.lut_prefix_len.min(kmer.len() as u32) as usize..];
     for chunk in suffix.chunks(4) {
@@ -4448,25 +5205,58 @@ pub fn ckmc1_db_writer_add_kmer(writer: &mut ckmc1_db_writer, kmer: &str, mut co
         writer.suf_buff.push(((counter >> (8 * b)) & 0xff) as u8);
     }
     writer.suf_pos = writer.suf_pos.wrapping_add(1);
+    if writer.suf_pos == writer.suf_buff_size {
+        ckmc1_db_writer_send_suf_buf_to_queue(writer)?;
+    }
     writer.added_kmers = writer.added_kmers.wrapping_add(1);
+    Ok(())
 }
 
 #[doc = "Original function: CKMC1DbWriter::store_pre_buf (KMC/kmc_tools/kmc1_db_writer.h:373)"]
-pub fn ckmc1_db_writer_store_pre_buf(writer: &mut ckmc1_db_writer, prefix_out: &mut Vec<u8>) {
-    for entry in writer.pre_buff.iter().take(writer.pre_pos as usize) {
-        prefix_out.extend_from_slice(&entry.to_le_bytes());
+pub fn ckmc1_db_writer_store_pre_buf(
+    pre_buff: &mut Vec<u64>,
+    pre_pos: &mut u32,
+    prefix_out: &mut impl Write,
+) -> Result<(), String> {
+    for entry in pre_buff.iter().take(*pre_pos as usize) {
+        prefix_out
+            .write_all(&entry.to_le_bytes())
+            .map_err(|err| format!("Error while writing to kmc_pre file: {err}"))?;
     }
-    writer.pre_pos = 0;
+    pre_buff.clear();
+    *pre_pos = 0;
+    Ok(())
 }
 
 #[doc = "Original function: CKMC1DbWriter::send_suf_buf_to_queue (KMC/kmc_tools/kmc1_db_writer.h:385)"]
-pub fn ckmc1_db_writer_send_suf_buf_to_queue(writer: &mut ckmc1_db_writer) -> bool {
+pub fn ckmc1_db_writer_send_suf_buf_to_queue(writer: &mut ckmc1_db_writer) -> Result<(), String> {
+    if writer.suf_pos == 0 {
+        return Ok(());
+    }
     let size = writer.suffix_rec_bytes.wrapping_mul(writer.suf_pos);
-    let mut buf = std::mem::take(&mut writer.suf_buff);
-    let pushed = csuf_write_queue_push(&mut writer.suf_buf_queue, &mut buf, size);
-    writer.suf_buff = buf;
+    if let Some(worker) = writer.suffix_writer.as_mut() {
+        let next = worker
+            .recycled
+            .try_recv()
+            .unwrap_or_else(|_| Vec::with_capacity(writer.suf_buf_queue.buf_size as usize));
+        let buffer = std::mem::replace(&mut writer.suf_buff, next);
+        let sent = worker
+            .sender
+            .as_ref()
+            .ok_or("KMC1 suffix writer is closed")?
+            .send((buffer, size));
+        if sent.is_err() {
+            worker.finish()?;
+            return Err("Error while queuing KMC1 suffixes".to_owned());
+        }
+        writer.suf_pos = 0;
+        return Ok(());
+    }
+    if !csuf_write_queue_push(&mut writer.suf_buf_queue, &mut writer.suf_buff, size) {
+        return Err("Error while queuing KMC1 suffixes".to_string());
+    }
     writer.suf_pos = 0;
-    pushed
+    Ok(())
 }
 
 #[doc = "Original function: CKMC1DbWriter::calc_lut_prefix_len (KMC/kmc_tools/kmc1_db_writer.h:392)"]
@@ -4547,16 +5337,15 @@ pub fn cbin_buf_provider_init(provider: &mut cbin_buf_provider, bins: &mut [cbin
     provider.to_read.clear();
     provider.forced_to_finish = false;
     provider.rec_size = bins.first().map(cbin_a5ba23e0_get_record_size).unwrap_or(1);
-    provider.max_bin_bytes = (1 << 20) / provider.rec_size.max(1) * provider.rec_size.max(1);
+    provider.max_bin_bytes =
+        KMC2_BIN_BUFFER_BYTES / provider.rec_size.max(1) * provider.rec_size.max(1);
     provider.bins_left_to_read = bins.len() as u32;
 
     for bin in bins.iter_mut() {
         let start = cbin_a5ba23e0_get_kmer_number_start(bin);
         let end = cbin_a5ba23e0_get_kmer_number_end(bin);
-        let mem = ((end
-            .wrapping_sub(start)
-            .wrapping_mul(u64::from(provider.rec_size))) as u32)
-            .min(provider.max_bin_bytes);
+        let max_records = u64::from(provider.max_bin_bytes / provider.rec_size.max(1));
+        let mem = end.wrapping_sub(start).min(max_records) as u32 * provider.rec_size;
         provider.internal_bufs.push(cbin_buff {
             buf: vec![0; mem as usize],
             size: mem,
@@ -4647,37 +5436,48 @@ pub fn cbin_buf_provider_force_to_finish(provider: &mut cbin_buf_provider) {
 #[doc = "Original class: CSufBinReader (KMC/kmc_tools/kmc2_db_reader.h:167)"]
 #[derive(Clone, Debug, Default)]
 pub struct csuf_bin_reader {
-    pub suffix_data: Vec<u8>,
-    pub reads: Vec<(u32, u64, u32)>,
+    pub file: Option<Arc<Mutex<File>>>,
+}
+
+// The caller services buffer-provider requests synchronously in the Rust port.
+#[derive(Clone, Debug, Default)]
+pub struct cbin_data_source {
+    pub buf_provider: cbin_buf_provider,
+    pub suf_reader: csuf_bin_reader,
 }
 
 #[doc = "Original function: CSufBinReader::CSufBinReader (KMC/kmc_tools/kmc2_db_reader.h:172)"]
-pub fn csuf_bin_reader_csuf_bin_reader(suffix_data: Vec<u8>) -> csuf_bin_reader {
+pub fn csuf_bin_reader_csuf_bin_reader(file: File) -> csuf_bin_reader {
     csuf_bin_reader {
-        suffix_data,
-        reads: Vec::new(),
+        file: Some(Arc::new(Mutex::new(file))),
     }
 }
 
-#[doc = "Original function: CSufBinReader::operator() (KMC/kmc_tools/kmc2_db_reader.h:179)"]
+#[doc = "Original function: CSufBinReader::operator() (KMC/kmc_tools/kmc2_db_reader.h:178)"]
 pub fn csuf_bin_reader_operator(
     reader: &mut csuf_bin_reader,
     provider: &mut cbin_buf_provider,
 ) -> bool {
+    if provider.to_read.is_empty() {
+        return true;
+    }
+    let Some(file) = &reader.file else {
+        return false;
+    };
+    let Ok(mut file) = file.lock() else {
+        return false;
+    };
     while let Some((bin_id, file_pos, size)) = cbin_buf_provider_get_next_to_read(provider) {
-        let start = file_pos as usize;
-        let end = start + size as usize;
-        if end > reader.suffix_data.len() {
+        let Some(internal) = provider.internal_bufs.get_mut(bin_id as usize) else {
+            return false;
+        };
+        internal.buf.resize(size as usize, 0);
+        if file.seek(SeekFrom::Start(file_pos)).is_err()
+            || file.read_exact(&mut internal.buf).is_err()
+        {
             return false;
         }
-        if let Some(internal) = provider.internal_bufs.get_mut(bin_id as usize) {
-            internal.buf.clear();
-            internal
-                .buf
-                .extend_from_slice(&reader.suffix_data[start..end]);
-            internal.size = size;
-        }
-        reader.reads.push((bin_id, file_pos, size));
+        internal.size = size;
         cbin_buf_provider_notify_bin_filled(provider, bin_id);
     }
     true
@@ -4728,10 +5528,18 @@ pub fn cbin_a5ba23e0_cbin(bin_id: u32, lut: &[u64], record_size: u32) -> cbin_a5
 }
 
 #[doc = "Original function: CBin::NextKmer (KMC/kmc_tools/kmc2_db_reader.h:586)"]
-pub fn cbin_a5ba23e0_next_kmer(bin: &mut cbin_a5ba23e0) -> Option<(String, u32)> {
+pub fn cbin_a5ba23e0_next_kmer<const WORDS: usize>(
+    bin: &mut cbin_a5ba23e0,
+    mut source: Option<&mut cbin_data_source>,
+) -> Option<(ckmer<WORDS>, u32)> {
     while bin.kmers_left != 0 {
         if bin.pos >= bin.bin_buff.size {
-            return None;
+            let source = source.as_deref_mut()?;
+            if !csuf_bin_reader_operator(&mut source.suf_reader, &mut source.buf_provider)
+                || !cbin_a5ba23e0_reload_suf_buf(bin, &mut source.buf_provider)
+            {
+                return None;
+            }
         }
         while bin.kmers_left_for_current_prefix == 0 {
             bin.prefix_pos = bin.prefix_pos.wrapping_add(1);
@@ -4754,27 +5562,6 @@ pub fn cbin_a5ba23e0_next_kmer(bin: &mut cbin_a5ba23e0) -> Option<(String, u32)>
         if record_size == 0 || record_pos + record_size > bin.bin_buff.buf.len() {
             return None;
         }
-        let mut kmer = String::with_capacity(bin.lut_prefix_len as usize + suffix_bytes * 4);
-        for pos in 0..bin.lut_prefix_len {
-            let shift = 2 * (bin.lut_prefix_len - pos - 1);
-            let two_bits = ((bin.prefix_pos >> shift) & 3) as u8;
-            kmer.push(match two_bits {
-                0 => 'A',
-                1 => 'C',
-                2 => 'G',
-                _ => 'T',
-            });
-        }
-        for base_idx in 0..(suffix_bytes * 4) {
-            let byte = bin.bin_buff.buf[record_pos + base_idx / 4];
-            let two_bits = (byte >> (6 - 2 * (base_idx % 4))) & 3;
-            kmer.push(match two_bits {
-                0 => 'A',
-                1 => 'C',
-                2 => 'G',
-                _ => 'T',
-            });
-        }
         let mut counter = 1u32;
         if counter_bytes != 0 {
             counter = 0;
@@ -4789,7 +5576,11 @@ pub fn cbin_a5ba23e0_next_kmer(bin: &mut cbin_a5ba23e0) -> Option<(String, u32)>
         bin.kmers_left_for_current_prefix = bin.kmers_left_for_current_prefix.wrapping_sub(1);
         if bin.counter_size == 0 || counter.wrapping_sub(bin.cutoff_min) as u64 <= bin.cutoff_range
         {
-            return Some((kmer, counter));
+            let suffix = &bin.bin_buff.buf[record_pos..record_pos + suffix_bytes];
+            return Some((
+                ckmer::from_prefix_and_suffix(bin.prefix_pos, bin.lut_prefix_len, suffix),
+                counter,
+            ));
         }
     }
     None
@@ -4835,41 +5626,76 @@ pub fn cbin_a5ba23e0_reload_suf_buf(
 
 #[doc = "Original class: CKmerPQ (KMC/kmc_tools/kmc2_db_reader.h:340)"]
 #[derive(Clone, Debug, Default)]
-pub struct ckmer_pq_154a011b {
-    pub elems: Vec<(String, u32)>,
+pub struct ckmer_pq_154a011b<const WORDS: usize = 8> {
+    pub elems: BinaryHeap<Reverse<(ckmer<WORDS>, usize, u32)>>,
+    bundle: cbundle_data,
 }
 
 #[doc = "Original function: CKmerPQ::CKmerPQ (KMC/kmc_tools/kmc2_db_reader.h:640)"]
-pub fn ckmer_pq_154a011b_ckmer_pq(_no_of_bins: u32) -> ckmer_pq_154a011b {
-    ckmer_pq_154a011b { elems: Vec::new() }
+pub fn ckmer_pq_154a011b_ckmer_pq<const WORDS: usize>(no_of_bins: u32) -> ckmer_pq_154a011b<WORDS> {
+    ckmer_pq_154a011b {
+        elems: BinaryHeap::with_capacity(no_of_bins as usize),
+        bundle: cbundle_data::default(),
+    }
 }
 
 #[doc = "Original function: CKmerPQ::reset (KMC/kmc_tools/kmc2_db_reader.h:656)"]
-pub fn ckmer_pq_154a011b_reset(pq: &mut ckmer_pq_154a011b) {
+pub fn ckmer_pq_154a011b_reset<const WORDS: usize>(pq: &mut ckmer_pq_154a011b<WORDS>) {
     pq.elems.clear();
 }
 
 #[doc = "Original function: CKmerPQ::init_add (KMC/kmc_tools/kmc2_db_reader.h:767)"]
-pub fn ckmer_pq_154a011b_init_add(pq: &mut ckmer_pq_154a011b, bin: &mut cbin_a5ba23e0) {
-    if let Some(item) = cbin_a5ba23e0_next_kmer(bin) {
-        pq.elems.push(item);
-        pq.elems.sort_by(|a, b| a.0.cmp(&b.0));
+pub fn ckmer_pq_154a011b_init_add<const WORDS: usize>(
+    pq: &mut ckmer_pq_154a011b<WORDS>,
+    index: usize,
+    bin: &mut cbin_a5ba23e0,
+    source: Option<&mut cbin_data_source>,
+) {
+    if let Some((kmer, counter)) = cbin_a5ba23e0_next_kmer(bin, source) {
+        pq.elems.push(Reverse((kmer, index, counter)));
     }
 }
 
 #[doc = "Original function: CKmerPQ::Process (KMC/kmc_tools/kmc2_db_reader.h:662)"]
-pub fn ckmer_pq_154a011b_process(pq: &mut ckmer_pq_154a011b, output_queue: &mut ccircular_queue) {
-    let mut bundle = cbundle_data_cbundle_data(256);
-    for (kmer, counter) in pq.elems.drain(..) {
-        cbundle_data_insert(&mut bundle, kmer, counter);
-        if cbundle_data_full(&bundle) {
-            let _ = ccircular_queue_push(output_queue, &mut bundle);
+pub fn ckmer_pq_154a011b_process<const WORDS: usize>(
+    pq: &mut ckmer_pq_154a011b<WORDS>,
+    bins: &mut [cbin_a5ba23e0],
+    output_queue: &mut ccircular_queue,
+    mut source: Option<&mut cbin_data_source>,
+) {
+    if output_queue.forced_to_finish || output_queue.buff.is_empty() {
+        return;
+    }
+    let capacity = output_queue.buff[output_queue.end].size.max(1) as u32;
+    let bundle = &mut pq.bundle;
+    if bundle.size == 0 {
+        *bundle = cbundle_data_cbundle_data(capacity);
+    }
+    while !output_queue.full && !pq.elems.is_empty() {
+        while !cbundle_data_full(bundle) {
+            let Some(mut top) = pq.elems.peek_mut() else {
+                break;
+            };
+            let Reverse((kmer, index, counter)) = *top;
+            let bin = &mut bins[index];
+            let len = (bin.lut_prefix_len + bin.suffix_bytes * 4) as usize;
+            let item = cbundle_data_insert_slot(bundle);
+            kmer.decode(len, &mut item.kmer);
+            item.counter = counter;
+            if let Some((next, counter)) = cbin_a5ba23e0_next_kmer(bin, source.as_deref_mut()) {
+                *top = Reverse((next, index, counter));
+            } else {
+                std::collections::binary_heap::PeekMut::pop(top);
+            }
+        }
+        ccircular_queue_push(output_queue, bundle);
+        if bundle.size == 0 {
+            *bundle = cbundle_data_cbundle_data(capacity);
         }
     }
-    if !cbundle_data_empty(&bundle) {
-        let _ = ccircular_queue_push(output_queue, &mut bundle);
+    if pq.elems.is_empty() {
+        ccircular_queue_mark_completed(output_queue);
     }
-    ccircular_queue_mark_completed(output_queue);
 }
 
 #[doc = "Original class: CMergerParent (KMC/kmc_tools/kmc2_db_reader.h:361)"]
@@ -4888,19 +5714,25 @@ pub fn cmerger_parent_2a3a2c06_cmerger_parent(
     output_queue: ccircular_queue,
     n_subthreads: u32,
 ) -> cmerger_parent_2a3a2c06 {
-    let input_bundles = vec![cbundle_data_cbundle_data(256); input_queues.len()];
+    let input_bundles = vec![cbundle_data::default(); input_queues.len()];
+    let output_size = output_queue
+        .buff
+        .first()
+        .map_or(BUNDLE_CAPACITY, |b| b.size as u32);
     cmerger_parent_2a3a2c06 {
         input_queues,
         output_queue,
         input_bundles,
-        output_bundle: cbundle_data_cbundle_data(256),
+        output_bundle: cbundle_data_cbundle_data(output_size.max(1)),
         n_subthreads,
     }
 }
 
 #[doc = "Original function: CMergerParent::operator() (KMC/kmc_tools/kmc2_db_reader.h:807)"]
 pub fn cmerger_parent_2a3a2c06_operator(parent: &mut cmerger_parent_2a3a2c06) {
-    if parent.input_queues.len() == 2 {
+    if parent.n_subthreads > 1 {
+        cmerger_parent_2a3a2c06_process_with_subthreads(parent);
+    } else if parent.input_queues.len() == 2 {
         cmerger_parent_2a3a2c06_process2_inputs(parent);
     } else {
         cmerger_parent_2a3a2c06_process_more_inputs(parent);
@@ -4909,42 +5741,194 @@ pub fn cmerger_parent_2a3a2c06_operator(parent: &mut cmerger_parent_2a3a2c06) {
 
 #[doc = "Original function: CMergerParent::Process2Inputs (KMC/kmc_tools/kmc2_db_reader.h:923)"]
 pub fn cmerger_parent_2a3a2c06_process2_inputs(parent: &mut cmerger_parent_2a3a2c06) {
-    cmerger_parent_2a3a2c06_process_more_inputs(parent);
+    cmerger_parent_process(parent, |inputs| {
+        match (merger_input_top(&inputs[0]), merger_input_top(&inputs[1])) {
+            (Some(lhs), Some(rhs)) => Some(usize::from(lhs > rhs)),
+            (Some(_), None) => Some(0),
+            (None, Some(_)) => Some(1),
+            (None, None) => None,
+        }
+    });
 }
 
 #[doc = "Original function: CMergerParent::ProcessMoreInputs (KMC/kmc_tools/kmc2_db_reader.h:1090)"]
 pub fn cmerger_parent_2a3a2c06_process_more_inputs(parent: &mut cmerger_parent_2a3a2c06) {
-    let mut records = Vec::new();
-    for queue in &mut parent.input_queues {
-        let mut bundle = cbundle_data_cbundle_data(256);
-        while ccircular_queue_pop(queue, &mut bundle) {
-            while !cbundle_data_empty(&bundle) {
-                let kmer = cbundle_data_top_kmer(&bundle)
-                    .unwrap_or_default()
-                    .to_string();
-                let counter = cbundle_data_top_counter(&bundle).unwrap_or_default();
-                records.push((kmer, counter));
-                cbundle_data_pop(&mut bundle);
+    cmerger_parent_process(parent, |inputs| {
+        inputs
+            .iter()
+            .enumerate()
+            .filter_map(|(id, input)| merger_input_top(input).map(|kmer| (kmer, id)))
+            .min()
+            .map(|(_, id)| id)
+    });
+}
+
+fn merger_input_top(input: &cbundle_data) -> Option<&str> {
+    if cbundle_data_empty(input) {
+        None
+    } else {
+        cbundle_data_top_kmer(input)
+    }
+}
+
+fn cmerger_parent_process(
+    parent: &mut cmerger_parent_2a3a2c06,
+    first_input: impl Fn(&[cbundle_data]) -> Option<usize>,
+) {
+    if parent.output_queue.buff.is_empty() {
+        return;
+    }
+    while !parent.output_queue.full && !parent.output_queue.forced_to_finish {
+        if cbundle_data_full(&parent.output_bundle) {
+            ccircular_queue_push(&mut parent.output_queue, &mut parent.output_bundle);
+            continue;
+        }
+        if !merger_refill_inputs(parent) {
+            return;
+        }
+        let Some(next) = first_input(&parent.input_bundles) else {
+            if !cbundle_data_empty(&parent.output_bundle) {
+                ccircular_queue_push(&mut parent.output_queue, &mut parent.output_bundle);
+            }
+            ccircular_queue_mark_completed(&mut parent.output_queue);
+            return;
+        };
+        let input = &mut parent.input_bundles[next];
+        std::mem::swap(
+            &mut input.kmers_with_counters[input.get_pos],
+            cbundle_data_insert_slot(&mut parent.output_bundle),
+        );
+        cbundle_data_pop(input);
+    }
+}
+
+fn merger_refill_inputs(parent: &mut cmerger_parent_2a3a2c06) -> bool {
+    for (input, queue) in parent.input_bundles.iter_mut().zip(&mut parent.input_queues) {
+        while cbundle_data_empty(input) {
+            if !ccircular_queue_pop(queue, input) {
+                if !queue.is_completed && !queue.forced_to_finish {
+                    return false;
+                }
+                break;
             }
         }
     }
-    records.sort_by(|a, b| a.0.cmp(&b.0));
-    cbundle_data_clear(&mut parent.output_bundle);
-    for (kmer, counter) in records {
-        cbundle_data_insert(&mut parent.output_bundle, kmer, counter);
-        if cbundle_data_full(&parent.output_bundle) {
-            let _ = ccircular_queue_push(&mut parent.output_queue, &mut parent.output_bundle);
-        }
-    }
-    if !cbundle_data_empty(&parent.output_bundle) {
-        let _ = ccircular_queue_push(&mut parent.output_queue, &mut parent.output_bundle);
-    }
-    ccircular_queue_mark_completed(&mut parent.output_queue);
+    true
 }
 
 #[doc = "Original function: CMergerParent::ProcessWithSubthreads (KMC/kmc_tools/kmc2_db_reader.h:1210)"]
 pub fn cmerger_parent_2a3a2c06_process_with_subthreads(parent: &mut cmerger_parent_2a3a2c06) {
-    cmerger_parent_2a3a2c06_process_more_inputs(parent);
+    if parent.output_queue.buff.is_empty() {
+        return;
+    }
+    while !parent.output_queue.full && !parent.output_queue.forced_to_finish {
+        if !cbundle_data_empty(&parent.output_bundle) {
+            ccircular_queue_push(&mut parent.output_queue, &mut parent.output_bundle);
+            continue;
+        }
+        if !merger_refill_inputs(parent) {
+            return;
+        }
+        let inputs = &parent.input_bundles;
+        let active: Vec<usize> = (0..inputs.len())
+            .filter(|&id| !cbundle_data_empty(&inputs[id]))
+            .collect();
+        if active.is_empty() {
+            ccircular_queue_mark_completed(&mut parent.output_queue);
+            return;
+        }
+        let n_threads = (parent.n_subthreads as usize).min(active.len());
+        if n_threads < 2 || parent.output_bundle.size < n_threads * active.len() {
+            cmerger_parent_2a3a2c06_process_more_inputs(parent);
+            return;
+        }
+        let mut positions: Vec<usize> = inputs.iter().map(|input| input.get_pos).collect();
+        let mut parts = Vec::with_capacity(n_threads);
+        let mut total = 0;
+        for remaining_threads in (1..=n_threads).rev() {
+            // Each worker receives sorted runs ending at the least tentative run tail.
+            let limit = (parent.output_bundle.size - total) / active.len() / remaining_threads;
+            let runs: Vec<_> = active
+                .iter()
+                .map(|&id| {
+                    let start = positions[id];
+                    let end = (start + limit).min(inputs[id].insert_pos);
+                    (id, start..end)
+                })
+                .collect();
+            if runs.iter().any(|(_, range)| range.is_empty()) {
+                break;
+            }
+            let (pivot, _) = runs
+                .iter()
+                .map(|(id, range)| (&inputs[*id].kmers_with_counters[range.end - 1].kmer, *id))
+                .min()
+                .unwrap();
+            let mut size = 0;
+            let runs: Vec<_> = runs
+                .into_iter()
+                .map(|(id, range)| {
+                    let end = cmerger_parent_2a3a2c06_last_lower_plus1(
+                        &inputs[id],
+                        range.start as u32,
+                        range.end as u32,
+                        pivot,
+                    ) as usize;
+                    positions[id] = end;
+                    size += end - range.start;
+                    (id, range.start..end)
+                })
+                .collect();
+            total += size;
+            parts.push((runs, size));
+        }
+        if parts.is_empty() {
+            cmerger_parent_2a3a2c06_process_more_inputs(parent);
+            return;
+        }
+        let out = &mut parent.output_bundle;
+        if out.kmers_with_counters.len() < total {
+            out.kmers_with_counters.resize_with(total, ckmer_with_counter::default);
+        }
+        std::thread::scope(|scope| {
+            let mut output = &mut out.kmers_with_counters[..total];
+            for (runs, size) in parts {
+                let (part, remaining) = output.split_at_mut(size);
+                output = remaining;
+                scope.spawn(move || cmerger_parent_subthread_merge(inputs, runs, part));
+            }
+        });
+        for (input, pos) in parent.input_bundles.iter_mut().zip(positions) {
+            input.get_pos = pos;
+        }
+        out.insert_pos = total;
+    }
+}
+
+#[doc = "Original function: CMergerParentSubthread::operator() (KMC/kmc_tools/kmc2_db_reader.h:842)"]
+fn cmerger_parent_subthread_merge(
+    inputs: &[cbundle_data],
+    runs: Vec<(usize, std::ops::Range<usize>)>,
+    output: &mut [ckmer_with_counter],
+) {
+    let mut heap = BinaryHeap::with_capacity(runs.len());
+    for (id, range) in runs {
+        if !range.is_empty() {
+            let first = &inputs[id].kmers_with_counters[range.start].kmer;
+            heap.push(Reverse((first, id, range.start, range.end)));
+        }
+    }
+    for out in output {
+        let mut top = heap.peek_mut().unwrap();
+        let Reverse((_, id, pos, end)) = *top;
+        out.clone_from(&inputs[id].kmers_with_counters[pos]);
+        if pos + 1 == end {
+            std::collections::binary_heap::PeekMut::pop(top);
+        } else {
+            let next = &inputs[id].kmers_with_counters[pos + 1].kmer;
+            *top = Reverse((next, id, pos + 1, end));
+        }
+    }
 }
 
 #[doc = "Original function: CMergerParent::LastLowerPlus1 (KMC/kmc_tools/kmc2_db_reader.h:1364)"]
@@ -4954,15 +5938,14 @@ pub fn cmerger_parent_2a3a2c06_last_lower_plus1(
     end: u32,
     kmer: &str,
 ) -> u32 {
-    let mut pos = start as usize;
+    let start = start as usize;
     let end = end.min(bundle.insert_pos as u32) as usize;
-    while pos < end {
-        if bundle.kmers_with_counters[pos].kmer.as_str() > kmer {
-            break;
-        }
-        pos += 1;
+    if start >= end {
+        return start as u32;
     }
-    pos as u32
+    let offset =
+        bundle.kmers_with_counters[start..end].partition_point(|item| item.kmer.as_str() <= kmer);
+    (start + offset) as u32
 }
 
 #[doc = "Original class: CMergerChild (KMC/kmc_tools/kmc2_db_reader.h:385)"]
@@ -4970,6 +5953,8 @@ pub fn cmerger_parent_2a3a2c06_last_lower_plus1(
 pub struct cmerger_child {
     pub bins: Vec<cbin_a5ba23e0>,
     pub output_queue: ccircular_queue,
+    pub kmers_pq: Option<ckmer_pq_154a011b>,
+    short_kmers_pq: Option<ckmer_pq_154a011b<1>>,
 }
 
 #[doc = "Original function: CMergerChild::CMergerChild (KMC/kmc_tools/kmc2_db_reader.h:1381)"]
@@ -4977,44 +5962,61 @@ pub fn cmerger_child_cmerger_child(
     bins: Vec<cbin_a5ba23e0>,
     output_queue: ccircular_queue,
 ) -> cmerger_child {
-    cmerger_child { bins, output_queue }
+    cmerger_child {
+        bins,
+        output_queue,
+        kmers_pq: None,
+        short_kmers_pq: None,
+    }
 }
 
 #[doc = "Original function: CMergerChild::operator() (KMC/kmc_tools/kmc2_db_reader.h:1392)"]
-pub fn cmerger_child_operator(child: &mut cmerger_child) {
-    let mut records = Vec::new();
-    for bin in &mut child.bins {
-        while let Some(record) = cbin_a5ba23e0_next_kmer(bin) {
-            records.push(record);
-        }
-    }
-    records.sort_by(|a, b| a.0.cmp(&b.0));
-    let bundle_capacity = child
-        .output_queue
-        .buff
+pub fn cmerger_child_operator(
+    child: &mut cmerger_child,
+    source: Option<&mut cbin_data_source>,
+) {
+    let short = child
+        .bins
         .first()
-        .map(|bundle| bundle.size as u32)
-        .unwrap_or(BUNDLE_CAPACITY);
-    let mut bundle = cbundle_data_cbundle_data(bundle_capacity);
-    for (kmer, counter) in records {
-        cbundle_data_insert(&mut bundle, kmer, counter);
-        if cbundle_data_full(&bundle) {
-            let _ = ccircular_queue_push(&mut child.output_queue, &mut bundle);
+        .is_some_and(|bin| bin.lut_prefix_len + bin.suffix_bytes * 4 <= 32);
+    if short {
+        cmerger_child_fill_output(
+            &mut child.short_kmers_pq,
+            &mut child.bins,
+            &mut child.output_queue,
+            source,
+        );
+    } else {
+        cmerger_child_fill_output(
+            &mut child.kmers_pq,
+            &mut child.bins,
+            &mut child.output_queue,
+            source,
+        );
+    }
+}
+
+fn cmerger_child_fill_output<const WORDS: usize>(
+    kmers_pq: &mut Option<ckmer_pq_154a011b<WORDS>>,
+    bins: &mut [cbin_a5ba23e0],
+    output_queue: &mut ccircular_queue,
+    mut source: Option<&mut cbin_data_source>,
+) {
+    let kmers_pq = kmers_pq.get_or_insert_with(|| {
+        let mut pq = ckmer_pq_154a011b_ckmer_pq(bins.len() as u32);
+        for (index, bin) in bins.iter_mut().enumerate() {
+            ckmer_pq_154a011b_init_add(&mut pq, index, bin, source.as_deref_mut());
         }
-    }
-    if !cbundle_data_empty(&bundle) {
-        let _ = ccircular_queue_push(&mut child.output_queue, &mut bundle);
-    }
-    ccircular_queue_mark_completed(&mut child.output_queue);
+        pq
+    });
+    ckmer_pq_154a011b_process(kmers_pq, bins, output_queue, source);
 }
 
 #[doc = "Original class: CKMC2DbReaderSorted (KMC/kmc_tools/kmc2_db_reader.h:400)"]
 #[derive(Clone, Debug, Default)]
 pub struct ckmc2_db_reader_sorted_e1db15ba {
-    pub output_queue: ccircular_queue,
-    pub bins: Vec<cbin_a5ba23e0>,
-    pub bin_provider: cbin_buf_provider,
-    pub suf_bin_reader: csuf_bin_reader,
+    pub child: cmerger_child,
+    pub source: cbin_data_source,
     pub finished: bool,
 }
 
@@ -5024,41 +6026,68 @@ pub fn ckmc2_db_reader_sorted_e1db15ba_ckmc2_db_reader_sorted(
     desc: &cinput_desc,
 ) -> Result<ckmc2_db_reader_sorted_e1db15ba, String> {
     let pre_file_name = format!("{}.kmc_pre", desc.file_src);
-    let pre = std::fs::read(&pre_file_name).map_err(|_| {
+    let mut pre_file = File::open(&pre_file_name).map_err(|_| {
         format!("Error: cannot open kmc2 prefix file to read LUTS: {pre_file_name}")
     })?;
-    if pre.len() < 8 || &pre[..4] != b"KMCP" || &pre[pre.len() - 4..] != b"KMCP" {
+    let mut marker = [0; 4];
+    if pre_file.read_exact(&mut marker).is_err()
+        || marker != *b"KMCP"
+        || !pre_file.seek(SeekFrom::End(-4)).is_ok_and(|pos| pos >= 4)
+        || pre_file.read_exact(&mut marker).is_err()
+        || marker != *b"KMCP"
+    {
         return Err(format!("Error: wrong marker in file: {pre_file_name}"));
     }
+    let pre_size = pre_file.metadata().map_err(|err| err.to_string())?.len();
     let lut_size = 1usize.wrapping_shl(header.lut_prefix_len.wrapping_mul(2));
-    let lut_recs = lut_size
-        .wrapping_mul(header.no_of_bins as usize)
-        .wrapping_add(1);
-    let mut luts = Vec::with_capacity(lut_recs);
-    for chunk in pre.get(4..4 + lut_recs * 8).unwrap_or(&[]).chunks_exact(8) {
-        luts.push(u64::from_le_bytes([
-            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-        ]));
-    }
-    if luts.len() != lut_recs {
-        return Err("Some error occured while reading LUTS from kmc2 prefix file".to_string());
-    }
+    let lut_error = "Some error occured while reading LUTS from kmc2 prefix file";
+    (lut_size as u64)
+        .checked_mul(u64::from(header.no_of_bins))
+        .and_then(|recs| recs.checked_add(1))
+        .and_then(|recs| recs.checked_mul(8))
+        .filter(|&bytes| bytes <= pre_size - 8)
+        .ok_or(lut_error)?;
+    pre_file.seek(SeekFrom::Start(4)).map_err(|_| lut_error)?;
+    let mut prefix = BufReader::new(pre_file);
+
     let suffix_file_name = format!("{}.kmc_suf", desc.file_src);
-    let suffix_data = std::fs::read(&suffix_file_name)
+    let mut suffix = File::open(&suffix_file_name)
         .map_err(|_| format!("Error: cannot open kmc2 suffix file: {suffix_file_name}"))?;
-    if suffix_data.len() < 8
-        || &suffix_data[..4] != b"KMCS"
-        || &suffix_data[suffix_data.len() - 4..] != b"KMCS"
+    if suffix.read_exact(&mut marker).is_err()
+        || marker != *b"KMCS"
+        || !suffix.seek(SeekFrom::End(-4)).is_ok_and(|pos| pos >= 4)
+        || suffix.read_exact(&mut marker).is_err()
+        || marker != *b"KMCS"
     {
         return Err(format!("Error: wrong marker in file: {suffix_file_name}"));
     }
+    let suffix_payload_end = suffix.metadata().map_err(|err| err.to_string())?.len() - 4;
     let suffix_bytes = (header.kmer_len.wrapping_sub(header.lut_prefix_len)) / 4;
     let record_size = suffix_bytes.wrapping_add(header.counter_size);
+    if record_size == 0 || record_size > KMC2_BIN_BUFFER_BYTES {
+        return Err("Error: invalid KMC2 record size".to_string());
+    }
     let cutoff_range = desc.cutoff_max.wrapping_sub(u64::from(desc.cutoff_min));
     let mut bins = Vec::with_capacity(header.no_of_bins as usize);
-    for bin_id in 0..header.no_of_bins as usize {
-        let lut = &luts[bin_id * lut_size..=bin_id * lut_size + lut_size];
-        let mut bin = cbin_a5ba23e0_cbin(bin_id as u32, lut, record_size);
+    let mut lut = Vec::with_capacity(lut_size + 1);
+    let mut lut_bytes = [0; 8];
+    prefix.read_exact(&mut lut_bytes).map_err(|_| lut_error)?;
+    for bin_id in 0..header.no_of_bins {
+        lut.clear();
+        lut.push(u64::from_le_bytes(lut_bytes));
+        for _ in 0..lut_size {
+            prefix.read_exact(&mut lut_bytes).map_err(|_| lut_error)?;
+            lut.push(u64::from_le_bytes(lut_bytes));
+        }
+        let mut bin = cbin_a5ba23e0_cbin(bin_id, &lut, record_size);
+        if bin.kmer_number_start > bin.kmer_number_end {
+            return Err(lut_error.to_string());
+        }
+        bin.kmer_number_end
+            .checked_mul(u64::from(record_size))
+            .and_then(|bytes| bytes.checked_add(4))
+            .filter(|&end| end <= suffix_payload_end)
+            .ok_or("Error while reading suffix file")?;
         bin.lut_prefix_len = header.lut_prefix_len;
         bin.suffix_bytes = suffix_bytes;
         bin.counter_size = header.counter_size;
@@ -5066,41 +6095,20 @@ pub fn ckmc2_db_reader_sorted_e1db15ba_ckmc2_db_reader_sorted(
         bin.cutoff_range = cutoff_range;
         bins.push(bin);
     }
-    let mut bin_provider = cbin_buf_provider::default();
-    cbin_buf_provider_init(&mut bin_provider, &mut bins);
-    let mut suf_bin_reader = csuf_bin_reader_csuf_bin_reader(suffix_data);
-    if !csuf_bin_reader_operator(&mut suf_bin_reader, &mut bin_provider) {
+    let mut source = cbin_data_source {
+        buf_provider: cbin_buf_provider::default(),
+        suf_reader: csuf_bin_reader_csuf_bin_reader(suffix),
+    };
+    cbin_buf_provider_init(&mut source.buf_provider, &mut bins);
+    if !csuf_bin_reader_operator(&mut source.suf_reader, &mut source.buf_provider) {
         return Err("Error while reading suffix file".to_string());
     }
-    for bin in &mut bins {
-        let start =
-            4u64.wrapping_add(bin.kmer_number_start.wrapping_mul(u64::from(record_size))) as usize;
-        let size = bin
-            .kmers_left
-            .checked_mul(u64::from(record_size))
-            .ok_or_else(|| "Error while reading suffix file".to_string())?;
-        let end = start
-            .checked_add(size as usize)
-            .ok_or_else(|| "Error while reading suffix file".to_string())?;
-        if size > u64::from(u32::MAX) || end > suf_bin_reader.suffix_data.len() {
-            return Err("Error while reading suffix file".to_string());
-        }
-        bin.bin_buff = cbin_buff {
-            buf: suf_bin_reader.suffix_data[start..end].to_vec(),
-            size: size as u32,
-        };
-        bin.pos = 0;
-    }
-    let mut child = cmerger_child_cmerger_child(
-        bins.clone(),
-        ccircular_queue_ccircular_queue(2, BUNDLE_CAPACITY),
-    );
-    cmerger_child_operator(&mut child);
+    let mut child =
+        cmerger_child_cmerger_child(bins, ccircular_queue_ccircular_queue(2, BUNDLE_CAPACITY));
+    cmerger_child_operator(&mut child, Some(&mut source));
     Ok(ckmc2_db_reader_sorted_e1db15ba {
-        output_queue: child.output_queue,
-        bins,
-        bin_provider,
-        suf_bin_reader,
+        child,
+        source,
         finished: false,
     })
 }
@@ -5112,7 +6120,15 @@ pub fn ckmc2_db_reader_sorted_e1db15ba_next_bundle(
     finished: &mut bool,
 ) {
     cbundle_data_clear(&mut bundle.data);
-    if ccircular_queue_pop(&mut reader.output_queue, &mut bundle.data) {
+    if reader.finished {
+        *finished = true;
+        bundle.finished = true;
+        return;
+    }
+    if !reader.child.output_queue.is_completed {
+        cmerger_child_operator(&mut reader.child, Some(&mut reader.source));
+    }
+    if ccircular_queue_pop(&mut reader.child.output_queue, &mut bundle.data) {
         return;
     }
     if cbundle_data_empty(&bundle.data) {
@@ -5124,8 +6140,8 @@ pub fn ckmc2_db_reader_sorted_e1db15ba_next_bundle(
 
 #[doc = "Original function: CKMC2DbReaderSorted::IgnoreRest (KMC/kmc_tools/kmc2_db_reader.h:1573)"]
 pub fn ckmc2_db_reader_sorted_e1db15ba_ignore_rest(reader: &mut ckmc2_db_reader_sorted_e1db15ba) {
-    ccircular_queue_force_finish(&mut reader.output_queue);
-    cbin_buf_provider_force_to_finish(&mut reader.bin_provider);
+    ccircular_queue_force_finish(&mut reader.child.output_queue);
+    cbin_buf_provider_force_to_finish(&mut reader.source.buf_provider);
     reader.finished = true;
 }
 
@@ -5133,10 +6149,10 @@ pub fn ckmc2_db_reader_sorted_e1db15ba_ignore_rest(reader: &mut ckmc2_db_reader_
 pub fn ckmc2_db_reader_sorted_e1db15ba_destructor_ckmc2_db_reader_sorted(
     reader: &mut ckmc2_db_reader_sorted_e1db15ba,
 ) {
-    reader.output_queue.buff.clear();
-    reader.bins.clear();
-    reader.bin_provider.internal_bufs.clear();
-    reader.suf_bin_reader.suffix_data.clear();
+    reader.child.output_queue.buff.clear();
+    reader.child.bins.clear();
+    reader.source.buf_provider.internal_bufs.clear();
+    reader.source.suf_reader.file = None;
     reader.finished = true;
 }
 
@@ -5157,7 +6173,7 @@ pub struct ckcm2_db_reader_seq_counter_base {
     pub kmer_bytes: u32,
     pub prefix_bytes: u32,
     pub suffix_buff: Vec<u8>,
-    pub suffix_data: Vec<u8>,
+    pub suffix_file: Option<Arc<Mutex<File>>>,
     pub suffix_file_name: String,
 }
 
@@ -5192,48 +6208,62 @@ pub fn ckcm2_db_reader_seq_counter_base_ckcm2_db_reader_seq_counter_base(
 
 #[doc = "Original function: CKCM2DbReaderSeqCounter_Base::open_files (KMC/kmc_tools/kmc2_db_reader.h:1651)"]
 pub fn ckcm2_db_reader_seq_counter_base_open_files(
-    base: &ckcm2_db_reader_seq_counter_base,
+    base: &mut ckcm2_db_reader_seq_counter_base,
 ) -> Result<(), String> {
-    let suffix = std::fs::read(&base.suffix_file_name)
-        .map_err(|_| format!("Error: cannot open file: {}\n", base.suffix_file_name))?;
-    if suffix.len() < 8 || &suffix[..4] != b"KMCS" {
-        return Err(format!(
-            "Error: wrong start marker in file: {}\n",
-            base.suffix_file_name
-        ));
+    let path = &base.suffix_file_name;
+    let mut file = File::open(path).map_err(|_| format!("Error: cannot open file: {path}\n"))?;
+    let mut marker = [0; 4];
+    if file.read_exact(&mut marker).is_err() || marker != *b"KMCS" {
+        return Err(format!("Error: wrong start marker in file: {path}\n"));
     }
-    if &suffix[suffix.len() - 4..] != b"KMCS" {
-        return Err(format!(
-            "Error: wrong end marker in file: {}\n",
-            base.suffix_file_name
-        ));
+    let payload_end = file
+        .seek(SeekFrom::End(-4))
+        .map_err(|_| format!("Error: wrong end marker in file: {path}\n"))?;
+    if payload_end < 4 || file.read_exact(&mut marker).is_err() || marker != *b"KMCS" {
+        return Err(format!("Error: wrong end marker in file: {path}\n"));
     }
+    if base.suffix_left_to_read > payload_end - 4 {
+        return Err(format!("Error: some error while reading {path}\n"));
+    }
+    base.suffix_file = Some(Arc::new(Mutex::new(file)));
     Ok(())
 }
 
 #[doc = "Original function: CKCM2DbReaderSeqCounter_Base::reload_suf_buff (KMC/kmc_tools/kmc2_db_reader.h:1697)"]
 pub fn ckcm2_db_reader_seq_counter_base_reload_suf_buff(
     base: &mut ckcm2_db_reader_seq_counter_base,
-) -> bool {
+) -> Result<bool, String> {
     let to_read = base.suffix_left_to_read.min(base.suffix_buff_size);
     if to_read == 0 {
-        false
-    } else {
-        let already_read = base
-            .header
-            .total_kmers
-            .wrapping_mul(u64::from(base.record_size))
-            .saturating_sub(base.suffix_left_to_read);
-        let start = already_read as usize;
-        let end = start.saturating_add(to_read as usize);
-        base.suffix_buff.clear();
-        base.suffix_buff
-            .extend_from_slice(base.suffix_data.get(start..end).unwrap_or(&[]));
-        base.suffix_buff.resize(to_read as usize + 8, 0);
-        base.suffix_buff_pos = 0;
-        base.suffix_left_to_read -= to_read;
-        true
+        return Ok(false);
     }
+    let error = || {
+        format!(
+            "Error: some error while reading {}\n",
+            base.suffix_file_name
+        )
+    };
+    let already_read = base
+        .header
+        .total_kmers
+        .wrapping_mul(u64::from(base.record_size))
+        .saturating_sub(base.suffix_left_to_read);
+    let mut file = base
+        .suffix_file
+        .as_ref()
+        .ok_or_else(error)?
+        .lock()
+        .map_err(|_| error())?;
+    file.seek(SeekFrom::Start(4 + already_read))
+        .map_err(|_| error())?;
+    let to_read_usize = to_read as usize;
+    base.suffix_buff
+        .resize(to_read_usize + std::mem::size_of::<u64>(), 0);
+    file.read_exact(&mut base.suffix_buff[..to_read_usize])
+        .map_err(|_| error())?;
+    base.suffix_buff_pos = 0;
+    base.suffix_left_to_read -= to_read;
+    Ok(true)
 }
 
 #[doc = "Original class: CKMC2DbReaderSequential (KMC/kmc_tools/kmc2_db_reader.h:484)"]
@@ -5249,7 +6279,7 @@ pub struct ckmc2_db_reader_sequential {
     pub current_prefix_index: u64,
     pub prefix_mask: u64,
     pub prefix_buff: Vec<u64>,
-    pub prefix_data: Vec<u64>,
+    pub prefix_file: Option<Arc<Mutex<BufReader<File>>>>,
 }
 
 #[doc = "Original function: CKMC2DbReaderSequential::CKMC2DbReaderSequential (KMC/kmc_tools/kmc2_db_reader.h:1717)"]
@@ -5258,29 +6288,10 @@ pub fn ckmc2_db_reader_sequential_ckmc2_db_reader_sequential(
     desc: &cinput_desc,
 ) -> Result<ckmc2_db_reader_sequential, String> {
     let mut base = ckcm2_db_reader_seq_counter_base_ckcm2_db_reader_seq_counter_base(header, desc);
-    ckcm2_db_reader_seq_counter_base_open_files(&base)?;
-    let suffix_file = std::fs::read(&base.suffix_file_name)
-        .map_err(|_| format!("Error: cannot open file: {}\n", base.suffix_file_name))?;
-    base.suffix_data = if suffix_file.len() >= 8 {
-        suffix_file[4..suffix_file.len() - 4].to_vec()
-    } else {
-        Vec::new()
-    };
+    ckcm2_db_reader_seq_counter_base_open_files(&mut base)?;
     let prefix_file_name = format!("{}.kmc_pre", desc.file_src);
-    let prefix_file = std::fs::read(&prefix_file_name)
-        .map_err(|_| format!("Error: cannot open file: {}\n", prefix_file_name))?;
-    let prefix_data = if prefix_file.len() > 20 {
-        prefix_file[12..prefix_file.len().saturating_sub(12)]
-            .chunks_exact(8)
-            .map(|chunk| {
-                u64::from_le_bytes([
-                    chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-                ])
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let prefix_file = File::open(&prefix_file_name)
+        .map_err(|_| format!("Error: cannot open file: {prefix_file_name}\n"))?;
     let mut reader = ckmc2_db_reader_sequential {
         base,
         pos: 0,
@@ -5299,7 +6310,7 @@ pub fn ckmc2_db_reader_sequential_ckmc2_db_reader_sequential(
             .wrapping_shl(header.lut_prefix_len.wrapping_mul(2))
             .wrapping_sub(1),
         prefix_buff: Vec::new(),
-        prefix_data,
+        prefix_file: Some(Arc::new(Mutex::new(BufReader::new(prefix_file)))),
     };
     reader.base.prefix_buff_size = KMC2_DB_READER_PREFIX_BUFF_BYTES / 8;
     reader.base.suffix_left_to_read = header
@@ -5314,8 +6325,8 @@ pub fn ckmc2_db_reader_sequential_ckmc2_db_reader_sequential(
         reader.base.prefix_buff_size = reader.base.prefix_left_to_read;
     }
     ckmc2_db_reader_sequential_allocate_buffers(&mut reader);
-    ckmc2_db_reader_sequential_reload_pref_buff(&mut reader);
-    ckcm2_db_reader_seq_counter_base_reload_suf_buff(&mut reader.base);
+    ckmc2_db_reader_sequential_reload_pref_buff(&mut reader)?;
+    ckcm2_db_reader_seq_counter_base_reload_suf_buff(&mut reader.base)?;
     reader.current_prefix_index = 0;
     reader.base.suffix_number = 0;
     Ok(reader)
@@ -5337,8 +6348,10 @@ pub fn ckmc2_db_reader_sequential_next_kmer_sequential(
         {
             reader.current_prefix_index = reader.current_prefix_index.wrapping_add(1);
             reader.base.prefix_buff_pos = reader.base.prefix_buff_pos.wrapping_add(1);
-            if reader.base.prefix_buff_pos >= reader.base.prefix_buff_size {
-                ckmc2_db_reader_sequential_reload_pref_buff(reader);
+            if reader.base.prefix_buff_pos >= reader.base.prefix_buff_size
+                && ckmc2_db_reader_sequential_reload_pref_buff(reader).is_err()
+            {
+                return false;
             }
         }
         let record_pos = reader.base.suffix_buff_pos as usize;
@@ -5387,8 +6400,10 @@ pub fn ckmc2_db_reader_sequential_next_kmer_sequential(
             .base
             .suffix_buff_pos
             .wrapping_add(u64::from(reader.base.record_size));
-        if reader.base.suffix_buff_pos >= reader.base.suffix_buff_size {
-            ckcm2_db_reader_seq_counter_base_reload_suf_buff(&mut reader.base);
+        if reader.base.suffix_buff_pos >= reader.base.suffix_buff_size
+            && ckcm2_db_reader_seq_counter_base_reload_suf_buff(&mut reader.base).is_err()
+        {
+            return false;
         }
         if reader.base.header.counter_size == 0
             || (decoded_counter >= reader.base.desc.cutoff_min
@@ -5407,9 +6422,9 @@ pub fn ckmc2_db_reader_sequential_destructor_ckmc2_db_reader_sequential(
     reader: &mut ckmc2_db_reader_sequential,
 ) {
     reader.prefix_buff.clear();
-    reader.prefix_data.clear();
+    reader.prefix_file = None;
     reader.base.suffix_buff.clear();
-    reader.base.suffix_data.clear();
+    reader.base.suffix_file = None;
 }
 
 #[doc = "Original function: CKMC2DbReaderSequential::allocate_buffers (KMC/kmc_tools/kmc2_db_reader.h:1830)"]
@@ -5420,7 +6435,9 @@ pub fn ckmc2_db_reader_sequential_allocate_buffers(reader: &mut ckmc2_db_reader_
 }
 
 #[doc = "Original function: CKMC2DbReaderSequential::reload_pref_buff (KMC/kmc_tools/kmc2_db_reader.h:1837)"]
-pub fn ckmc2_db_reader_sequential_reload_pref_buff(reader: &mut ckmc2_db_reader_sequential) {
+pub fn ckmc2_db_reader_sequential_reload_pref_buff(
+    reader: &mut ckmc2_db_reader_sequential,
+) -> Result<(), String> {
     let to_read = reader
         .base
         .prefix_left_to_read
@@ -5429,19 +6446,35 @@ pub fn ckmc2_db_reader_sequential_reload_pref_buff(reader: &mut ckmc2_db_reader_
     let already_read = (1u64.wrapping_shl(reader.base.header.lut_prefix_len.wrapping_mul(2)))
         .wrapping_mul(u64::from(reader.no_of_bins))
         .saturating_sub(reader.base.prefix_left_to_read);
-    let start = already_read as usize;
-    let end = start.saturating_add(to_read as usize);
-    reader.prefix_buff.clear();
-    reader
-        .prefix_buff
-        .extend_from_slice(reader.prefix_data.get(start..end).unwrap_or(&[]));
-    reader
-        .prefix_buff
-        .resize(reader.base.prefix_buff_size as usize, 0);
-    reader.base.prefix_left_to_read = reader.base.prefix_left_to_read.saturating_sub(to_read);
-    if to_read < reader.base.prefix_buff_size && (to_read as usize) < reader.prefix_buff.len() {
+    if to_read != 0 {
+        let error = || {
+            format!(
+                "Error: some error while reading {}\n",
+                reader.prefix_file_name
+            )
+        };
+        let mut file = reader
+            .prefix_file
+            .as_ref()
+            .ok_or_else(error)?
+            .lock()
+            .map_err(|_| error())?;
+        let offset = already_read
+            .checked_mul(8)
+            .and_then(|pos| pos.checked_add(12))
+            .ok_or_else(error)?;
+        file.seek(SeekFrom::Start(offset)).map_err(|_| error())?;
+        let mut bytes = [0; 8];
+        for value in &mut reader.prefix_buff[..to_read as usize] {
+            file.read_exact(&mut bytes).map_err(|_| error())?;
+            *value = u64::from_le_bytes(bytes);
+        }
+        reader.base.prefix_left_to_read -= to_read;
+    }
+    if to_read < reader.base.prefix_buff_size {
         reader.prefix_buff[to_read as usize] = reader.base.header.total_kmers;
     }
+    Ok(())
 }
 
 #[doc = "Original class: CKMC2DbReaderCountersOnly (KMC/kmc_tools/kmc2_db_reader.h:509)"]
@@ -5457,17 +6490,10 @@ pub fn ckmc2_db_reader_counters_only_ckmc2_db_reader_counters_only(
     desc: &cinput_desc,
 ) -> Result<ckmc2_db_reader_counters_only, String> {
     let mut base = ckcm2_db_reader_seq_counter_base_ckcm2_db_reader_seq_counter_base(header, desc);
-    ckcm2_db_reader_seq_counter_base_open_files(&base)?;
-    let suffix_file = std::fs::read(&base.suffix_file_name)
-        .map_err(|_| format!("Error: cannot open file: {}\n", base.suffix_file_name))?;
-    base.suffix_data = if suffix_file.len() >= 8 {
-        suffix_file[4..suffix_file.len() - 4].to_vec()
-    } else {
-        Vec::new()
-    };
+    ckcm2_db_reader_seq_counter_base_open_files(&mut base)?;
     let mut reader = ckmc2_db_reader_counters_only { base, pos: 0 };
     ckmc2_db_reader_counters_only_allocate_buffers(&mut reader);
-    ckcm2_db_reader_seq_counter_base_reload_suf_buff(&mut reader.base);
+    ckcm2_db_reader_seq_counter_base_reload_suf_buff(&mut reader.base)?;
     reader.base.suffix_number = 0;
     Ok(reader)
 }
@@ -5497,8 +6523,10 @@ pub fn ckmc2_db_reader_counters_only_next_counter(
             .base
             .suffix_buff_pos
             .wrapping_add(u64::from(reader.base.record_size));
-        if reader.base.suffix_buff_pos >= reader.base.suffix_buff_size {
-            ckcm2_db_reader_seq_counter_base_reload_suf_buff(&mut reader.base);
+        if reader.base.suffix_buff_pos >= reader.base.suffix_buff_size
+            && ckcm2_db_reader_seq_counter_base_reload_suf_buff(&mut reader.base).is_err()
+        {
+            return false;
         }
         if reader.base.header.counter_size == 0
             || (decoded_counter >= reader.base.desc.cutoff_min
@@ -5654,8 +6682,78 @@ pub enum KmerDBOpenMode {
 }
 
 #[doc = "Original struct: CKmer (KMC/kmc_tools/kmer.h:23)"]
-#[derive(Clone, Debug, Default)]
-pub struct ckmer {}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ckmer<const WORDS: usize = 8> {
+    // Store the most significant bases first so word comparison follows k-mer order.
+    words: [u64; WORDS],
+}
+
+impl<const WORDS: usize> Default for ckmer<WORDS> {
+    fn default() -> Self {
+        Self { words: [0; WORDS] }
+    }
+}
+
+impl<const WORDS: usize> ckmer<WORDS> {
+    fn from_prefix_and_suffix(prefix: u64, prefix_len: u32, suffix: &[u8]) -> Self {
+        let mut kmer = Self::default();
+        let prefix_bits = prefix_len * 2;
+        if prefix_bits != 0 {
+            kmer.words[0] = prefix << (64 - prefix_bits);
+        }
+        let offset = prefix_bits as usize / 64;
+        let shift = prefix_bits % 64;
+        for (index, chunk) in suffix.chunks(8).enumerate() {
+            let mut bytes = [0; 8];
+            bytes[..chunk.len()].copy_from_slice(chunk);
+            let word = u64::from_be_bytes(bytes);
+            let index = offset + index;
+            kmer.words[index] |= word >> shift;
+            if shift != 0 && index + 1 < kmer.words.len() {
+                kmer.words[index + 1] = word << (64 - shift);
+            }
+        }
+        kmer
+    }
+
+    fn decode(&self, len: usize, kmer: &mut String) {
+        kmer.clear();
+        let mut bytes_left = len.div_ceil(4);
+        for word in self.words {
+            let count = bytes_left.min(8);
+            append_packed_bases(kmer, &word.to_be_bytes()[..count], 0);
+            bytes_left -= count;
+            if bytes_left == 0 {
+                break;
+            }
+        }
+        kmer.truncate(len);
+    }
+}
+
+const PACKED_DNA_BYTES: [u8; 256 * 4] = {
+    let mut table = [0; 256 * 4];
+    let mut index = 0;
+    while index < table.len() {
+        let shift = 6 - 2 * (index % 4);
+        table[index] = b"ACGT"[((index / 4) >> shift) & 3];
+        index += 1;
+    }
+    table
+};
+
+const PACKED_DNA: &str = match std::str::from_utf8(&PACKED_DNA_BYTES) {
+    Ok(table) => table,
+    Err(_) => panic!("invalid packed DNA alphabet"),
+};
+
+fn append_packed_bases(kmer: &mut String, bytes: &[u8], mut padding: usize) {
+    for &byte in bytes {
+        let start = usize::from(byte) * 4;
+        kmer.push_str(&PACKED_DNA[start + padding..start + 4]);
+        padding = 0;
+    }
+}
 
 #[doc = "Original struct: CKmerFileHeader (KMC/kmc_tools/kmer_file_header.h:24)"]
 #[derive(Clone, Debug, Default)]
@@ -5715,7 +6813,13 @@ impl cnumeric_conversions {
 
     #[doc = "Original function: CNumericConversions::Int2PChar (KMC/kmc_tools/nc_utils.h:54)"]
     pub fn int2_pchar(val: u64) -> String {
-        val.to_string()
+        let mut bytes = [0; 20];
+        let len = Self::int2_pchar_into(val, &mut bytes);
+        std::str::from_utf8(&bytes[..len]).unwrap().to_owned()
+    }
+
+    fn int2_pchar_into(val: u64, out: &mut [u8]) -> usize {
+        crate::kmc_dump::cnumeric_conversions::int2_pchar_into(val, out)
     }
 
     #[doc = "Original function: CNumericConversions::Double2PChar (KMC/kmc_tools/nc_utils.h:98)"]
@@ -5737,10 +6841,8 @@ impl cnumeric_conversions {
 #[doc = "Original class: C2ArgOper (KMC/kmc_tools/operations.h:30)"]
 #[derive(Clone, Debug, Default)]
 pub struct c2_arg_oper {
-    pub input1: Vec<(String, u32)>,
-    pub input2: Vec<(String, u32)>,
-    pub pos1: usize,
-    pub pos2: usize,
+    pub input1: cbundle_27145af4,
+    pub input2: cbundle_27145af4,
     pub counter_op_type: CounterOpType,
     pub finished: bool,
     pub ignored_rest: bool,
@@ -5773,20 +6875,16 @@ pub struct ccounters_subtract {
 #[doc = "Original class: CComparer (KMC/kmc_tools/operations.h:258)"]
 #[derive(Clone, Debug, Default)]
 pub struct ccomparer {
-    pub input1: Vec<(String, u32)>,
-    pub input2: Vec<(String, u32)>,
-    pub pos1: usize,
-    pub pos2: usize,
+    pub input1: cbundle_27145af4,
+    pub input2: cbundle_27145af4,
 }
 
 #[doc = "Original function: C2ArgOper::C2ArgOper (KMC/kmc_tools/operations.h:36)"]
 pub fn c2_arg_oper_c2_arg_oper(
-    mut input1: Vec<(String, u32)>,
-    mut input2: Vec<(String, u32)>,
+    input1: cbundle_27145af4,
+    input2: cbundle_27145af4,
     counter_op_type: CounterOpType,
 ) -> c2_arg_oper {
-    input1.sort_by(|a, b| a.0.cmp(&b.0));
-    input2.sort_by(|a, b| a.0.cmp(&b.0));
     c2_arg_oper {
         input1,
         input2,
@@ -5796,48 +6894,39 @@ pub fn c2_arg_oper_c2_arg_oper(
 }
 
 #[doc = "Original function: C2ArgOper::EqualsToOuputBundle (KMC/kmc_tools/operations.h:41)"]
-pub fn c2_arg_oper_equals_to_ouput_bundle(oper: &c2_arg_oper, output: &mut Vec<(String, u32)>) {
-    if oper.pos1 >= oper.input1.len() || oper.pos2 >= oper.input2.len() {
-        return;
-    }
-    let (kmer, counter1) = &oper.input1[oper.pos1];
-    let counter2 = oper.input2[oper.pos2].1;
-    match oper.counter_op_type {
-        CounterOpType::Min => output.push((kmer.clone(), (*counter1).min(counter2))),
-        CounterOpType::Max => output.push((kmer.clone(), (*counter1).max(counter2))),
-        CounterOpType::Sum => output.push((kmer.clone(), counter1.wrapping_add(counter2))),
-        CounterOpType::Diff => {
-            if *counter1 > counter2 {
-                output.push((kmer.clone(), *counter1 - counter2));
-            }
-        }
-        CounterOpType::FromDb1 => output.push((kmer.clone(), *counter1)),
-        CounterOpType::FromDb2 => output.push((kmer.clone(), counter2)),
-        CounterOpType::None => {}
-    }
+pub fn c2_arg_oper_equals_to_ouput_bundle(oper: &c2_arg_oper, output: &mut cbundle_27145af4) {
+    let kmer = cbundle_top_kmer(&oper.input1).unwrap();
+    let counter1 = cbundle_top_counter(&oper.input1).unwrap();
+    let counter2 = cbundle_top_counter(&oper.input2).unwrap();
+    let counter = match oper.counter_op_type {
+        CounterOpType::Min => counter1.min(counter2),
+        CounterOpType::Max => counter1.max(counter2),
+        CounterOpType::Sum => counter1.wrapping_add(counter2),
+        CounterOpType::Diff if counter1 > counter2 => counter1 - counter2,
+        CounterOpType::FromDb1 => counter1,
+        CounterOpType::FromDb2 => counter2,
+        CounterOpType::None | CounterOpType::Diff => return,
+    };
+    cbundle_insert(output, kmer.to_owned(), counter);
 }
 
 #[doc = "Original function: C2ArgOper::IgnoreRest (KMC/kmc_tools/operations.h:68)"]
 pub fn c2_arg_oper_ignore_rest(oper: &mut c2_arg_oper) {
-    oper.pos1 = oper.input1.len();
-    oper.pos2 = oper.input2.len();
+    cbundle_ignore_rest(&mut oper.input1);
+    cbundle_ignore_rest(&mut oper.input2);
     oper.finished = true;
     oper.ignored_rest = true;
 }
 
 #[doc = "Original function: C2ArgOper::~C2ArgOper (KMC/kmc_tools/operations.h:75)"]
-pub fn c2_arg_oper_destructor_c2_arg_oper(oper: &mut c2_arg_oper) {
-    oper.input1.clear();
-    oper.input2.clear();
-    oper.pos1 = 0;
-    oper.pos2 = 0;
-    oper.finished = true;
+pub fn c2_arg_oper_destructor_c2_arg_oper(oper: c2_arg_oper) {
+    drop(oper);
 }
 
 #[doc = "Original function: CUnion::CUnion (KMC/kmc_tools/operations.h:88)"]
 pub fn cunion_cunion(
-    input1: Vec<(String, u32)>,
-    input2: Vec<(String, u32)>,
+    input1: cbundle_27145af4,
+    input2: cbundle_27145af4,
     counter_op_type: CounterOpType,
 ) -> cunion {
     cunion {
@@ -5846,46 +6935,60 @@ pub fn cunion_cunion(
 }
 
 #[doc = "Original function: CUnion::NextBundle (KMC/kmc_tools/operations.h:91)"]
-pub fn cunion_next_bundle(union: &mut cunion, output: &mut Vec<(String, u32)>, max_size: usize) {
+pub fn cunion_next_bundle(
+    union: &mut cunion,
+    output: &mut cbundle_27145af4,
+    progress: &mut cpercent_progress,
+) {
+    use std::cmp::Ordering::*;
     let oper = &mut union.base;
-    while oper.pos1 < oper.input1.len() && oper.pos2 < oper.input2.len() {
-        if output.len() >= max_size {
+    while !cbundle_finished(&mut oper.input1, progress)
+        && !cbundle_finished(&mut oper.input2, progress)
+    {
+        if cbundle_full(output) {
             return;
         }
-        let cmp = oper.input1[oper.pos1].0.cmp(&oper.input2[oper.pos2].0);
-        if cmp == std::cmp::Ordering::Equal {
-            c2_arg_oper_equals_to_ouput_bundle(oper, output);
-            oper.pos1 += 1;
-            oper.pos2 += 1;
-        } else if cmp == std::cmp::Ordering::Less {
-            output.push(oper.input1[oper.pos1].clone());
-            oper.pos1 += 1;
-        } else {
-            output.push(oper.input2[oper.pos2].clone());
-            oper.pos2 += 1;
+        let kmer1 = cbundle_top_kmer(&oper.input1).unwrap();
+        let kmer2 = cbundle_top_kmer(&oper.input2).unwrap();
+        match kmer1.cmp(kmer2) {
+            Equal => {
+                c2_arg_oper_equals_to_ouput_bundle(oper, output);
+                cbundle_pop(&mut oper.input1);
+                cbundle_pop(&mut oper.input2);
+            }
+            Less => {
+                let counter = cbundle_top_counter(&oper.input1).unwrap();
+                cbundle_insert(output, kmer1.to_owned(), counter);
+                cbundle_pop(&mut oper.input1);
+            }
+            Greater => {
+                let counter = cbundle_top_counter(&oper.input2).unwrap();
+                cbundle_insert(output, kmer2.to_owned(), counter);
+                cbundle_pop(&mut oper.input2);
+            }
         }
     }
-    while oper.pos1 < oper.input1.len() {
-        if output.len() >= max_size {
+    let input = if cbundle_finished(&mut oper.input1, progress) {
+        &mut oper.input2
+    } else {
+        &mut oper.input1
+    };
+    while !cbundle_finished(input, progress) {
+        if cbundle_full(output) {
             return;
         }
-        output.push(oper.input1[oper.pos1].clone());
-        oper.pos1 += 1;
-    }
-    while oper.pos2 < oper.input2.len() {
-        if output.len() >= max_size {
-            return;
-        }
-        output.push(oper.input2[oper.pos2].clone());
-        oper.pos2 += 1;
+        let kmer = cbundle_top_kmer(input).unwrap().to_owned();
+        let counter = cbundle_top_counter(input).unwrap();
+        cbundle_insert(output, kmer, counter);
+        cbundle_pop(input);
     }
     oper.finished = true;
 }
 
 #[doc = "Original function: CIntersection::CIntersection (KMC/kmc_tools/operations.h:136)"]
 pub fn cintersection_cintersection(
-    input1: Vec<(String, u32)>,
-    input2: Vec<(String, u32)>,
+    input1: cbundle_27145af4,
+    input2: cbundle_27145af4,
     counter_op_type: CounterOpType,
 ) -> cintersection {
     cintersection {
@@ -5896,23 +6999,27 @@ pub fn cintersection_cintersection(
 #[doc = "Original function: CIntersection::NextBundle (KMC/kmc_tools/operations.h:139)"]
 pub fn cintersection_next_bundle(
     intersection: &mut cintersection,
-    output: &mut Vec<(String, u32)>,
-    max_size: usize,
+    output: &mut cbundle_27145af4,
+    progress: &mut cpercent_progress,
 ) {
+    use std::cmp::Ordering::*;
     let oper = &mut intersection.base;
-    while oper.pos1 < oper.input1.len() && oper.pos2 < oper.input2.len() {
-        let cmp = oper.input1[oper.pos1].0.cmp(&oper.input2[oper.pos2].0);
-        if cmp == std::cmp::Ordering::Equal {
-            c2_arg_oper_equals_to_ouput_bundle(oper, output);
-            oper.pos1 += 1;
-            oper.pos2 += 1;
-            if output.len() >= max_size {
-                return;
+    while !cbundle_finished(&mut oper.input1, progress)
+        && !cbundle_finished(&mut oper.input2, progress)
+    {
+        let kmer1 = cbundle_top_kmer(&oper.input1).unwrap();
+        let kmer2 = cbundle_top_kmer(&oper.input2).unwrap();
+        match kmer1.cmp(kmer2) {
+            Equal => {
+                c2_arg_oper_equals_to_ouput_bundle(oper, output);
+                cbundle_pop(&mut oper.input1);
+                cbundle_pop(&mut oper.input2);
+                if cbundle_full(output) {
+                    return;
+                }
             }
-        } else if cmp == std::cmp::Ordering::Less {
-            oper.pos1 += 1;
-        } else {
-            oper.pos2 += 1;
+            Less => cbundle_pop(&mut oper.input1),
+            Greater => cbundle_pop(&mut oper.input2),
         }
     }
     c2_arg_oper_ignore_rest(oper);
@@ -5920,8 +7027,8 @@ pub fn cintersection_next_bundle(
 
 #[doc = "Original function: CKmersSubtract::CKmersSubtract (KMC/kmc_tools/operations.h:171)"]
 pub fn ckmers_subtract_ckmers_subtract(
-    input1: Vec<(String, u32)>,
-    input2: Vec<(String, u32)>,
+    input1: cbundle_27145af4,
+    input2: cbundle_27145af4,
 ) -> ckmers_subtract {
     ckmers_subtract {
         base: c2_arg_oper_c2_arg_oper(input1, input2, CounterOpType::None),
@@ -5931,40 +7038,49 @@ pub fn ckmers_subtract_ckmers_subtract(
 #[doc = "Original function: CKmersSubtract::NextBundle (KMC/kmc_tools/operations.h:174)"]
 pub fn ckmers_subtract_next_bundle(
     subtract: &mut ckmers_subtract,
-    output: &mut Vec<(String, u32)>,
-    max_size: usize,
+    output: &mut cbundle_27145af4,
+    progress: &mut cpercent_progress,
 ) {
+    use std::cmp::Ordering::*;
     let oper = &mut subtract.base;
-    while oper.pos1 < oper.input1.len() && oper.pos2 < oper.input2.len() {
-        let cmp = oper.input2[oper.pos2].0.cmp(&oper.input1[oper.pos1].0);
-        if cmp == std::cmp::Ordering::Less {
-            oper.pos2 += 1;
-        } else if cmp == std::cmp::Ordering::Equal {
-            oper.pos1 += 1;
-            oper.pos2 += 1;
-        } else {
-            output.push(oper.input1[oper.pos1].clone());
-            oper.pos1 += 1;
-            if output.len() >= max_size {
-                return;
+    while !cbundle_finished(&mut oper.input1, progress)
+        && !cbundle_finished(&mut oper.input2, progress)
+    {
+        let kmer1 = cbundle_top_kmer(&oper.input1).unwrap();
+        let kmer2 = cbundle_top_kmer(&oper.input2).unwrap();
+        match kmer2.cmp(kmer1) {
+            Less => cbundle_pop(&mut oper.input2),
+            Equal => {
+                cbundle_pop(&mut oper.input1);
+                cbundle_pop(&mut oper.input2);
+            }
+            Greater => {
+                let counter = cbundle_top_counter(&oper.input1).unwrap();
+                cbundle_insert(output, kmer1.to_owned(), counter);
+                cbundle_pop(&mut oper.input1);
+                if cbundle_full(output) {
+                    return;
+                }
             }
         }
     }
-    oper.pos2 = oper.input2.len();
-    while oper.pos1 < oper.input1.len() {
-        if output.len() >= max_size {
+    cbundle_ignore_rest(&mut oper.input2);
+    while !cbundle_finished(&mut oper.input1, progress) {
+        if cbundle_full(output) {
             return;
         }
-        output.push(oper.input1[oper.pos1].clone());
-        oper.pos1 += 1;
+        let kmer = cbundle_top_kmer(&oper.input1).unwrap().to_owned();
+        let counter = cbundle_top_counter(&oper.input1).unwrap();
+        cbundle_insert(output, kmer, counter);
+        cbundle_pop(&mut oper.input1);
     }
     oper.finished = true;
 }
 
 #[doc = "Original function: CCountersSubtract::CCountersSubtract (KMC/kmc_tools/operations.h:218)"]
 pub fn ccounters_subtract_ccounters_subtract(
-    input1: Vec<(String, u32)>,
-    input2: Vec<(String, u32)>,
+    input1: cbundle_27145af4,
+    input2: cbundle_27145af4,
     counter_op_type: CounterOpType,
 ) -> ccounters_subtract {
     ccounters_subtract {
@@ -5975,80 +7091,155 @@ pub fn ccounters_subtract_ccounters_subtract(
 #[doc = "Original function: CCountersSubtract::NextBundle (KMC/kmc_tools/operations.h:221)"]
 pub fn ccounters_subtract_next_bundle(
     subtract: &mut ccounters_subtract,
-    output: &mut Vec<(String, u32)>,
-    max_size: usize,
+    output: &mut cbundle_27145af4,
+    progress: &mut cpercent_progress,
 ) {
+    use std::cmp::Ordering::*;
     let oper = &mut subtract.base;
-    while oper.pos1 < oper.input1.len() && oper.pos2 < oper.input2.len() {
-        let cmp = oper.input2[oper.pos2].0.cmp(&oper.input1[oper.pos1].0);
-        if cmp == std::cmp::Ordering::Less {
-            oper.pos2 += 1;
-        } else if cmp == std::cmp::Ordering::Equal {
-            c2_arg_oper_equals_to_ouput_bundle(oper, output);
-            oper.pos1 += 1;
-            oper.pos2 += 1;
-            if output.len() >= max_size {
-                return;
+    while !cbundle_finished(&mut oper.input1, progress)
+        && !cbundle_finished(&mut oper.input2, progress)
+    {
+        let kmer1 = cbundle_top_kmer(&oper.input1).unwrap();
+        let kmer2 = cbundle_top_kmer(&oper.input2).unwrap();
+        match kmer2.cmp(kmer1) {
+            Less => cbundle_pop(&mut oper.input2),
+            Equal => {
+                c2_arg_oper_equals_to_ouput_bundle(oper, output);
+                cbundle_pop(&mut oper.input1);
+                cbundle_pop(&mut oper.input2);
+                if cbundle_full(output) {
+                    return;
+                }
             }
-        } else {
-            output.push(oper.input1[oper.pos1].clone());
-            oper.pos1 += 1;
-            if output.len() >= max_size {
-                return;
+            Greater => {
+                let counter = cbundle_top_counter(&oper.input1).unwrap();
+                cbundle_insert(output, kmer1.to_owned(), counter);
+                cbundle_pop(&mut oper.input1);
+                if cbundle_full(output) {
+                    return;
+                }
             }
         }
     }
-    oper.pos2 = oper.input2.len();
-    while oper.pos1 < oper.input1.len() {
-        if output.len() >= max_size {
+    cbundle_ignore_rest(&mut oper.input2);
+    while !cbundle_finished(&mut oper.input1, progress) {
+        if cbundle_full(output) {
             return;
         }
-        output.push(oper.input1[oper.pos1].clone());
-        oper.pos1 += 1;
+        let kmer = cbundle_top_kmer(&oper.input1).unwrap().to_owned();
+        let counter = cbundle_top_counter(&oper.input1).unwrap();
+        cbundle_insert(output, kmer, counter);
+        cbundle_pop(&mut oper.input1);
     }
     oper.finished = true;
 }
 
 #[doc = "Original function: CComparer::CComparer (KMC/kmc_tools/operations.h:262)"]
-pub fn ccomparer_ccomparer(
-    mut input1: Vec<(String, u32)>,
-    mut input2: Vec<(String, u32)>,
-) -> ccomparer {
-    input1.sort_by(|a, b| a.0.cmp(&b.0));
-    input2.sort_by(|a, b| a.0.cmp(&b.0));
-    ccomparer {
-        input1,
-        input2,
-        ..Default::default()
-    }
+pub fn ccomparer_ccomparer(input1: cbundle_27145af4, input2: cbundle_27145af4) -> ccomparer {
+    ccomparer { input1, input2 }
 }
 
 #[doc = "Original function: CComparer::Equals (KMC/kmc_tools/operations.h:267)"]
-pub fn ccomparer_equals(comparer: &mut ccomparer) -> bool {
-    while comparer.pos1 < comparer.input1.len() && comparer.pos2 < comparer.input2.len() {
-        if comparer.input1[comparer.pos1].1 != comparer.input2[comparer.pos2].1 {
-            comparer.pos1 = comparer.input1.len();
-            comparer.pos2 = comparer.input2.len();
+pub fn ccomparer_equals(comparer: &mut ccomparer, progress: &mut cpercent_progress) -> bool {
+    while !cbundle_finished(&mut comparer.input1, progress)
+        && !cbundle_finished(&mut comparer.input2, progress)
+    {
+        if cbundle_top_counter(&comparer.input1) != cbundle_top_counter(&comparer.input2)
+            || cbundle_top_kmer(&comparer.input1) != cbundle_top_kmer(&comparer.input2)
+        {
+            cbundle_ignore_rest(&mut comparer.input1);
+            cbundle_ignore_rest(&mut comparer.input2);
             return false;
         }
-        if comparer.input1[comparer.pos1].0 != comparer.input2[comparer.pos2].0 {
-            comparer.pos1 = comparer.input1.len();
-            comparer.pos2 = comparer.input2.len();
-            return false;
-        }
-        comparer.pos1 += 1;
-        comparer.pos2 += 1;
+        cbundle_pop(&mut comparer.input1);
+        cbundle_pop(&mut comparer.input2);
     }
-    comparer.pos1 == comparer.input1.len() && comparer.pos2 == comparer.input2.len()
+    if !cbundle_finished(&mut comparer.input1, progress)
+        || !cbundle_finished(&mut comparer.input2, progress)
+    {
+        println!("one of input is not finished");
+        cbundle_ignore_rest(&mut comparer.input1);
+        cbundle_ignore_rest(&mut comparer.input2);
+        return false;
+    }
+    true
 }
 
 #[doc = "Original class: CSimpleOperation (KMC/kmc_tools/operations.h:298)"]
-#[derive(Clone, Debug, Default)]
-pub struct csimple_operation_e3c67154 {}
+#[derive(Debug)]
+pub struct csimple_operation_e3c67154 {
+    pub input1: cbundle_27145af4,
+    pub input2: cbundle_27145af4,
+    pub outputs: Vec<coutput_bundle>,
+    pub outputs_for_equals: Vec<usize>,
+    pub outputs_for_1st_lower: Vec<usize>,
+    pub outputs_for_2nd_lower: Vec<usize>,
+}
+
+#[doc = "Original function: CSimpleOperation::CSimpleOperation (KMC/kmc_tools/operations.h:309)"]
+pub fn csimple_operation_csimple_operation(
+    input1: cbundle_27145af4,
+    input2: cbundle_27145af4,
+    outputs: Vec<coutput_bundle>,
+) -> csimple_operation_e3c67154 {
+    use SimpleOpType::*;
+    let mut operation = csimple_operation_e3c67154 {
+        input1,
+        input2,
+        outputs,
+        outputs_for_equals: Vec::new(),
+        outputs_for_1st_lower: Vec::new(),
+        outputs_for_2nd_lower: Vec::new(),
+    };
+    for (i, output) in operation.outputs.iter().enumerate() {
+        let op_type = coutput_bundle_get_op_type(output);
+        if matches!(
+            op_type,
+            Intersect | Union | CountersSubtraction | ReverseCountersSubtraction
+        ) {
+            operation.outputs_for_equals.push(i);
+        }
+        if matches!(op_type, Union | KmersSubtraction | CountersSubtraction) {
+            operation.outputs_for_1st_lower.push(i);
+        }
+        if matches!(
+            op_type,
+            Union | ReverseKmersSubtraction | ReverseCountersSubtraction
+        ) {
+            operation.outputs_for_2nd_lower.push(i);
+        }
+    }
+    operation
+}
 
 #[doc = "Original struct: CEqNotifier (KMC/kmc_tools/operations.h:330)"]
 #[derive(Clone, Debug, Default)]
 pub struct ceq_notifier {}
+
+#[doc = "Original function: CEqNotifier::Notify (KMC/kmc_tools/operations.h:332)"]
+pub fn ceq_notifier_notify(
+    operation: &mut csimple_operation_e3c67154,
+    writers: &mut [cdb_writer_0a2b36d3],
+    kmer: &str,
+    counter1: u32,
+    counter2: u32,
+) -> Result<(), String> {
+    for &i in &operation.outputs_for_equals {
+        let output = &mut operation.outputs[i];
+        let counter = if output.op_type == SimpleOpType::ReverseCountersSubtraction {
+            coutput_bundle_get_counter(output, counter2, counter1)
+        } else {
+            coutput_bundle_get_counter(output, counter1, counter2)
+        };
+        coutput_bundle_insert_and_send_if_full(
+            output,
+            kmer.to_owned(),
+            counter,
+            Some(&mut writers[i]),
+        )?;
+    }
+    Ok(())
+}
 
 #[doc = "Original struct: CEqNotifierEmpty (KMC/kmc_tools/operations.h:345)"]
 #[derive(Clone, Debug, Default)]
@@ -6058,6 +7249,24 @@ pub struct ceq_notifier_empty {}
 #[derive(Clone, Debug, Default)]
 pub struct c1st_lower_notifier {}
 
+#[doc = "Original function: C1stLowerNotifier::Notify (KMC/kmc_tools/operations.h:352)"]
+pub fn c1st_lower_notifier_notify(
+    operation: &mut csimple_operation_e3c67154,
+    writers: &mut [cdb_writer_0a2b36d3],
+    kmer: &str,
+    counter: u32,
+) -> Result<(), String> {
+    for &i in &operation.outputs_for_1st_lower {
+        coutput_bundle_insert_and_send_if_full(
+            &mut operation.outputs[i],
+            kmer.to_owned(),
+            counter,
+            Some(&mut writers[i]),
+        )?;
+    }
+    Ok(())
+}
+
 #[doc = "Original struct: CLowerNotifierEmpty (KMC/kmc_tools/operations.h:358)"]
 #[derive(Clone, Debug, Default)]
 pub struct clower_notifier_empty {}
@@ -6065,6 +7274,93 @@ pub struct clower_notifier_empty {}
 #[doc = "Original struct: C2ndLowerNotifier (KMC/kmc_tools/operations.h:363)"]
 #[derive(Clone, Debug, Default)]
 pub struct c2nd_lower_notifier {}
+
+#[doc = "Original function: C2ndLowerNotifier::Notify (KMC/kmc_tools/operations.h:365)"]
+pub fn c2nd_lower_notifier_notify(
+    operation: &mut csimple_operation_e3c67154,
+    writers: &mut [cdb_writer_0a2b36d3],
+    kmer: &str,
+    counter: u32,
+) -> Result<(), String> {
+    for &i in &operation.outputs_for_2nd_lower {
+        coutput_bundle_insert_and_send_if_full(
+            &mut operation.outputs[i],
+            kmer.to_owned(),
+            counter,
+            Some(&mut writers[i]),
+        )?;
+    }
+    Ok(())
+}
+
+#[doc = "Original function: CSimpleOperation::process_impl (KMC/kmc_tools/operations.h:373)"]
+pub fn csimple_operation_process_impl(
+    operation: &mut csimple_operation_e3c67154,
+    writers: &mut [cdb_writer_0a2b36d3],
+    progress: &mut cpercent_progress,
+) -> Result<(), String> {
+    use std::cmp::Ordering::*;
+    while !cbundle_finished(&mut operation.input1, progress)
+        && !cbundle_finished(&mut operation.input2, progress)
+    {
+        let kmer1 = cbundle_top_kmer(&operation.input1).unwrap();
+        let kmer2 = cbundle_top_kmer(&operation.input2).unwrap();
+        let counter1 = cbundle_top_counter(&operation.input1).unwrap();
+        let counter2 = cbundle_top_counter(&operation.input2).unwrap();
+        match kmer1.cmp(kmer2) {
+            Equal => {
+                let kmer = kmer1.to_owned();
+                ceq_notifier_notify(operation, writers, &kmer, counter1, counter2)?;
+                cbundle_pop(&mut operation.input1);
+                cbundle_pop(&mut operation.input2);
+            }
+            Less => {
+                let kmer = kmer1.to_owned();
+                c1st_lower_notifier_notify(operation, writers, &kmer, counter1)?;
+                cbundle_pop(&mut operation.input1);
+            }
+            Greater => {
+                let kmer = kmer2.to_owned();
+                c2nd_lower_notifier_notify(operation, writers, &kmer, counter2)?;
+                cbundle_pop(&mut operation.input2);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[doc = "Original function: CSimpleOperation::Process (KMC/kmc_tools/operations.h:493)"]
+pub fn csimple_operation_process(
+    operation: &mut csimple_operation_e3c67154,
+    writers: &mut [cdb_writer_0a2b36d3],
+    progress: &mut cpercent_progress,
+) -> Result<(), String> {
+    csimple_operation_process_impl(operation, writers, progress)?;
+    if operation.outputs_for_1st_lower.is_empty() {
+        cbundle_ignore_rest(&mut operation.input1);
+    } else {
+        while !cbundle_finished(&mut operation.input1, progress) {
+            let kmer = cbundle_top_kmer(&operation.input1).unwrap().to_owned();
+            let counter = cbundle_top_counter(&operation.input1).unwrap();
+            c1st_lower_notifier_notify(operation, writers, &kmer, counter)?;
+            cbundle_pop(&mut operation.input1);
+        }
+    }
+    if operation.outputs_for_2nd_lower.is_empty() {
+        cbundle_ignore_rest(&mut operation.input2);
+    } else {
+        while !cbundle_finished(&mut operation.input2, progress) {
+            let kmer = cbundle_top_kmer(&operation.input2).unwrap().to_owned();
+            let counter = cbundle_top_counter(&operation.input2).unwrap();
+            c2nd_lower_notifier_notify(operation, writers, &kmer, counter)?;
+            cbundle_pop(&mut operation.input2);
+        }
+    }
+    for (output, writer) in operation.outputs.iter_mut().zip(writers) {
+        coutput_bundle_notify_finish(output, Some(writer))?;
+    }
+    Ok(())
+}
 
 #[doc = "Original class: COutputParser (KMC/kmc_tools/output_parser.h:35)"]
 #[derive(Clone, Debug, Default)]
@@ -6083,6 +7379,7 @@ pub struct cparameters_parser {
     pub pos: usize,
     pub config: cconfig,
     pub warnings: Vec<String>,
+    pub print_usage_on_error: bool,
 }
 
 #[doc = "Original class: CParser (KMC/kmc_tools/parser.h:28)"]
@@ -6184,12 +7481,12 @@ pub fn csuf_write_queue_push(queue: &mut csuf_write_queue, buf: &mut Vec<u8>, si
     if queue.content.len() >= queue.max_inside as usize {
         return false;
     }
-    let old = std::mem::replace(buf, vec![0; queue.buf_size as usize]);
+    let old = std::mem::replace(buf, Vec::with_capacity(queue.buf_size as usize));
     queue.content.push_back((old, size));
     true
 }
 
-#[doc = "Original function: CSufWriteQueue::pop (KMC/kmc_tools/queues.h:61)"]
+#[doc = "Original function: CSufWriteQueue::pop (KMC/kmc_tools/queues.h:58)"]
 pub fn csuf_write_queue_pop(queue: &mut csuf_write_queue) -> Option<(Vec<u8>, u32)> {
     if queue.n_writers == 0 && queue.content.is_empty() {
         return None;
@@ -6197,12 +7494,12 @@ pub fn csuf_write_queue_pop(queue: &mut csuf_write_queue) -> Option<(Vec<u8>, u3
     queue.content.pop_front()
 }
 
-#[doc = "Original function: CSufWriteQueue::mark_completed (KMC/kmc_tools/queues.h:81)"]
+#[doc = "Original function: CSufWriteQueue::mark_completed (KMC/kmc_tools/queues.h:78)"]
 pub fn csuf_write_queue_mark_completed(queue: &mut csuf_write_queue) {
     queue.n_writers = queue.n_writers.wrapping_sub(1);
 }
 
-#[doc = "Original function: CCircularQueue::CCircularQueue (KMC/kmc_tools/queues.h:103)"]
+#[doc = "Original function: CCircularQueue::CCircularQueue (KMC/kmc_tools/queues.h:100)"]
 pub fn ccircular_queue_ccircular_queue(size: i32, bundle_size: u32) -> ccircular_queue {
     let size = size.max(0) as usize;
     let mut buff = Vec::with_capacity(size);
@@ -6246,7 +7543,7 @@ pub fn ccircular_queue_push(queue: &mut ccircular_queue, bundle_data: &mut cbund
     true
 }
 
-#[doc = "Original function: CCircularQueue::pop (KMC/kmc_tools/queues.h:140)"]
+#[doc = "Original function: CCircularQueue::pop (KMC/kmc_tools/queues.h:137)"]
 pub fn ccircular_queue_pop(queue: &mut ccircular_queue, bundle_data: &mut cbundle_data) -> bool {
     if queue.forced_to_finish {
         return false;
@@ -6264,7 +7561,7 @@ pub fn ccircular_queue_pop(queue: &mut ccircular_queue, bundle_data: &mut cbundl
     true
 }
 
-#[doc = "Original function: CCircularQueue::mark_completed (KMC/kmc_tools/queues.h:164)"]
+#[doc = "Original function: CCircularQueue::mark_completed (KMC/kmc_tools/queues.h:158)"]
 pub fn ccircular_queue_mark_completed(queue: &mut ccircular_queue) {
     queue.is_completed = true;
 }
@@ -6327,7 +7624,7 @@ pub fn cmemory_pool_reserve(pool: &mut cmemory_pool) -> Option<u32> {
     Some(idx)
 }
 
-#[doc = "Original function: CMemoryPool::free (KMC/kmc_tools/queues.h:311)"]
+#[doc = "Original function: CMemoryPool::free (KMC/kmc_tools/queues.h:309)"]
 pub fn cmemory_pool_free(pool: &mut cmemory_pool, part: u32) {
     pool.stack.push(part);
     pool.n_parts_free += 1;
@@ -6355,12 +7652,12 @@ pub fn cpart_queue_completed(queue: &cpart_queue) -> bool {
     queue.q.is_empty() && queue.n_readers == 0
 }
 
-#[doc = "Original function: CPartQueue::mark_completed (KMC/kmc_tools/queues.h:368)"]
+#[doc = "Original function: CPartQueue::mark_completed (KMC/kmc_tools/queues.h:369)"]
 pub fn cpart_queue_mark_completed(queue: &mut cpart_queue) {
     queue.n_readers -= 1;
 }
 
-#[doc = "Original function: CPartQueue::push (KMC/kmc_tools/queues.h:374)"]
+#[doc = "Original function: CPartQueue::push (KMC/kmc_tools/queues.h:375)"]
 pub fn cpart_queue_push(queue: &mut cpart_queue, part: Vec<u8>, size: u64) {
     queue.q.push_back((part, size));
 }
@@ -6449,12 +7746,15 @@ pub fn cfastq_reader_cfastq_reader(
         opened: false,
         cursor: 0,
         data: Vec::new(),
+        input: None,
+        end_reached: false,
     }
 }
 
 #[doc = "Original function: CFastqReader::~CFastqReader (KMC/kmc_tools/fastq_reader.cpp:49)"]
 pub fn cfastq_reader_destructor_cfastq_reader(reader: &mut cfastq_reader) {
     reader.opened = false;
+    reader.input = None;
     reader.part.clear();
     reader.data.clear();
 }
@@ -6487,23 +7787,17 @@ pub fn cfastq_reader_open_files(reader: &mut cfastq_reader) -> bool {
     if reader.opened {
         return false;
     }
-    let data = if reader.mode == FastqReaderMode::Gzip {
-        let Ok(file) = std::fs::File::open(&reader.input_file_name) else {
-            return false;
-        };
-        let mut decoder = flate2::read::MultiGzDecoder::new(file);
-        let mut data = Vec::new();
-        if std::io::Read::read_to_end(&mut decoder, &mut data).is_err() {
-            return false;
-        }
-        data
-    } else {
-        let Ok(data) = std::fs::read(&reader.input_file_name) else {
-            return false;
-        };
-        data
+    let Ok(file) = File::open(&reader.input_file_name) else {
+        return false;
     };
-    reader.data = data;
+    reader.data.clear();
+    reader.part.clear();
+    reader.end_reached = false;
+    let input = BufReader::new(file);
+    reader.input = Some(match reader.mode {
+        FastqReaderMode::Plain => FastqInput::Plain(input),
+        FastqReaderMode::Gzip => FastqInput::Gzip(flate2::read::MultiGzDecoder::new(input)),
+    });
     reader.cursor = 0;
     reader.part_filled = 0;
     reader.opened = true;
@@ -6515,10 +7809,33 @@ pub fn cfastq_reader_get_part(reader: &mut cfastq_reader) -> Result<Option<Vec<u
     if !reader.opened || cfastq_reader_is_eof(reader) {
         return Ok(None);
     }
-    let end = std::cmp::min(reader.data.len(), reader.cursor + reader.part_size as usize);
-    let total = &reader.data[reader.cursor..end];
+    let total = if let Some(input) = &mut reader.input {
+        let target = reader.part_size as usize;
+        let mut filled = reader.part.len();
+        reader.part.resize(target, 0);
+        while filled < target {
+            let count = input.read(&mut reader.part[filled..]).map_err(|error| {
+                format!(
+                    "Error: Cannot read file {}: {error}\n",
+                    reader.input_file_name
+                )
+            })?;
+            if count == 0 {
+                reader.end_reached = true;
+                break;
+            }
+            filled += count;
+        }
+        reader.part.truncate(filled);
+        &reader.part[..]
+    } else {
+        let end = reader
+            .data
+            .len()
+            .min(reader.cursor + reader.part_size as usize);
+        &reader.data[reader.cursor..end]
+    };
     if total.is_empty() {
-        reader.cursor = end;
         return Ok(None);
     }
 
@@ -6592,8 +7909,18 @@ pub fn cfastq_reader_get_part(reader: &mut cfastq_reader) -> Result<Option<Vec<u
         line_end[k + 3] as usize
     };
 
+    if cut == 0 {
+        return Err("Error: Wrong input file!\n".to_string());
+    }
     let out = total[..cut].to_vec();
-    reader.cursor += cut;
+    if reader.input.is_some() {
+        let length = reader.part.len() - cut;
+        reader.part.copy_within(cut.., 0);
+        reader.part.truncate(length);
+        reader.part_filled = length as u64;
+    } else {
+        reader.cursor += cut;
+    }
     Ok(Some(out))
 }
 
@@ -6640,7 +7967,11 @@ pub fn cfastq_reader_is_eof(reader: &cfastq_reader) -> bool {
     if !reader.opened {
         return true;
     }
-    reader.cursor >= reader.data.len()
+    if reader.input.is_some() {
+        reader.end_reached && reader.part.is_empty()
+    } else {
+        reader.cursor >= reader.data.len()
+    }
 }
 
 #[doc = "Original function: CWFastqReader::CWFastqReader (KMC/kmc_tools/fastq_reader.cpp:292)"]
@@ -6663,6 +7994,19 @@ pub fn cwfastq_reader_destructor_cwfastq_reader(_reader: cwfastq_reader) {}
 
 #[doc = "Original function: CWFastqReader::operator() (KMC/kmc_tools/fastq_reader.cpp:313)"]
 pub fn cwfastq_reader_operator(reader: &mut cwfastq_reader) -> Result<(), String> {
+    let mut parts = std::mem::take(&mut reader.parts);
+    let result = cwfastq_reader_consume_parts(reader, |part| {
+        parts.push(part);
+        Ok(())
+    });
+    reader.parts = parts;
+    result
+}
+
+fn cwfastq_reader_consume_parts(
+    reader: &mut cwfastq_reader,
+    mut consume: impl FnMut(Vec<u8>) -> Result<(), String>,
+) -> Result<(), String> {
     for file_name in reader.input_files.clone() {
         reader.file_name = file_name.clone();
         let mut fqr =
@@ -6671,7 +8015,7 @@ pub fn cwfastq_reader_operator(reader: &mut cwfastq_reader) -> Result<(), String
         cfastq_reader_set_part_size(&mut fqr, reader.part_size);
         if cfastq_reader_open_files(&mut fqr) {
             while let Some(part) = cfastq_reader_get_part(&mut fqr)? {
-                reader.parts.push(part);
+                consume(part)?;
             }
         } else {
             reader
@@ -6777,11 +8121,20 @@ pub fn cfastq_writer_cfastq_writer(
 pub fn cfastq_writer_process(writer: &mut cfastq_writer) -> Result<(), String> {
     let mut out = std::fs::File::create(&writer.output_src)
         .map_err(|_| format!("cannot open file :{}", writer.output_src))?;
-    for part in &writer.filtered_parts {
-        std::io::Write::write_all(&mut out, part)
-            .map_err(|_| format!("Error while writing to {}\n", writer.output_src))?;
-    }
+    cfastq_writer_write_parts(&mut out, &writer.filtered_parts, &writer.output_src)?;
     writer.filtered_parts.clear();
+    Ok(())
+}
+
+fn cfastq_writer_write_parts(
+    out: &mut impl Write,
+    parts: &[Vec<u8>],
+    path: &str,
+) -> Result<(), String> {
+    for part in parts {
+        out.write_all(part)
+            .map_err(|_| format!("Error while writing to {path}\n"))?;
+    }
     Ok(())
 }
 
@@ -6808,34 +8161,51 @@ pub fn ckmer_file_header_ckmer_file_header(file_name: &str) -> Result<ckmer_file
     }
 
     let pre_name = format!("{file_name}.kmc_pre");
-    let data =
-        std::fs::read(&pre_name).map_err(|_| format!("Error: Cannot open file {pre_name}\n"))?;
-    if data.len() < 4 {
-        return Err(format!("Error while reading start marker in {pre_name}\n"));
-    }
-    if &data[0..4] != b"KMCP" {
+    let mut file =
+        File::open(&pre_name).map_err(|_| format!("Error: Cannot open file {pre_name}\n"))?;
+    let mut marker = [0; 4];
+    file.read_exact(&mut marker)
+        .map_err(|_| format!("Error while reading start marker in {pre_name}\n"))?;
+    if marker != *b"KMCP" {
         return Err(format!("Error: wrong start marker in {pre_name}\n"));
     }
-    if &data[data.len() - 4..] != b"KMCP" {
+    let marker_start = file
+        .seek(SeekFrom::End(-4))
+        .map_err(|_| format!("Error while reading end marker in {pre_name}\n"))?;
+    file.read_exact(&mut marker)
+        .map_err(|_| format!("Error while reading end marker in {pre_name}\n"))?;
+    if marker != *b"KMCP" {
         return Err(format!("Error: wrong end marker in {pre_name}\n"));
     }
-    if data.len() < 12 {
-        return Err(format!("Error while reading end marker in {pre_name}\n"));
-    }
-
-    let header_offset =
-        u32::from_le_bytes(data[data.len() - 8..data.len() - 4].try_into().unwrap());
-    let db_version = u32::from_le_bytes(data[data.len() - 12..data.len() - 8].try_into().unwrap());
+    let file_size = marker_start + 4;
+    let end_error = || format!("Error while reading end marker in {pre_name}\n");
+    file.seek(SeekFrom::End(-12)).map_err(|_| end_error())?;
+    let mut word = [0; 4];
+    file.read_exact(&mut word).map_err(|_| end_error())?;
+    let db_version = u32::from_le_bytes(word);
+    file.read_exact(&mut word).map_err(|_| end_error())?;
+    let header_offset = u32::from_le_bytes(word);
     let kmer_file_type = if db_version == 0x200 {
         KmerFileType::Kmc2
     } else {
         KmerFileType::Kmc1
     };
-    let header_start = data
-        .len()
-        .checked_sub(header_offset as usize + 8)
-        .ok_or_else(|| format!("Error while reading start marker in {pre_name}\n"))?;
-    let mut p = header_start;
+    let start_error = || format!("Error while reading start marker in {pre_name}\n");
+    let header_start = file_size
+        .checked_sub(u64::from(header_offset) + 8)
+        .ok_or_else(start_error)?;
+    let fields = if kmer_file_type == KmerFileType::Kmc2 {
+        44
+    } else {
+        40
+    };
+    let mut header_bytes = [0; 44];
+    file.seek(SeekFrom::Start(header_start))
+        .map_err(|_| start_error())?;
+    file.read_exact(&mut header_bytes[..fields])
+        .map_err(|_| start_error())?;
+    let data = &header_bytes[..fields];
+    let mut p = 0;
     let read_u32 = |p: &mut usize| -> Result<u32, String> {
         let end = *p + 4;
         let bytes = data
@@ -6887,12 +8257,11 @@ pub fn ckmer_file_header_ckmer_file_header(file_name: &str) -> Result<ckmer_file
             .wrapping_shl(signature_len.wrapping_mul(2))
             .wrapping_add(1)
             .wrapping_mul(4);
-        no_of_bins = (data
-            .len()
+        no_of_bins = (file_size
             .wrapping_sub(8)
             .wrapping_sub(12)
-            .wrapping_sub(header_offset as usize)
-            .wrapping_sub(map_size as usize) as u64
+            .wrapping_sub(u64::from(header_offset))
+            .wrapping_sub(map_size)
             / single_lut_size) as u32;
     }
 
@@ -6928,10 +8297,15 @@ pub fn ckmer_file_header_is_kff_file(fname: &mut String) -> bool {
             return false;
         }
     };
-    let Ok(data) = std::fs::read(&path) else {
+    let Ok(mut file) = File::open(&path) else {
         return false;
     };
-    data.len() >= 6 && &data[0..3] == b"KFF" && &data[data.len() - 3..] == b"KFF"
+    let mut marker = [0; 3];
+    file.read_exact(&mut marker).is_ok()
+        && marker == *b"KFF"
+        && file.seek(SeekFrom::End(-3)).is_ok_and(|pos| pos >= 3)
+        && file.read_exact(&mut marker).is_ok()
+        && marker == *b"KFF"
 }
 
 #[doc = "Original function: CKmerFileHeader::read_from_kff_file (KMC/kmc_tools/kmer_file_header.cpp:128)"]
@@ -7319,7 +8693,7 @@ pub fn coutput_parser_argument(parser: &mut coutput_parser) -> Result<cexpressio
         let Some(desc_pos) = parser.input.get(&variable).copied() else {
             return Err(format!("Error: variable {variable} was not defined"));
         };
-        let res = cinput_node_get_execution_root(&cinput_node_cinput_node(desc_pos));
+        let res = cinput_node_cinput_node(desc_pos).base;
         coutput_parser_next_token(parser);
         return Ok(res);
     }
@@ -7344,8 +8718,7 @@ pub fn coutput_parser_term_op(
     left: cexpression_node,
 ) -> Result<cexpression_node, String> {
     if parser.curr_token.1 == TokenType::MulOper {
-        let mut node =
-            cintersection_node_get_execution_root(&cintersection_node_cintersection_node());
+        let mut node = cintersection_node_cintersection_node().base.base;
         cexpression_node_add_left_child(&mut node, left);
         coutput_parser_next_token(parser);
         coutput_parser_modifier(parser, &mut node);
@@ -7390,13 +8763,15 @@ pub fn coutput_parser_sum_op(
     ) {
         let token_type = parser.curr_token.1;
         let mut node = match token_type {
-            TokenType::PlusOper => cunion_node_get_execution_root(&cunion_node_cunion_node()),
-            TokenType::StrictMinusOper => ckmers_subtraction_node_get_execution_root(
-                &ckmers_subtraction_node_ckmers_subtraction_node(),
-            ),
-            TokenType::CounterMinusOper => ccounters_subtraction_node_get_execution_root(
-                &ccounters_subtraction_node_ccounters_subtraction_node(),
-            ),
+            TokenType::PlusOper => cunion_node_cunion_node().base.base,
+            TokenType::StrictMinusOper => {
+                ckmers_subtraction_node_ckmers_subtraction_node().base.base
+            }
+            TokenType::CounterMinusOper => {
+                ccounters_subtraction_node_ccounters_subtraction_node()
+                    .base
+                    .base
+            }
             _ => cexpression_node::default(),
         };
         cexpression_node_add_left_child(&mut node, left);
@@ -7445,11 +8820,18 @@ pub fn cparameters_parser_parse_int_or_float(
     int_val: &mut u32,
     param_name: &str,
 ) -> Result<(), String> {
-    let arg = parser
-        .argv
-        .get(parser.pos)
-        .ok_or_else(|| format!("Error: wrong value for fastq input parameter: {param_name}\n"))?;
-    let value = if arg.len() >= 3 { &arg[3..] } else { "" };
+    const OPTIONS: crate::kmc_cli::CompactOptions = &[
+        ("-ci", crate::kmc_cli::CompactOption::Text),
+        ("-cx", crate::kmc_cli::CompactOption::Text),
+    ];
+    let Some((_, crate::kmc_cli::CompactValue::Text(value))) =
+        cparameters_parser_compact_option(&parser.argv, parser.pos, OPTIONS)
+    else {
+        return Err(format!(
+            "Error: wrong value for fastq input parameter: {param_name}\n"
+        ));
+    };
+    let value = value.as_str();
     if value.contains('.') {
         *float_value = c_atof_f32!(value);
         parser.pos += 1;
@@ -7481,6 +8863,21 @@ pub fn cparameters_parser_parse_int_or_float(
     Ok(())
 }
 
+// Database and file operands carry their own compact option groups.
+fn cparameters_parser_compact_option(
+    argv: &[String],
+    position: usize,
+    options: crate::kmc_cli::CompactOptions,
+) -> Option<(&'static str, crate::kmc_cli::CompactValue)> {
+    let token = argv.get(position)?;
+    let arguments = [String::new(), token.clone()];
+    let matches = crate::kmc_cli::parse_compact_args("kmc_tools", &arguments, options, &[]).ok()?;
+    crate::kmc_cli::ordered_compact_options(&matches, options)
+        .into_iter()
+        .next()
+        .map(|(spelling, value)| (spelling, value.clone()))
+}
+
 #[doc = "Original function: CParametersParser::parse_global_params (KMC/kmc_tools/parameters_parser.cpp:58)"]
 pub fn cparameters_parser_parse_global_params(
     parser: &mut cparameters_parser,
@@ -7496,23 +8893,23 @@ pub fn cparameters_parser_parse_global_params(
             .map(|arg| arg.starts_with('-'))
             .unwrap_or(false)
     {
+        use crate::kmc_cli::{CompactOption, CompactValue};
+        const OPTIONS: crate::kmc_cli::CompactOptions = &[
+            ("-t", CompactOption::Int),
+            ("-v", CompactOption::PrefixSwitch),
+            ("-hp", CompactOption::PrefixSwitch),
+        ];
         let arg = &parser.argv[parser.pos];
-        if arg.starts_with("-t") {
-            if arg.len() < 3 {
-                return Err("Error: -t require value\n".to_string());
+        match cparameters_parser_compact_option(&parser.argv, parser.pos, OPTIONS) {
+            Some(("-t", CompactValue::Int(threads))) if arg.len() > 2 => {
+                parser.config.avaiable_threads = threads as u32;
             }
-            let value = &arg[2..];
-            parser.config.avaiable_threads = c_atoi_i32!(value) as u32;
-            parser.pos += 1;
-        } else if arg.as_bytes().get(1) == Some(&b'v') {
-            parser.config.verbose = true;
-            parser.pos += 1;
-        } else if arg.starts_with("-hp") {
-            parser.config.percent_progress.hide_progress = true;
-            parser.pos += 1;
-        } else {
-            return Err(format!("Error: unknown global option {arg}\n"));
+            Some(("-t", _)) => return Err("Error: -t require value\n".to_string()),
+            Some(("-v", _)) => parser.config.verbose = true,
+            Some(("-hp", _)) => parser.config.percent_progress.hide_progress = true,
+            _ => return Err(format!("Error: unknown global option {arg}\n")),
         }
+        parser.pos += 1;
     }
     Ok(())
 }
@@ -7555,12 +8952,18 @@ pub fn cparameters_parser_read_input_fastq_desc(
 
     let mut force_float = false;
     let mut force_int = false;
+    use crate::kmc_cli::{CompactOption, CompactValue};
+    const OPTIONS: crate::kmc_cli::CompactOptions = &[
+        ("-ci", CompactOption::Text),
+        ("-cx", CompactOption::Text),
+        ("-f", CompactOption::Text),
+    ];
     for _ in 0..3 {
         if parser.pos >= parser.argc || !parser.argv[parser.pos].starts_with('-') {
             break;
         }
-        let arg = parser.argv[parser.pos].clone();
-        if arg.starts_with("-ci") {
+        let option = cparameters_parser_compact_option(&parser.argv, parser.pos, OPTIONS);
+        if matches!(&option, Some(("-ci", _))) {
             let mut f_min = parser.config.filtering_params.f_min_kmers;
             let mut n_min = parser.config.filtering_params.n_min_kmers;
             cparameters_parser_parse_int_or_float(
@@ -7573,7 +8976,7 @@ pub fn cparameters_parser_read_input_fastq_desc(
             )?;
             parser.config.filtering_params.f_min_kmers = f_min;
             parser.config.filtering_params.n_min_kmers = n_min;
-        } else if arg.starts_with("-cx") {
+        } else if matches!(&option, Some(("-cx", _))) {
             let mut f_max = parser.config.filtering_params.f_max_kmers;
             let mut n_max = parser.config.filtering_params.n_max_kmers;
             cparameters_parser_parse_int_or_float(
@@ -7586,14 +8989,21 @@ pub fn cparameters_parser_read_input_fastq_desc(
             )?;
             parser.config.filtering_params.f_max_kmers = f_max;
             parser.config.filtering_params.n_max_kmers = n_max;
-        } else if arg.starts_with("-f") {
-            let file_type = match arg.as_bytes().get(2) {
+        } else if let Some(("-f", CompactValue::Text(format))) = option {
+            let file_type = match format.as_bytes().first() {
                 Some(b'a') => FilteringFileType::Fasta,
                 Some(b'q') => FilteringFileType::Fastq,
-                _ => return Err(format!("Error: unknow parameter {arg}\n")),
+                _ => {
+                    return Err(format!(
+                        "Error: unknow parameter {}\n",
+                        parser.argv[parser.pos]
+                    ))
+                }
             };
             parser.config.filtering_params.input_file_type = file_type;
             parser.pos += 1;
+        } else {
+            break;
         }
     }
     parser.config.filtering_params.output_file_type =
@@ -7619,8 +9029,12 @@ pub fn cparameters_parser_read_output_fastq_desc(
 
     while parser.pos < parser.argc && parser.argv[parser.pos].starts_with('-') {
         let arg = &parser.argv[parser.pos];
-        if arg.starts_with("-f") {
-            parser.config.filtering_params.output_file_type = match arg.as_bytes().get(2) {
+        use crate::kmc_cli::{CompactOption, CompactValue};
+        const OPTIONS: crate::kmc_cli::CompactOptions = &[("-f", CompactOption::Text)];
+        if let Some(("-f", CompactValue::Text(format))) =
+            cparameters_parser_compact_option(&parser.argv, parser.pos, OPTIONS)
+        {
+            parser.config.filtering_params.output_file_type = match format.as_bytes().first() {
                 Some(b'q') => FilteringFileType::Fastq,
                 Some(b'a') => FilteringFileType::Fasta,
                 _ => return Err(format!("Error: unknown parameter {arg}\n")),
@@ -7645,14 +9059,17 @@ pub fn cparameters_parser_read_filter_params(parser: &mut cparameters_parser) ->
     let mut warnings = Vec::new();
     while parser.pos < parser.argc && parser.argv[parser.pos].starts_with('-') {
         let arg = &parser.argv[parser.pos];
-        if arg.starts_with("-t") {
-            parser.config.filtering_params.filter_mode = FilterMode::Trim;
-        } else if arg.starts_with("-hm") {
-            parser.config.filtering_params.filter_mode = FilterMode::HardMask;
-        } else {
-            warnings.push(format!(
+        use crate::kmc_cli::CompactOption;
+        const OPTIONS: crate::kmc_cli::CompactOptions = &[
+            ("-t", CompactOption::PrefixSwitch),
+            ("-hm", CompactOption::PrefixSwitch),
+        ];
+        match cparameters_parser_compact_option(&parser.argv, parser.pos, OPTIONS) {
+            Some(("-t", _)) => parser.config.filtering_params.filter_mode = FilterMode::Trim,
+            Some(("-hm", _)) => parser.config.filtering_params.filter_mode = FilterMode::HardMask,
+            _ => warnings.push(format!(
                 "Warning: Unknow parameter for filter operation: {arg}\n"
-            ));
+            )),
         }
         parser.pos += 1;
     }
@@ -7693,28 +9110,28 @@ pub fn cparameters_parser_read_input_desc(
         if parser.pos >= parser.argc || !parser.argv[parser.pos].starts_with('-') {
             break;
         }
-        let arg = parser.argv[parser.pos].clone();
-        if arg.starts_with("-ci") {
-            let raw = &arg[3..];
-            let parsed = c_atoi_i32!(raw);
-            let (value, warning) = cparameters_parser_replace_zero(parsed as u32, "-ci", 1);
-            parser.config.input_desc.last_mut().unwrap().cutoff_min = value;
-            if !warning.is_empty() {
-                warnings.push(warning);
-            }
-            parser.pos += 1;
-        } else if arg.starts_with("-cx") {
-            let raw = &arg[3..];
-            let parsed = c_atoi_i32!(raw);
-            let (value, warning) = cparameters_parser_replace_zero(parsed as u32, "-cx", 1);
-            parser.config.input_desc.last_mut().unwrap().cutoff_max = value as u64;
-            if !warning.is_empty() {
-                warnings.push(warning);
-            }
-            parser.pos += 1;
+        use crate::kmc_cli::{CompactOption, CompactValue};
+        const OPTIONS: crate::kmc_cli::CompactOptions =
+            &[("-ci", CompactOption::Int), ("-cx", CompactOption::Int)];
+        let Some((option, CompactValue::Int(parsed))) =
+            cparameters_parser_compact_option(&parser.argv, parser.pos, OPTIONS)
+        else {
+            return Err(format!(
+                "Error: Unknow parameter: {}",
+                parser.argv[parser.pos]
+            ));
+        };
+        let (value, warning) = cparameters_parser_replace_zero(parsed as u32, option, 1);
+        let desc = parser.config.input_desc.last_mut().unwrap();
+        if option == "-ci" {
+            desc.cutoff_min = value;
         } else {
-            return Err(format!("Error: Unknow parameter: {arg}"));
+            desc.cutoff_max = u64::from(value);
         }
+        if !warning.is_empty() {
+            warnings.push(warning);
+        }
+        parser.pos += 1;
     }
     Ok(warnings)
 }
@@ -7737,6 +9154,7 @@ pub fn cparameters_parser_read_output_for_transform(
         "set_counts" => {
             parser.pos += 1;
             if parser.pos >= parser.argc {
+                parser.print_usage_on_error = true;
                 return Err("Error: set_counts operation requires count value\n".to_string());
             }
             let arg = &parser.argv[parser.pos];
@@ -7775,6 +9193,7 @@ pub fn cparameters_parser_read_output_for_transform(
             TransformOpType::SetCounts
         }
         _ => {
+            parser.print_usage_on_error = true;
             return Err(format!(
                 "Error: unknown operation: {}\n",
                 parser.argv[parser.pos]
@@ -7796,7 +9215,13 @@ pub fn cparameters_parser_read_output_for_transform(
         if !arg.starts_with('-') {
             break;
         }
-        if arg == "-s" {
+        if cparameters_parser_compact_option(
+            &parser.argv,
+            parser.pos,
+            &[("-s", crate::kmc_cli::CompactOption::ExactSwitch)],
+        )
+        .is_some()
+        {
             if parser.config.transform_output_desc.last().unwrap().op_type == TransformOpType::Dump
             {
                 parser
@@ -7806,6 +9231,7 @@ pub fn cparameters_parser_read_output_for_transform(
                     .unwrap()
                     .sorted_output = true;
             } else {
+                parser.print_usage_on_error = true;
                 return Err("Error: -s parameter allowed only for dump operation\n".to_string());
             }
         } else {
@@ -7840,80 +9266,53 @@ pub fn cparameters_parser_read_output_for_transform(
             .counter_value = counter_value;
     }
 
-    while parser.pos < parser.argc {
-        let arg = parser.argv[parser.pos].clone();
-        if !arg.starts_with('-') {
-            break;
-        }
-        if let Some(value) = arg.strip_prefix("-ci") {
-            let parsed = c_atoi_i32!(value);
-            let (value, warning) = cparameters_parser_replace_zero(parsed as u32, "-ci", 1);
-            parser
-                .config
-                .transform_output_desc
-                .last_mut()
-                .unwrap()
-                .cutoff_min = value;
-            if !warning.is_empty() {
-                parser.warnings.push(warning);
-            }
-            parser.pos += 1;
-        } else if let Some(value) = arg.strip_prefix("-cx") {
-            let parsed = c_atoi_i32!(value);
-            let (value, warning) = cparameters_parser_replace_zero(parsed as u32, "-cx", 1);
-            parser
-                .config
-                .transform_output_desc
-                .last_mut()
-                .unwrap()
-                .cutoff_max = value as u64;
-            if !warning.is_empty() {
-                parser.warnings.push(warning);
-            }
-            parser.pos += 1;
-        } else if let Some(value) = arg.strip_prefix("-cs") {
-            let parsed = c_atoi_i32!(value);
-            let (value, warning) = cparameters_parser_replace_zero(parsed as u32, "-cs", 1);
-            parser
-                .config
-                .transform_output_desc
-                .last_mut()
-                .unwrap()
-                .counter_max = value;
-            if !warning.is_empty() {
-                parser.warnings.push(warning);
-            }
-            parser.pos += 1;
-        } else if let Some(value) = arg.strip_prefix("-o") {
-            match op_type {
-                TransformOpType::Compact
-                | TransformOpType::Reduce
-                | TransformOpType::SetCounts
-                | TransformOpType::Sort => {
-                    parser
-                        .config
-                        .transform_output_desc
-                        .last_mut()
-                        .unwrap()
-                        .output_type = if value.starts_with("kff") {
-                        OutputType::Kff1
-                    } else if value.starts_with("kmc") {
-                        OutputType::Kmc1
-                    } else {
-                        return Err("Error: Unknown output type\n".to_string());
-                    };
-                    parser.pos += 1;
+    use crate::kmc_cli::{CompactOption, CompactValue};
+    const OPTIONS: crate::kmc_cli::CompactOptions = &[
+        ("-ci", CompactOption::Int),
+        ("-cx", CompactOption::Int),
+        ("-cs", CompactOption::Int),
+        ("-o", CompactOption::Text),
+    ];
+    while parser.pos < parser.argc && parser.argv[parser.pos].starts_with('-') {
+        let desc = parser.config.transform_output_desc.last_mut().unwrap();
+        match cparameters_parser_compact_option(&parser.argv, parser.pos, OPTIONS) {
+            Some((option, CompactValue::Int(parsed))) => {
+                let (value, warning) = cparameters_parser_replace_zero(parsed as u32, option, 1);
+                match option {
+                    "-ci" => desc.cutoff_min = value,
+                    "-cx" => desc.cutoff_max = u64::from(value),
+                    "-cs" => desc.counter_max = value,
+                    _ => unreachable!("transform option schema"),
                 }
-                _ => {
-                    return Err(
-                        "Error: -o parameter allowed only for compact, reduce, set_counts and sort operations\n"
-                            .to_string(),
-                    );
+                if !warning.is_empty() {
+                    parser.warnings.push(warning);
                 }
             }
-        } else {
-            return Err(format!("Error: Unknown parameter: {arg}"));
+            Some(("-o", CompactValue::Text(value))) => {
+                if !matches!(
+                    op_type,
+                    TransformOpType::Compact
+                        | TransformOpType::Reduce
+                        | TransformOpType::SetCounts
+                        | TransformOpType::Sort
+                ) {
+                    parser.print_usage_on_error = true;
+                    return Err("Error: -o parameter allowed only for compact, reduce, set_counts and sort operations\n".to_string());
+                }
+                desc.output_type = cparameters_parser_db_output_type(&value).map_err(|error| {
+                    parser.print_usage_on_error = true;
+                    error
+                })?;
+            }
+            _ => {
+                parser.print_usage_on_error = true;
+                return Err(format!(
+                    "Error: Unknown parameter: {}",
+                    parser.argv[parser.pos]
+                ));
+            }
         }
+        parser.pos += 1;
     }
 
     if op_type == TransformOpType::Compact {
@@ -7941,6 +9340,16 @@ pub fn cparameters_parser_read_output_for_transform(
     Ok(true)
 }
 
+fn cparameters_parser_db_output_type(value: &str) -> Result<OutputType, String> {
+    if value.starts_with("kff") {
+        Ok(OutputType::Kff1)
+    } else if value.starts_with("kmc") {
+        Ok(OutputType::Kmc1)
+    } else {
+        Err("Error: Unknown output type\n".to_string())
+    }
+}
+
 #[doc = "Original function: CParametersParser::read_output_desc_for_simple (KMC/kmc_tools/parameters_parser.cpp:455)"]
 pub fn cparameters_parser_read_output_desc_for_simple(
     parser: &mut cparameters_parser,
@@ -7956,10 +9365,11 @@ pub fn cparameters_parser_read_output_desc_for_simple(
         "reverse_kmers_subtract" => SimpleOpType::ReverseKmersSubtraction,
         "reverse_counters_subtract" => SimpleOpType::ReverseCountersSubtraction,
         _ => {
+            parser.print_usage_on_error = true;
             return Err(format!(
                 "Error: unknown operation: {}\n",
                 parser.argv[parser.pos]
-            ))
+            ));
         }
     };
     parser.pos += 1;
@@ -7988,92 +9398,61 @@ pub fn cparameters_parser_read_output_desc_for_simple(
     });
     parser.pos += 1;
 
-    while parser.pos < parser.argc {
-        let arg = parser.argv[parser.pos].clone();
-        if !arg.starts_with('-') {
-            break;
-        }
-        if let Some(value) = arg.strip_prefix("-ci") {
-            let parsed = c_atoi_i32!(value);
-            let (value, warning) = cparameters_parser_replace_zero(parsed as u32, "-ci", 1);
-            parser
-                .config
-                .simple_output_desc
-                .last_mut()
-                .unwrap()
-                .cutoff_min = value;
-            if !warning.is_empty() {
-                parser.warnings.push(warning);
-            }
-            parser.pos += 1;
-        } else if let Some(value) = arg.strip_prefix("-cx") {
-            let parsed = c_atoi_i32!(value);
-            let (value, warning) = cparameters_parser_replace_zero(parsed as u32, "-cx", 1);
-            parser
-                .config
-                .simple_output_desc
-                .last_mut()
-                .unwrap()
-                .cutoff_max = value as u64;
-            if !warning.is_empty() {
-                parser.warnings.push(warning);
-            }
-            parser.pos += 1;
-        } else if let Some(value) = arg.strip_prefix("-cs") {
-            let parsed = c_atoi_i32!(value);
-            let (value, warning) = cparameters_parser_replace_zero(parsed as u32, "-cs", 1);
-            parser
-                .config
-                .simple_output_desc
-                .last_mut()
-                .unwrap()
-                .counter_max = value;
-            if !warning.is_empty() {
-                parser.warnings.push(warning);
-            }
-            parser.pos += 1;
-        } else if let Some(mode) = arg.strip_prefix("-oc") {
-            if op_type == SimpleOpType::KmersSubtraction
-                || op_type == SimpleOpType::ReverseKmersSubtraction
-            {
-                return Err("Error: -oc not allowed for kmers_subtract and reverse_kmers_subtract as it doesn't make sense (equal k-mers form both input will not be present in output)\n".to_string());
-            }
-            parser
-                .config
-                .simple_output_desc
-                .last_mut()
-                .unwrap()
-                .counter_op = match mode {
-                "min" => CounterOpType::Min,
-                "max" => CounterOpType::Max,
-                "sum" => CounterOpType::Sum,
-                "diff" => CounterOpType::Diff,
-                "left" => CounterOpType::FromDb1,
-                "right" => CounterOpType::FromDb2,
-                _ => {
-                    return Err(format!(
-                        "Error: unknown counter calculation mode: {mode}. Allowed values: min, max, sum, diff, left, right\n"
-                    ));
+    use crate::kmc_cli::{CompactOption, CompactValue};
+    const OPTIONS: crate::kmc_cli::CompactOptions = &[
+        ("-ci", CompactOption::Int),
+        ("-cx", CompactOption::Int),
+        ("-cs", CompactOption::Int),
+        ("-oc", CompactOption::Text),
+        ("-o", CompactOption::Text),
+    ];
+    while parser.pos < parser.argc && parser.argv[parser.pos].starts_with('-') {
+        let desc = parser.config.simple_output_desc.last_mut().unwrap();
+        match cparameters_parser_compact_option(&parser.argv, parser.pos, OPTIONS) {
+            Some((option, CompactValue::Int(parsed))) => {
+                let (value, warning) = cparameters_parser_replace_zero(parsed as u32, option, 1);
+                match option {
+                    "-ci" => desc.cutoff_min = value,
+                    "-cx" => desc.cutoff_max = u64::from(value),
+                    "-cs" => desc.counter_max = value,
+                    _ => unreachable!("simple option schema"),
                 }
-            };
-            parser.pos += 1;
-        } else if let Some(value) = arg.strip_prefix("-o") {
-            parser
-                .config
-                .simple_output_desc
-                .last_mut()
-                .unwrap()
-                .output_type = if value.starts_with("kff") {
-                OutputType::Kff1
-            } else if value.starts_with("kmc") {
-                OutputType::Kmc1
-            } else {
-                return Err("Error: Unknown output type\n".to_string());
-            };
-            parser.pos += 1;
-        } else {
-            return Err(format!("Error: Unknow parameter: {arg}"));
+                if !warning.is_empty() {
+                    parser.warnings.push(warning);
+                }
+            }
+            Some(("-oc", CompactValue::Text(mode))) => {
+                if matches!(
+                    op_type,
+                    SimpleOpType::KmersSubtraction | SimpleOpType::ReverseKmersSubtraction
+                ) {
+                    return Err("Error: -oc not allowed for kmers_subtract and reverse_kmers_subtract as it doesn't make sense (equal k-mers form both input will not be present in output)\n".to_string());
+                }
+                desc.counter_op = match mode.as_str() {
+                    "min" => CounterOpType::Min,
+                    "max" => CounterOpType::Max,
+                    "sum" => CounterOpType::Sum,
+                    "diff" => CounterOpType::Diff,
+                    "left" => CounterOpType::FromDb1,
+                    "right" => CounterOpType::FromDb2,
+                    _ => return Err(format!("Error: unknown counter calculation mode: {mode}. Allowed values: min, max, sum, diff, left, right\n")),
+                };
+            }
+            Some(("-o", CompactValue::Text(value))) => {
+                desc.output_type = cparameters_parser_db_output_type(&value).map_err(|error| {
+                    parser.print_usage_on_error = true;
+                    error
+                })?;
+            }
+            _ => {
+                parser.print_usage_on_error = true;
+                return Err(format!(
+                    "Error: Unknow parameter: {}",
+                    parser.argv[parser.pos]
+                ));
+            }
         }
+        parser.pos += 1;
     }
     Ok(true)
 }
@@ -8092,11 +9471,13 @@ pub fn cparameters_parser_cparameters_parser(argv: Vec<String>) -> cparameters_p
         pos: 0,
         config: cconfig::default(),
         warnings: Vec::new(),
+        print_usage_on_error: false,
     }
 }
 
 #[doc = "Original function: CParametersParser::Parse (KMC/kmc_tools/parameters_parser.cpp:603)"]
 pub fn cparameters_parser_parse(parser: &mut cparameters_parser) -> Result<(), String> {
+    parser.print_usage_on_error = false;
     if parser.argc < 2 {
         return Err(cparameters_parser_usage(parser));
     }
@@ -8107,15 +9488,39 @@ pub fn cparameters_parser_parse(parser: &mut cparameters_parser) -> Result<(), S
     }
 
     let mode_arg = &parser.argv[parser.pos];
-    parser.config.mode = match mode_arg.as_str() {
-        "complex" => CConfigMode::Complex,
-        "transform" => CConfigMode::Transform,
-        "simple" => CConfigMode::SimpleSet,
-        "compare" => CConfigMode::Compare,
-        "filter" => CConfigMode::Filter,
-        "info" => CConfigMode::Info,
-        "check" => CConfigMode::Check,
-        _ => return Err(format!("Error: Unknow mode: {mode_arg}\n")),
+    let matches = clap::Command::new("kmc_tools")
+        .no_binary_name(true)
+        .disable_help_flag(true)
+        .disable_help_subcommand(true)
+        .subcommands(
+            [
+                "complex",
+                "transform",
+                "simple",
+                "compare",
+                "filter",
+                "info",
+                "check",
+            ]
+            .map(clap::Command::new),
+        )
+        .try_get_matches_from([mode_arg])
+        .map_err(|_| {
+            parser.print_usage_on_error = true;
+            format!("Error: Unknow mode: {mode_arg}\n")
+        })?;
+    parser.config.mode = match matches.subcommand_name() {
+        Some("complex") => CConfigMode::Complex,
+        Some("transform") => CConfigMode::Transform,
+        Some("simple") => CConfigMode::SimpleSet,
+        Some("compare") => CConfigMode::Compare,
+        Some("filter") => CConfigMode::Filter,
+        Some("info") => CConfigMode::Info,
+        Some("check") => CConfigMode::Check,
+        _ => {
+            parser.print_usage_on_error = true;
+            return Err(format!("Error: Unknow mode: {mode_arg}\n"));
+        }
     };
 
     if parser.argc == 2 {
@@ -8155,6 +9560,7 @@ pub fn cparameters_parser_parse(parser: &mut cparameters_parser) -> Result<(), S
         parser.warnings.extend(warnings);
         while cparameters_parser_read_output_for_transform(parser)? {}
         if parser.config.transform_output_desc.is_empty() {
+            parser.print_usage_on_error = true;
             return Err("Error: output missed\n".to_string());
         }
     } else if parser.config.mode == CConfigMode::SimpleSet {
@@ -8164,9 +9570,13 @@ pub fn cparameters_parser_parse(parser: &mut cparameters_parser) -> Result<(), S
         parser.warnings.extend(warnings);
         while cparameters_parser_read_output_desc_for_simple(parser)? {}
         if parser.config.simple_output_desc.is_empty() {
+            parser.print_usage_on_error = true;
             return Err("Error: output missed\n".to_string());
         }
     } else if parser.config.mode == CConfigMode::Complex {
+        if parser.pos >= parser.argc {
+            return Err(cparameters_parser_usage(parser));
+        }
         if parser.argv[parser.pos].starts_with('-') {
             return Err(format!(
                 "Error: operations description file expected but {} found\n",
@@ -8469,6 +9879,7 @@ pub fn cfastq_filter_cfastq_filter(
         n_max_kmers: params.n_max_kmers,
         n_min_kmers: params.n_min_kmers,
         kmer_len: params.kmer_len,
+        kmc_api: None,
         counter_lookup,
         completed: false,
     }
@@ -8666,11 +10077,15 @@ pub fn cfastq_filter_filter_read(filter: &mut cfastq_filter) -> bool {
         &filter.input_part[filter.seq_desc.read_start as usize..filter.seq_desc.read_end as usize],
     )
     .to_string();
-    filter.counters = filter
-        .counter_lookup
-        .get(&filter.read)
-        .cloned()
-        .unwrap_or_default();
+    if let Some(api) = filter.kmc_api.as_deref() {
+        ckff_and_kmcrandom_access_get_counters_for_read(api, &filter.read, &mut filter.counters);
+    } else {
+        filter.counters = filter
+            .counter_lookup
+            .get(&filter.read)
+            .cloned()
+            .unwrap_or_default();
+    }
     if filter.counters.is_empty() && read_len >= filter.kmer_len {
         filter
             .counters
@@ -8699,11 +10114,15 @@ pub fn cfastq_filter_filter_read_trim(filter: &mut cfastq_filter) -> bool {
         &filter.input_part[filter.seq_desc.read_start as usize..filter.seq_desc.read_end as usize],
     )
     .to_string();
-    filter.counters = filter
-        .counter_lookup
-        .get(&filter.read)
-        .cloned()
-        .unwrap_or_default();
+    if let Some(api) = filter.kmc_api.as_deref() {
+        ckff_and_kmcrandom_access_get_counters_for_read(api, &filter.read, &mut filter.counters);
+    } else {
+        filter.counters = filter
+            .counter_lookup
+            .get(&filter.read)
+            .cloned()
+            .unwrap_or_default();
+    }
     if filter.counters.is_empty() && read_len >= filter.kmer_len {
         filter
             .counters
@@ -8729,11 +10148,15 @@ pub fn cfastq_filter_hard_mask(filter: &mut cfastq_filter) {
         &filter.input_part[filter.seq_desc.read_start as usize..filter.seq_desc.read_end as usize],
     )
     .to_string();
-    filter.counters = filter
-        .counter_lookup
-        .get(&filter.read)
-        .cloned()
-        .unwrap_or_default();
+    if let Some(api) = filter.kmc_api.as_deref() {
+        ckff_and_kmcrandom_access_get_counters_for_read(api, &filter.read, &mut filter.counters);
+    } else {
+        filter.counters = filter
+            .counter_lookup
+            .get(&filter.read)
+            .cloned()
+            .unwrap_or_default();
+    }
     if filter.counters.is_empty() && read_len >= filter.kmer_len {
         filter
             .counters
@@ -9261,17 +10684,41 @@ pub fn filter_read_8a864bcf(_filter: &mut cfastq_filter) -> bool {
     true
 }
 
+impl ckffinfo_reader {
+    fn seek_to(&mut self, pos: u64) -> Result<(), String> {
+        self.file
+            .as_mut()
+            .ok_or("unexpected EOF")?
+            .seek(SeekFrom::Start(pos))
+            .map_err(|_| "unexpected EOF")?;
+        self.pos = pos;
+        Ok(())
+    }
+
+    fn read_into(&mut self, buf: &mut [u8]) -> Result<(), String> {
+        self.file
+            .as_mut()
+            .ok_or("unexpected EOF")?
+            .read_exact(buf)
+            .map_err(|_| "unexpected EOF")?;
+        self.pos += buf.len() as u64;
+        Ok(())
+    }
+
+    fn read_fixed<const N: usize>(&mut self) -> Result<[u8; N], String> {
+        let mut buf = [0; N];
+        self.read_into(&mut buf)?;
+        Ok(buf)
+    }
+}
+
 #[doc = "Original function: CKFFInfoReader::ReadVarName (KMC/kmc_tools/kff_info_reader.cpp:11)"]
 pub fn ckffinfo_reader_read_var_name(reader: &mut ckffinfo_reader) -> Result<String, String> {
     let mut res = Vec::new();
     loop {
-        if reader.pos >= reader.data.len() {
-            return Err("unexpected EOF".to_string());
-        }
-        let c = reader.data[reader.pos];
-        reader.pos += 1;
+        let [c] = reader.read_fixed()?;
         if c == 0 {
-            return Ok(String::from_utf8_lossy(&res).to_string());
+            return Ok(String::from_utf8_lossy(&res).into_owned());
         }
         res.push(c);
     }
@@ -9279,98 +10726,65 @@ pub fn ckffinfo_reader_read_var_name(reader: &mut ckffinfo_reader) -> Result<Str
 
 #[doc = "Original function: CKFFInfoReader::CKFFInfoReader (KMC/kmc_tools/kff_info_reader.cpp:26)"]
 pub fn ckffinfo_reader_ckffinfo_reader(path: &str) -> Result<ckffinfo_reader, String> {
-    let data = std::fs::read(path).map_err(|_| format!("Error: cannot open file {path}"))?;
-    if data.len() < 3 || &data[0..3] != b"KFF" {
+    let file = File::open(path).map_err(|_| format!("Error: cannot open file {path}"))?;
+    let file_size = file.metadata().map_err(|err| err.to_string())?.len();
+    let mut reader = ckffinfo_reader {
+        file: Some(BufReader::new(file)),
+        ..ckffinfo_reader::default()
+    };
+    if reader.read_fixed::<3>().ok().as_ref() != Some(b"KFF") {
         return Err(format!(
             "Error: missing KFF marker at the begining of file {path}"
         ));
     }
-    if &data[data.len() - 3..] != b"KFF" {
+    reader.seek_to(file_size - 3)?;
+    if reader.read_fixed::<3>()? != *b"KFF" {
         return Err(format!(
             "Error: missing KFF marker at the end of file {path}"
         ));
     }
 
-    let mut reader = ckffinfo_reader {
-        data,
-        ..ckffinfo_reader::default()
-    };
     let mut first_index = u64::MAX;
-
-    if reader.data.len() >= 23
-        && &reader.data[reader.data.len() - 23..reader.data.len() - 12] == b"footer_size"
-        && reader.data[reader.data.len() - 12] == 0
-    {
-        let footer_size = u64::from_be_bytes(
-            reader.data[reader.data.len() - 11..reader.data.len() - 3]
-                .try_into()
-                .unwrap(),
-        );
-        reader.pos = reader.data.len().saturating_sub(footer_size as usize + 3);
-        if reader.pos >= reader.data.len() {
-            return Err(format!(
-                "Error: footer should start as 'v' section, file {path}"
-            ));
-        }
-        let t = reader.data[reader.pos];
-        reader.pos += 1;
-        if t != b'v' {
-            return Err(format!(
-                "Error: footer should start as 'v' section, file {path}"
-            ));
-        }
-        if reader.pos + 8 > reader.data.len() {
-            return Err("unexpected EOF".to_string());
-        }
-        let nb_vars =
-            u64::from_be_bytes(reader.data[reader.pos..reader.pos + 8].try_into().unwrap());
-        reader.pos += 8;
-        for _ in 0..nb_vars {
-            let name = ckffinfo_reader_read_var_name(&mut reader)?;
-            if reader.pos + 8 > reader.data.len() {
-                return Err("unexpected EOF".to_string());
+    if file_size >= 23 {
+        reader.seek_to(file_size - 23)?;
+        if reader.read_fixed::<12>()? == *b"footer_size\0" {
+            let footer_size = u64::from_be_bytes(reader.read_fixed()?);
+            reader.seek_to(file_size.saturating_sub(footer_size.saturating_add(3)))?;
+            if reader.read_fixed::<1>()? != [b'v'] {
+                return Err(format!(
+                    "Error: footer should start as 'v' section, file {path}"
+                ));
             }
-            let val =
-                u64::from_be_bytes(reader.data[reader.pos..reader.pos + 8].try_into().unwrap());
-            reader.pos += 8;
-            reader.kff_file_struct.footer.insert(name.clone(), val);
-            if name == "first_index" {
-                first_index = val;
+            let nb_vars = u64::from_be_bytes(reader.read_fixed()?);
+            for _ in 0..nb_vars {
+                let name = ckffinfo_reader_read_var_name(&mut reader)?;
+                let val = u64::from_be_bytes(reader.read_fixed()?);
+                if name == "first_index" {
+                    first_index = val;
+                }
+                reader.kff_file_struct.footer.insert(name, val);
             }
         }
     }
 
-    reader.pos = 3;
-    if reader.pos + 9 > reader.data.len() {
-        return Err("unexpected EOF".to_string());
-    }
-    let _ver_major = reader.data[reader.pos];
-    reader.pos += 1;
-    let _ver_minor = reader.data[reader.pos];
-    reader.pos += 1;
-    reader.kff_file_struct.encoding = reader.data[reader.pos];
-    reader.pos += 1;
-    reader.kff_file_struct.all_unique = reader.data[reader.pos];
-    reader.pos += 1;
-    if reader.kff_file_struct.all_unique == 0 {
+    reader.seek_to(3)?;
+    let [_, _, encoding, all_unique, canonical] = reader.read_fixed()?;
+    reader.kff_file_struct.encoding = encoding;
+    reader.kff_file_struct.all_unique = all_unique;
+    if all_unique == 0 {
         return Err(format!(
             "Error: only unique k-mers in KFF file are supported, file {path}"
         ));
     }
-    reader.kff_file_struct.both_strands = reader.data[reader.pos] != 0;
-    reader.pos += 1;
-    let free_size = u32::from_be_bytes(reader.data[reader.pos..reader.pos + 4].try_into().unwrap());
-    reader.pos += 4 + free_size as usize;
-    if reader.pos < reader.data.len() {
-        let t = reader.data[reader.pos];
-        reader.pos += 1;
-        if t == b'i' {
-            let p = reader.pos.saturating_sub(1) as u64;
-            if first_index != u64::MAX && first_index != p {
-                return Err(format!("Error: footer defines 'first_index' but there is also an index as first section and the positions are inconsistent, file {path}"));
-            }
-            first_index = p;
+    reader.kff_file_struct.both_strands = canonical != 0;
+    let free_size = u32::from_be_bytes(reader.read_fixed()?);
+    let first_section = reader.pos + u64::from(free_size);
+    reader.seek_to(first_section)?;
+    if first_section < file_size && reader.read_fixed::<1>()? == [b'i'] {
+        if first_index != u64::MAX && first_index != first_section {
+            return Err(format!("Error: footer defines 'first_index' but there is also an index as first section and the positions are inconsistent, file {path}"));
         }
+        first_index = first_section;
     }
     if first_index == u64::MAX {
         return Err(format!(
@@ -9378,70 +10792,56 @@ pub fn ckffinfo_reader_ckffinfo_reader(path: &str) -> Result<ckffinfo_reader, St
         ));
     }
 
+    let mut seen_index_offsets = std::collections::HashSet::new();
     while first_index != 0 {
-        reader.pos = first_index as usize;
-        if reader.pos >= reader.data.len() {
+        if first_index >= file_size || !seen_index_offsets.insert(first_index) {
             return Err("Error: missing index".to_string());
         }
-        let t = reader.data[reader.pos];
-        reader.pos += 1;
-        if t != b'i' {
+        reader.seek_to(first_index)?;
+        if reader.read_fixed::<1>()? != [b'i'] {
             return Err("Error: missing index".to_string());
         }
-        if reader.pos + 8 > reader.data.len() {
-            return Err("unexpected EOF".to_string());
-        }
-        let nb_vars =
-            u64::from_be_bytes(reader.data[reader.pos..reader.pos + 8].try_into().unwrap());
-        reader.pos += 8;
-        let this_index_end = reader.pos as i64 + nb_vars as i64 * 9 + 8;
+        let nb_vars = u64::from_be_bytes(reader.read_fixed()?);
+        let this_index_end = nb_vars
+            .checked_mul(9)
+            .and_then(|size| reader.pos.checked_add(size))
+            .and_then(|end| end.checked_add(8))
+            .filter(|&end| end <= file_size)
+            .ok_or("unexpected EOF")?;
         for _ in 0..nb_vars {
-            if reader.pos + 9 > reader.data.len() {
-                return Err("unexpected EOF".to_string());
-            }
-            let section_type = reader.data[reader.pos];
-            reader.pos += 1;
-            let rel_pos =
-                i64::from_be_bytes(reader.data[reader.pos..reader.pos + 8].try_into().unwrap());
-            reader.pos += 8;
+            let [section_type] = reader.read_fixed()?;
+            let rel_pos = i64::from_be_bytes(reader.read_fixed()?);
+            let section_pos = this_index_end
+                .checked_add_signed(rel_pos)
+                .ok_or("Error: KFF index is inconsistent with file content")?;
             reader.index.push(ckffindex_pair {
                 section_type,
-                section_pos: (this_index_end + rel_pos) as u64,
+                section_pos,
             });
         }
-        if reader.pos + 8 > reader.data.len() {
-            return Err("unexpected EOF".to_string());
-        }
-        first_index =
-            u64::from_be_bytes(reader.data[reader.pos..reader.pos + 8].try_into().unwrap());
-        reader.pos += 8;
+        first_index = u64::from_be_bytes(reader.read_fixed()?);
     }
 
     reader.index.sort_by_key(|entry| entry.section_pos);
     for entry in reader.index.clone() {
-        reader.pos = entry.section_pos as usize;
-        if reader.pos >= reader.data.len() || reader.data[reader.pos] != entry.section_type {
+        reader.seek_to(entry.section_pos)?;
+        if reader.read_fixed::<1>().ok() != Some([entry.section_type]) {
             return Err("Error: KFF index is inconsistent with file content".to_string());
         }
     }
 
     for entry in reader.index.clone() {
-        reader.pos = entry.section_pos as usize;
-        if reader.pos >= reader.data.len() {
-            return Err("unexpected EOF".to_string());
-        }
-        let t = reader.data[reader.pos];
-        reader.pos += 1;
-        match t {
+        reader.seek_to(entry.section_pos + 1)?;
+        match entry.section_type {
             b'i' => {}
             b'v' => ckffinfo_reader_read_variable_section(&mut reader)?,
             b'r' => ckffinfo_reader_read_raw_section(&mut reader)?,
             b'm' => ckffinfo_reader_read_minimizer_section(&mut reader)?,
-            _ => {
+            kind => {
                 return Err(format!(
                     "Error: unsupported section type ({}), file {path}",
-                    t as char
-                ));
+                    kind as char
+                ))
             }
         }
     }
@@ -9458,19 +10858,11 @@ pub fn ckffinfo_reader_ckffinfo_reader(path: &str) -> Result<ckffinfo_reader, St
 
 #[doc = "Original function: CKFFInfoReader::ReadVariableSection (KMC/kmc_tools/kff_info_reader.cpp:204)"]
 pub fn ckffinfo_reader_read_variable_section(reader: &mut ckffinfo_reader) -> Result<(), String> {
-    if reader.pos + 8 > reader.data.len() {
-        return Err("unexpected EOF".to_string());
-    }
-    let nb_vars = u64::from_be_bytes(reader.data[reader.pos..reader.pos + 8].try_into().unwrap());
-    reader.pos += 8;
+    let nb_vars = u64::from_be_bytes(reader.read_fixed()?);
     let mut section = ckffvariables::default();
     for _ in 0..nb_vars {
         let var_name = ckffinfo_reader_read_var_name(reader)?;
-        if reader.pos + 8 > reader.data.len() {
-            return Err("unexpected EOF".to_string());
-        }
-        let val = u64::from_be_bytes(reader.data[reader.pos..reader.pos + 8].try_into().unwrap());
-        reader.pos += 8;
+        let val = u64::from_be_bytes(reader.read_fixed()?);
         match var_name.as_str() {
             "k" => section.kmer_size = val,
             "max" => section.max_in_block = val,
@@ -9497,7 +10889,7 @@ pub fn ckffinfo_reader_read_raw_section(reader: &mut ckffinfo_reader) -> Result<
     let scope = reader
         .kff_file_struct
         .scopes
-        .last_mut()
+        .last()
         .ok_or_else(|| "Error: raw section declared without variable section".to_string())?;
     if scope.kmer_size == u64::MAX {
         return Err("Error: `k` variable was not defined for raw section".to_string());
@@ -9508,24 +10900,26 @@ pub fn ckffinfo_reader_read_raw_section(reader: &mut ckffinfo_reader) -> Result<
     if scope.data_size == u64::MAX {
         return Err("Error: `data_size` variable was not defined for raw section".to_string());
     }
-    if reader.pos + 8 > reader.data.len() {
-        return Err("unexpected EOF".to_string());
-    }
-    let nb_blocks = u64::from_be_bytes(reader.data[reader.pos..reader.pos + 8].try_into().unwrap());
-    reader.pos += 8;
-    scope.data_sections.push(ckffdata_section {
-        type_: KFFDataSectionType::RAW,
-        nb_blocks,
-        minimizer: Vec::new(),
-        data_start_pos: reader.pos as u64,
-    });
+    let nb_blocks = u64::from_be_bytes(reader.read_fixed()?);
+    reader
+        .kff_file_struct
+        .scopes
+        .last_mut()
+        .unwrap()
+        .data_sections
+        .push(ckffdata_section {
+            type_: KFFDataSectionType::RAW,
+            nb_blocks,
+            minimizer: Vec::new(),
+            data_start_pos: reader.pos,
+        });
     Ok(())
 }
 
 #[doc = "Original function: CKFFInfoReader::ReadMinimizerSection (KMC/kmc_tools/kff_info_reader.cpp:264)"]
 pub fn ckffinfo_reader_read_minimizer_section(reader: &mut ckffinfo_reader) -> Result<(), String> {
     let scope =
-        reader.kff_file_struct.scopes.last_mut().ok_or_else(|| {
+        reader.kff_file_struct.scopes.last().ok_or_else(|| {
             "Error: minimizer section declared without variable section".to_string()
         })?;
     if scope.kmer_size == u64::MAX {
@@ -9542,20 +10936,39 @@ pub fn ckffinfo_reader_read_minimizer_section(reader: &mut ckffinfo_reader) -> R
     if scope.minimizer_size == u64::MAX {
         return Err("Error: `m` variable was not defined for minimizer section".to_string());
     }
-    let minimizer_bytes = ((scope.minimizer_size + 3) / 4) as usize;
-    if reader.pos + minimizer_bytes + 8 > reader.data.len() {
+    let minimizer_bytes =
+        usize::try_from(scope.minimizer_size.div_ceil(4)).map_err(|_| "unexpected EOF")?;
+    let file_size = reader
+        .file
+        .as_ref()
+        .ok_or("unexpected EOF")?
+        .get_ref()
+        .metadata()
+        .map_err(|_| "unexpected EOF")?
+        .len();
+    let remaining = file_size.saturating_sub(reader.pos);
+    if (minimizer_bytes as u64).saturating_add(8) > remaining {
         return Err("unexpected EOF".to_string());
     }
-    let minimizer = reader.data[reader.pos..reader.pos + minimizer_bytes].to_vec();
-    reader.pos += minimizer_bytes;
-    let nb_blocks = u64::from_be_bytes(reader.data[reader.pos..reader.pos + 8].try_into().unwrap());
-    reader.pos += 8;
-    scope.data_sections.push(ckffdata_section {
-        type_: KFFDataSectionType::RAW,
-        nb_blocks,
-        minimizer,
-        data_start_pos: reader.pos as u64,
-    });
+    let mut minimizer = Vec::new();
+    minimizer
+        .try_reserve_exact(minimizer_bytes)
+        .map_err(|_| "unexpected EOF")?;
+    minimizer.resize(minimizer_bytes, 0);
+    reader.read_into(&mut minimizer)?;
+    let nb_blocks = u64::from_be_bytes(reader.read_fixed()?);
+    reader
+        .kff_file_struct
+        .scopes
+        .last_mut()
+        .unwrap()
+        .data_sections
+        .push(ckffdata_section {
+            type_: KFFDataSectionType::RAW,
+            nb_blocks,
+            minimizer,
+            data_start_pos: reader.pos,
+        });
     Ok(())
 }
 
@@ -9605,7 +11018,7 @@ pub fn process_transform_oper(config: &cconfig, open_mode: KmerDBOpenMode) -> Re
                     encoding: desc.encoding,
                     output_type: desc.output_type,
                 };
-                let mut writer = db_writer_factory(&output_desc, header)?;
+                let mut writer = db_writer_factory(&output_desc, &config.headers)?;
                 cdb_writer_0a2b36d3_multi_optput_init(&mut writer)?;
                 db_writers.push(writer);
                 db_bundles.push(cbundle_cbundle(256));
@@ -9669,7 +11082,7 @@ pub fn process_transform_oper(config: &cconfig, open_mode: KmerDBOpenMode) -> Re
                 chistogram_writer_for_transform_put_counter(writer, counter);
             }
             for writer in &mut dump_writers {
-                cdump_writer_for_transform_put_kmer(writer, &kmer, counter, header.counter_size);
+                cdump_writer_for_transform_put_kmer(writer, &kmer, counter, header.counter_size)?;
             }
         }
     } else {
@@ -9692,9 +11105,7 @@ pub fn process_transform_oper(config: &cconfig, open_mode: KmerDBOpenMode) -> Re
                 break;
             }
             while !cbundle_empty(&tmp_bundle) {
-                let kmer = cbundle_top_kmer(&tmp_bundle)
-                    .unwrap_or_default()
-                    .to_string();
+                let kmer = cbundle_top_kmer(&tmp_bundle).unwrap_or_default();
                 let counter = cbundle_top_counter(&tmp_bundle).unwrap_or_default();
                 for writer in &mut histogram_writers {
                     chistogram_writer_for_transform_put_counter(writer, counter);
@@ -9702,13 +11113,13 @@ pub fn process_transform_oper(config: &cconfig, open_mode: KmerDBOpenMode) -> Re
                 for writer in &mut dump_writers {
                     cdump_writer_for_transform_put_kmer(
                         writer,
-                        &kmer,
+                        kmer,
                         counter,
                         header.counter_size,
-                    );
+                    )?;
                 }
                 for i in 0..db_bundles.len() {
-                    cbundle_insert(&mut db_bundles[i], kmer.clone(), counter);
+                    cbundle_insert(&mut db_bundles[i], kmer.to_owned(), counter);
                     if cbundle_full(&db_bundles[i]) {
                         cdb_writer_0a2b36d3_multi_optput_add_result_part_bundle(
                             &mut db_writers[i],
@@ -9770,6 +11181,12 @@ pub fn info(config: &cconfig) -> Result<String, String> {
             out.push_str(&format!("max           :  {}\n", scope.max_in_block));
             if scope.minimizer_size != u64::MAX {
                 out.push_str(&format!("m             :  {}\n", scope.minimizer_size));
+            }
+            eprintln!("footer values:");
+            let mut footer_values: Vec<_> = header.kff_file_struct.footer.iter().collect();
+            footer_values.sort_unstable_by_key(|&(key, _)| key);
+            for (key, value) in footer_values {
+                eprintln!("\t{key}      :  {value}");
             }
             out.push_str("Data sections:\n");
             let mut tot_nb_blocks = 0u64;
@@ -9866,23 +11283,14 @@ pub fn filter(config: &mut cconfig) -> Result<bool, String> {
         .input_desc
         .first()
         .ok_or_else(|| "Error: missing input database descriptor".to_string())?;
-    let mut filtering_queues = cfiltering_queues {
-        input_files_queue: cinput_files_queue_cinput_files_queue(&filtering_params.input_srcs),
-        input_part_queue: cpart_queue_cpart_queue(filtering_params.n_readers as i32),
-        filtered_part_queue: cpart_queue_cpart_queue(filtering_params.n_filters as i32),
-        pmm_fastq_reader: cmemory_pool_cmemory_pool(
-            filtering_params.mem_tot_pmm_fastq_reader,
-            filtering_params.mem_part_pmm_fastq_reader,
-        ),
-        pmm_fastq_filter: cmemory_pool_cmemory_pool(
-            filtering_params.mem_tot_pmm_fastq_filter,
-            filtering_params.mem_part_pmm_fastq_filter,
-        ),
-    };
-
     let mut kmc_api = ckff_and_kmcrandom_access::default();
     if header.kmer_file_type == KmerFileType::Kff1 {
-        ckff_and_kmcrandom_access_open_kff(&mut kmc_api, header);
+        ckff_and_kmcrandom_access_open_kff(
+            &mut kmc_api,
+            header,
+            input_desc,
+            &mut config.percent_progress,
+        )?;
     } else if !ckff_and_kmcrandom_access_open_kmc(&mut kmc_api, &input_desc.file_src) {
         return Err(format!(
             "Error: cannot open: {} by KMC API\n",
@@ -9892,85 +11300,54 @@ pub fn filter(config: &mut cconfig) -> Result<bool, String> {
     ckff_and_kmcrandom_access_set_min_count(&mut kmc_api, input_desc.cutoff_min);
     ckff_and_kmcrandom_access_set_max_count(&mut kmc_api, input_desc.cutoff_max as u32);
 
-    let mut readers = Vec::new();
-    let mut input_parts = Vec::new();
-    readers.push(cwfastq_reader_cwfastq_reader(&filtering_params_snapshot));
-    for reader in &mut readers {
-        cwfastq_reader_operator(reader)?;
-        input_parts.append(&mut reader.parts);
-        if !reader.errors.is_empty() {
-            return Err(reader.errors.join(""));
-        }
-    }
-    filtering_queues.input_part_queue.q = input_parts
-        .iter()
-        .cloned()
-        .map(|part| {
-            let size = part.len() as u64;
-            (part, size)
-        })
-        .collect();
-    cpart_queue_mark_completed(&mut filtering_queues.input_part_queue);
-
-    let mut counter_lookup = HashMap::new();
-    for part in &input_parts {
-        let mut probe = cfastq_filter_cfastq_filter(
-            &filtering_params_snapshot,
-            vec![part.clone()],
-            HashMap::new(),
-        );
-        probe.input_part = part.clone();
-        probe.input_part_size = probe.input_part.len() as u64;
-        probe.input_part_pos = 0;
+    let mut reader = cwfastq_reader_cwfastq_reader(&filtering_params_snapshot);
+    let mut filter =
+        cfastq_filter_cfastq_filter(&filtering_params_snapshot, Vec::new(), HashMap::new());
+    filter.kmc_api = Some(Box::new(kmc_api));
+    let output_path = &filtering_params_snapshot.output_src;
+    let destination = std::path::Path::new(output_path);
+    // Keep an input readable when the caller uses its path for the output.
+    // Publish the replacement only when every file has been read successfully.
+    let directory = destination
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let (temporary, file) = {
+        static NEXT_FILTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         loop {
-            let has_next = match filtering_params_snapshot.input_file_type {
-                FilteringFileType::Fastq => cfastq_filter_next_seq_fastq(&mut probe),
-                FilteringFileType::Fasta => cfastq_filter_next_seq_fasta(&mut probe),
-            };
-            if !has_next {
-                break;
+            let number = NEXT_FILTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let name = directory.join(format!(".kmc-filter-{}-{number}", std::process::id()));
+            match File::options().write(true).create_new(true).open(&name) {
+                Ok(file) => break (name, file),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(_) => return Err(format!("cannot open file :{output_path}")),
             }
-            let read = String::from_utf8_lossy(
-                &probe.input_part
-                    [probe.seq_desc.read_start as usize..probe.seq_desc.read_end as usize],
-            )
-            .to_string();
-            let mut counters = Vec::new();
-            ckff_and_kmcrandom_access_get_counters_for_read(&kmc_api, &read, &mut counters);
-            counter_lookup.insert(read, counters);
         }
-    }
-
-    let mut filters = Vec::new();
-    let mut filtered_parts = Vec::new();
-    filters.push(cwfastq_filter_cwfastq_filter(cfastq_filter_cfastq_filter(
-        &filtering_params_snapshot,
-        input_parts.clone(),
-        counter_lookup.clone(),
-    )));
-    if let Some(filter) = filters.first_mut() {
-        cwfastq_filter_operator(filter)?;
-        if let Some(filter) = &mut filter.filter {
-            filtered_parts.append(&mut filter.filtered_parts);
+    };
+    let mut output = std::io::BufWriter::new(file);
+    let result = cwfastq_reader_consume_parts(&mut reader, |part| {
+        filter.input_parts.push(part);
+        cfastq_filter_process(&mut filter)?;
+        cfastq_writer_write_parts(&mut output, &filter.filtered_parts, output_path)
+    })
+    .and_then(|_| {
+        if reader.errors.is_empty() {
+            output
+                .flush()
+                .map_err(|_| format!("Error while writing to {output_path}\n"))
+        } else {
+            Err(reader.errors.join(""))
         }
+    });
+    drop(output);
+    let result = result.and_then(|_| {
+        std::fs::rename(&temporary, destination)
+            .map_err(|_| format!("cannot open file :{output_path}"))
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_file(temporary);
     }
-    filtering_queues.filtered_part_queue.q = filtered_parts
-        .iter()
-        .cloned()
-        .map(|part| {
-            let size = part.len() as u64;
-            (part, size)
-        })
-        .collect();
-    cpart_queue_mark_completed(&mut filtering_queues.filtered_part_queue);
+    result?;
 
-    let mut writer = cwfastq_writer_cwfastq_writer(cfastq_writer_cfastq_writer(
-        filtering_params.output_src.clone(),
-        filtered_parts,
-    ));
-    cwfastq_writer_operator(&mut writer)?;
-    cmemory_pool_destructor_cmemory_pool(&mut filtering_queues.pmm_fastq_reader);
-    cmemory_pool_destructor_cmemory_pool(&mut filtering_queues.pmm_fastq_filter);
     Ok(true)
 }
 
@@ -9982,64 +11359,21 @@ pub fn simple_set(config: &cconfig) -> Result<bool, String> {
     if config.simple_output_desc.is_empty() {
         return Err("Error: missing simple operation output descriptor".to_string());
     }
-    let mut inputs = Vec::new();
-    for input in config.input_desc.iter().take(2) {
-        let mut kmc_file = ckmcfile_ckmcfile();
-        if !ckmcfile_open_for_listing(&mut kmc_file, &input.file_src) {
-            return Err(format!("Error: cannot open: {} by KMC API", input.file_src));
-        }
-        let mut records = Vec::new();
-        let mut kmer = ckmer_api_ckmer_api(kmc_file.kmer_length);
-        let mut counter = 0u32;
-        while ckmcfile_read_next_kmer(&mut kmc_file, &mut kmer, &mut counter) {
-            records.push((kmer.symbols.clone(), counter));
-        }
-        records.sort_by(|a, b| a.0.cmp(&b.0));
-        inputs.push(records);
+    let mut progress = config.percent_progress.clone();
+    let mut input1 = cbundle_cbundle(BUNDLE_CAPACITY);
+    let mut input2 = cbundle_cbundle(BUNDLE_CAPACITY);
+    for (i, input) in [&mut input1, &mut input2].into_iter().enumerate() {
+        input.input = Some(Box::new(cinput::Database(db_reader_factory(
+            &config.headers[i],
+            &config.input_desc[i],
+            &mut progress,
+            KmerDBOpenMode::Sorted,
+        )?)));
     }
+
+    let mut writers = Vec::new();
+    let mut output_bundles = Vec::new();
     for desc in &config.simple_output_desc {
-        let mut records = Vec::new();
-        match desc.op_type {
-            SimpleOpType::Intersect => {
-                let mut oper = cintersection_cintersection(
-                    inputs[0].clone(),
-                    inputs[1].clone(),
-                    desc.counter_op,
-                );
-                cintersection_next_bundle(&mut oper, &mut records, usize::MAX);
-            }
-            SimpleOpType::Union => {
-                let mut oper = cunion_cunion(inputs[0].clone(), inputs[1].clone(), desc.counter_op);
-                cunion_next_bundle(&mut oper, &mut records, usize::MAX);
-            }
-            SimpleOpType::KmersSubtraction => {
-                let mut oper =
-                    ckmers_subtract_ckmers_subtract(inputs[0].clone(), inputs[1].clone());
-                ckmers_subtract_next_bundle(&mut oper, &mut records, usize::MAX);
-            }
-            SimpleOpType::ReverseKmersSubtraction => {
-                let mut oper =
-                    ckmers_subtract_ckmers_subtract(inputs[1].clone(), inputs[0].clone());
-                ckmers_subtract_next_bundle(&mut oper, &mut records, usize::MAX);
-            }
-            SimpleOpType::CountersSubtraction => {
-                let mut oper = ccounters_subtract_ccounters_subtract(
-                    inputs[0].clone(),
-                    inputs[1].clone(),
-                    desc.counter_op,
-                );
-                ccounters_subtract_next_bundle(&mut oper, &mut records, usize::MAX);
-            }
-            SimpleOpType::ReverseCountersSubtraction => {
-                let mut oper = ccounters_subtract_ccounters_subtract(
-                    inputs[1].clone(),
-                    inputs[0].clone(),
-                    desc.counter_op,
-                );
-                ccounters_subtract_next_bundle(&mut oper, &mut records, usize::MAX);
-            }
-        }
-        records.sort_by(|a, b| a.0.cmp(&b.0));
         let output_desc = coutput_desc {
             file_src: desc.file_src.clone(),
             cutoff_min: desc.cutoff_min,
@@ -10049,14 +11383,19 @@ pub fn simple_set(config: &cconfig) -> Result<bool, String> {
             encoding: desc.encoding,
             output_type: desc.output_type,
         };
-        let mut writer = db_writer_factory(&output_desc, &config.headers[0])?;
+        let mut writer = db_writer_factory(&output_desc, &config.headers)?;
         cdb_writer_0a2b36d3_multi_optput_init(&mut writer)?;
-        let mut bundle = cbundle_cbundle(records.len().max(1).min(u32::MAX as usize) as u32);
-        for (kmer, counter) in records {
-            cbundle_insert(&mut bundle, kmer, counter);
-        }
-        cdb_writer_0a2b36d3_multi_optput_add_result_part_bundle(&mut writer, &mut bundle)?;
-        cdb_writer_0a2b36d3_multi_optput_finish(&mut writer)?;
+        writers.push(writer);
+        output_bundles.push(coutput_bundle_coutput_bundle(
+            desc.op_type,
+            desc.counter_op,
+            BUNDLE_CAPACITY,
+        ));
+    }
+    let mut operation = csimple_operation_csimple_operation(input1, input2, output_bundles);
+    csimple_operation_process(&mut operation, &mut writers, &mut progress)?;
+    for writer in &mut writers {
+        cdb_writer_0a2b36d3_multi_optput_finish(writer)?;
     }
     Ok(true)
 }
@@ -10066,97 +11405,11 @@ pub fn complex(config: &cconfig) -> Result<bool, String> {
     let mut parser =
         coutput_parser_coutput_parser(config.complex_tokens.clone(), config.complex_input.clone());
     let expression_root = coutput_parser_parse(&mut parser)?;
-    let mut stack: Vec<(&cexpression_node, bool)> = vec![(&expression_root, false)];
-    let mut results: Vec<Vec<(String, u32)>> = Vec::new();
-    while let Some((node, visited)) = stack.pop() {
-        if !visited {
-            stack.push((node, true));
-            if let Some(right) = node.right.as_deref() {
-                stack.push((right, false));
-            }
-            if let Some(left) = node.left.as_deref() {
-                stack.push((left, false));
-            }
-            continue;
-        }
-        match node.kind {
-            ExpressionNodeKind::Input => {
-                let desc_pos = node.desc_pos.unwrap_or_default() as usize;
-                let input = config
-                    .input_desc
-                    .get(desc_pos)
-                    .ok_or_else(|| "Error: missing complex input descriptor".to_string())?;
-                let mut kmc_file = ckmcfile_ckmcfile();
-                if !ckmcfile_open_for_listing(&mut kmc_file, &input.file_src) {
-                    return Err(format!("Error: cannot open: {} by KMC API", input.file_src));
-                }
-                let mut records = Vec::new();
-                let mut kmer = ckmer_api_ckmer_api(kmc_file.kmer_length);
-                let mut counter = 0u32;
-                while ckmcfile_read_next_kmer(&mut kmc_file, &mut kmer, &mut counter) {
-                    records.push((kmer.symbols.clone(), counter));
-                }
-                records.sort_by(|a, b| a.0.cmp(&b.0));
-                results.push(records);
-            }
-            ExpressionNodeKind::Union
-            | ExpressionNodeKind::KmersSubtract
-            | ExpressionNodeKind::CountersSubtract
-            | ExpressionNodeKind::Intersection => {
-                let right = results
-                    .pop()
-                    .ok_or_else(|| "Error: malformed complex expression".to_string())?;
-                let left = results
-                    .pop()
-                    .ok_or_else(|| "Error: malformed complex expression".to_string())?;
-                let mut records = Vec::new();
-                match node.kind {
-                    ExpressionNodeKind::Union => {
-                        let mut oper = cunion_cunion(left, right, node.counter_op_type);
-                        cunion_next_bundle(&mut oper, &mut records, usize::MAX);
-                    }
-                    ExpressionNodeKind::KmersSubtract => {
-                        let mut oper = ckmers_subtract_ckmers_subtract(left, right);
-                        ckmers_subtract_next_bundle(&mut oper, &mut records, usize::MAX);
-                    }
-                    ExpressionNodeKind::CountersSubtract => {
-                        let mut oper = ccounters_subtract_ccounters_subtract(
-                            left,
-                            right,
-                            node.counter_op_type,
-                        );
-                        ccounters_subtract_next_bundle(&mut oper, &mut records, usize::MAX);
-                    }
-                    ExpressionNodeKind::Intersection => {
-                        let mut oper =
-                            cintersection_cintersection(left, right, node.counter_op_type);
-                        cintersection_next_bundle(&mut oper, &mut records, usize::MAX);
-                    }
-                    ExpressionNodeKind::Input | ExpressionNodeKind::Empty => {}
-                }
-                results.push(records);
-            }
-            ExpressionNodeKind::Empty => {
-                return Err("Error: malformed complex expression".to_string());
-            }
-        }
-    }
-    let records = results
-        .pop()
-        .ok_or_else(|| "Error: malformed complex expression".to_string())?;
-    if !results.is_empty() {
-        return Err("Error: malformed complex expression".to_string());
-    }
-    let header = config
-        .headers
-        .first()
-        .ok_or_else(|| "Error: missing input database header".to_string())?;
-    let mut writer = db_writer_factory(&config.output_desc, header)?;
-    let mut bundle = cbundle_cbundle(records.len().max(1).min(u32::MAX as usize) as u32);
-    for (kmer, counter) in records {
-        cbundle_insert(&mut bundle, kmer, counter);
-    }
-    cdb_writer_0a2b36d3_process(&mut writer, &mut bundle)?;
+    let mut progress = config.percent_progress.clone();
+    let mut bundle = cexpression_node_get_execution_root(&expression_root, config, &mut progress)?;
+    cexpression_node_destructor_cexpression_node(expression_root);
+    let mut writer = db_writer_factory(&config.output_desc, &config.headers)?;
+    cdb_writer_0a2b36d3_process(&mut writer, &mut bundle, &mut progress)?;
     Ok(true)
 }
 
@@ -10183,7 +11436,7 @@ pub fn check(config: &cconfig) -> Result<bool, String> {
 
     match header.kmer_file_type {
         KmerFileType::Kmc1 | KmerFileType::Kmc2 => {
-            let checker = ckmer_check_ckmer_check(header, input);
+            let checker = ckmer_check_ckmer_check(header, input)?;
             let counter = ckmer_check_check_kmer_0887559b(&checker, config)?;
             println!("{counter}");
             Ok(true)
@@ -10204,23 +11457,19 @@ pub fn compare(config: &cconfig) -> Result<bool, String> {
     if config.input_desc.len() < 2 || config.headers.len() < 2 {
         return Err("Error: compare operation requires two input databases".to_string());
     }
-    let mut inputs = Vec::new();
-    for input in config.input_desc.iter().take(2) {
-        let mut kmc_file = ckmcfile_ckmcfile();
-        if !ckmcfile_open_for_listing(&mut kmc_file, &input.file_src) {
-            return Err(format!("Error: cannot open: {} by KMC API", input.file_src));
-        }
-        let mut records = Vec::new();
-        let mut kmer = ckmer_api_ckmer_api(kmc_file.kmer_length);
-        let mut counter = 0u32;
-        while ckmcfile_read_next_kmer(&mut kmc_file, &mut kmer, &mut counter) {
-            records.push((kmer.symbols.clone(), counter));
-        }
-        records.sort_by(|a, b| a.0.cmp(&b.0));
-        inputs.push(records);
+    let mut progress = config.percent_progress.clone();
+    let mut input1 = cbundle_cbundle(BUNDLE_CAPACITY);
+    let mut input2 = cbundle_cbundle(BUNDLE_CAPACITY);
+    for (i, input) in [&mut input1, &mut input2].into_iter().enumerate() {
+        input.input = Some(Box::new(cinput::Database(db_reader_factory(
+            &config.headers[i],
+            &config.input_desc[i],
+            &mut progress,
+            KmerDBOpenMode::Sorted,
+        )?)));
     }
-    let mut comparer = ccomparer_ccomparer(inputs.remove(0), inputs.remove(0));
-    let res = ccomparer_equals(&mut comparer);
+    let mut comparer = ccomparer_ccomparer(input1, input2);
+    let res = ccomparer_equals(&mut comparer, &mut progress);
     if res {
         println!("DB Equals");
     } else {
@@ -10288,7 +11537,10 @@ pub fn ctools_fe61baa0(parser: &cparameters_parser) -> cconfig {
 pub fn process(config: &mut cconfig) -> Result<bool, String> {
     match config.mode {
         CConfigMode::Filter => filter(config),
-        CConfigMode::Info => info(config).map(|_| true),
+        CConfigMode::Info => {
+            print!("{}", info(config)?);
+            Ok(true)
+        }
         CConfigMode::Compare => compare(config),
         CConfigMode::Transform => transform(config).map(|mode| mode.is_some()),
         CConfigMode::SimpleSet => simple_set(config),
@@ -10300,6 +11552,9 @@ pub fn process(config: &mut cconfig) -> Result<bool, String> {
 
 #[doc = "Original function: CApplication (KMC/kmc_tools/kmc_tools.cpp:564)"]
 pub fn capplication_e0bab320(config: cconfig, size: u32) -> capplication {
+    if size == 1 {
+        return capplication_2aea5b41(config);
+    }
     let is_selected = config.kmer_len <= size * 32 && config.kmer_len > (size - 1) * 32;
     capplication {
         app_1: if size > 1 {
@@ -10370,27 +11625,53 @@ pub fn help_or_version(argv: &[String]) -> bool {
 #[doc = "Original function: main (KMC/kmc_tools/kmc_tools.cpp:641)"]
 pub fn main(argv: &[String]) -> i32 {
     if argv.len() == 1 || help_or_version(argv) {
+        print!(
+            "{}",
+            cgeneral_usage_displayer_display(&cgeneral_usage_displayer_cgeneral_usage_displayer())
+        );
         return 0;
     }
     let mut parser = cparameters_parser_cparameters_parser(argv.to_vec());
-    if cparameters_parser_parse(&mut parser).is_err() {
+    let parse_result = cparameters_parser_parse(&mut parser);
+    for warning in parser.warnings.drain(..) {
+        eprint!("{warning}");
+    }
+    if let Err(error) = parse_result {
+        let usage = cparameters_parser_usage(&parser);
+        if error == usage {
+            print!("{usage}");
+        } else {
+            eprint!("{error}");
+            if parser.print_usage_on_error {
+                print!("{usage}");
+            }
+        }
         return 1;
     }
-    let Ok(valid) = cparameters_parser_validate_input_dbs(&mut parser) else {
-        return 1;
+    let validation_result = cparameters_parser_validate_input_dbs(&mut parser);
+    for warning in parser.warnings.drain(..) {
+        eprint!("{warning}");
+    }
+    let valid = match validation_result {
+        Ok(valid) => valid,
+        Err(error) => {
+            eprint!("{error}");
+            return 1;
+        }
     };
     if valid {
         cparameters_parser_set_threads(&mut parser);
-        match process(&mut parser.config) {
+        let mode = parser.config.mode;
+        const KMER_WORDS: u32 = 256 / 32;
+        let mut app = capplication_e0bab320(ctools_fe61baa0(&parser), KMER_WORDS);
+        match process_1004c22d(&mut app) {
             Ok(true) => 0,
-            Ok(false) => {
-                if parser.config.mode == CConfigMode::Compare {
-                    1
-                } else {
-                    0
-                }
+            Ok(false) if mode == CConfigMode::Compare => 1,
+            Ok(false) => 0,
+            Err(error) => {
+                eprint!("{error}");
+                1
             }
-            Err(_) => 1,
         }
     } else {
         0
@@ -10511,6 +11792,7 @@ pub fn cpercent_progress_cdisplay_item_cdisplay_item(name: String, max_val: u64)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kmc_api::{ckmcfile_open_for_listing, ckmcfile_read_next_kmer, ckmer_api_ckmer_api};
 
     fn write_small_kmc1_fixture(prefix: &std::path::Path) {
         std::fs::create_dir_all(prefix.parent().unwrap()).unwrap();
@@ -11903,12 +13185,12 @@ mod tests {
         );
         std::fs::remove_file(short_path).unwrap();
 
+        let minimizer_path = path.with_extension("minimizer");
+        let mut minimizer_data = vec![0xab, 0x02];
+        minimizer_data.extend_from_slice(&3u64.to_be_bytes());
+        std::fs::write(&minimizer_path, minimizer_data).unwrap();
         let mut minimizer_reader = ckffinfo_reader {
-            data: {
-                let mut data = vec![0xab, 0x02];
-                data.extend_from_slice(&3u64.to_be_bytes());
-                data
-            },
+            file: Some(BufReader::new(File::open(&minimizer_path).unwrap())),
             kff_file_struct: ckfffile_struct {
                 scopes: vec![ckffvariables {
                     kmer_size: 5,
@@ -11927,6 +13209,8 @@ mod tests {
         assert_eq!(section.type_, KFFDataSectionType::RAW);
         assert_eq!(section.minimizer, vec![0xab, 0x02]);
         assert_eq!(section.nb_blocks, 3);
+        drop(minimizer_reader);
+        std::fs::remove_file(minimizer_path).unwrap();
 
         std::fs::remove_file(path).unwrap();
     }
@@ -11953,7 +13237,7 @@ mod tests {
         assert!(cfastq_reader_get_part(&mut reader).unwrap().is_none());
         assert!(cfastq_reader_is_eof(&reader));
         cfastq_reader_destructor_cfastq_reader(&mut reader);
-        std::fs::remove_file(file).unwrap();
+        std::fs::remove_file(&file).unwrap();
 
         let gz_file = std::env::temp_dir().join(format!("kmc_fastq_{}.fq.gz", std::process::id()));
         let gz_out = std::fs::File::create(&gz_file).unwrap();
@@ -11984,6 +13268,27 @@ mod tests {
                 .unwrap(),
             b"@r1\nAC\n+r1\n!!\n"
         );
+
+        let streaming_file = file.with_extension("stream.fq");
+        std::fs::write(&streaming_file, &named_plus_reader.data).unwrap();
+        let mut streaming = cfastq_reader_cfastq_reader(FilteringFileType::Fastq, 64 << 20, 21);
+        cfastq_reader_set_names(
+            &mut streaming,
+            streaming_file.to_string_lossy().into_owned(),
+        );
+        streaming.part_size = 20;
+        assert!(cfastq_reader_open_files(&mut streaming));
+        assert_eq!(
+            cfastq_reader_get_part(&mut streaming).unwrap().unwrap(),
+            b"@r1\nAC\n+r1\n!!\n"
+        );
+        assert_eq!(
+            cfastq_reader_get_part(&mut streaming).unwrap().unwrap(),
+            b"@r2\nGT\n+r2\n##\n"
+        );
+        assert!(cfastq_reader_get_part(&mut streaming).unwrap().is_none());
+        cfastq_reader_destructor_cfastq_reader(&mut streaming);
+        std::fs::remove_file(streaming_file).unwrap();
 
         let mut mixed_eol_named_plus_reader =
             cfastq_reader_cfastq_reader(FilteringFileType::Fastq, 64 << 20, 21);
@@ -12392,9 +13697,32 @@ mod tests {
             ("TTT".to_string(), 17),
         ];
 
-        let mut union = cunion_cunion(left.clone(), right.clone(), CounterOpType::Sum);
-        let mut out = Vec::new();
-        cunion_next_bundle(&mut union, &mut out, usize::MAX);
+        let bundle_from_records = |records: Vec<(String, u32)>| {
+            let mut bundle = cbundle_cbundle(records.len() as u32);
+            for (kmer, counter) in records {
+                cbundle_insert(&mut bundle, kmer, counter);
+            }
+            bundle
+        };
+        let collect = |input: cinput| {
+            let mut bundle = cbundle_cbundle(2);
+            bundle.input = Some(Box::new(input));
+            let mut progress = cpercent_progress::default();
+            let mut out = Vec::new();
+            while !cbundle_finished(&mut bundle, &mut progress) {
+                out.push((
+                    cbundle_top_kmer(&bundle).unwrap().to_owned(),
+                    cbundle_top_counter(&bundle).unwrap(),
+                ));
+                cbundle_pop(&mut bundle);
+            }
+            (out, bundle)
+        };
+        let left = bundle_from_records(left);
+        let right = bundle_from_records(right);
+
+        let union = cunion_cunion(left.clone(), right.clone(), CounterOpType::Sum);
+        let (out, bundle) = collect(cinput::Union(union));
         assert_eq!(
             out,
             vec![
@@ -12404,41 +13732,32 @@ mod tests {
                 ("TTT".to_string(), 28),
             ]
         );
-        assert!(union.base.finished);
+        assert!(
+            matches!(bundle.input.as_deref(), Some(cinput::Union(union)) if union.base.finished)
+        );
 
-        let mut intersection =
+        let intersection =
             cintersection_cintersection(left.clone(), right.clone(), CounterOpType::Min);
-        let mut out = Vec::new();
-        cintersection_next_bundle(&mut intersection, &mut out, usize::MAX);
+        let (out, bundle) = collect(cinput::Intersection(intersection));
         assert_eq!(out, vec![("CCC".to_string(), 3), ("TTT".to_string(), 11)]);
-        assert!(intersection.base.ignored_rest);
+        assert!(
+            matches!(bundle.input.as_deref(), Some(cinput::Intersection(intersection)) if intersection.base.ignored_rest)
+        );
 
-        let mut ksub = ckmers_subtract_ckmers_subtract(left.clone(), right.clone());
-        let mut out = Vec::new();
-        ckmers_subtract_next_bundle(&mut ksub, &mut out, usize::MAX);
+        let ksub = ckmers_subtract_ckmers_subtract(left.clone(), right.clone());
+        let (out, _) = collect(cinput::KmersSubtract(ksub));
         assert_eq!(out, vec![("AAA".to_string(), 5)]);
 
-        let mut csub =
+        let csub =
             ccounters_subtract_ccounters_subtract(left.clone(), right.clone(), CounterOpType::Diff);
-        let mut out = Vec::new();
-        ccounters_subtract_next_bundle(&mut csub, &mut out, usize::MAX);
+        let (out, _) = collect(cinput::CountersSubtract(csub));
         assert_eq!(out, vec![("AAA".to_string(), 5), ("CCC".to_string(), 4)]);
 
+        let mut progress = cpercent_progress::default();
         let mut comparer = ccomparer_ccomparer(left.clone(), left.clone());
-        assert!(ccomparer_equals(&mut comparer));
+        assert!(ccomparer_equals(&mut comparer, &mut progress));
         let mut comparer = ccomparer_ccomparer(left, right);
-        assert!(!ccomparer_equals(&mut comparer));
-        assert_eq!(comparer.pos1, comparer.input1.len());
-        assert_eq!(comparer.pos2, comparer.input2.len());
-
-        let mut sum_wrap = cunion_cunion(
-            vec![("AAA".to_string(), u32::MAX)],
-            vec![("AAA".to_string(), 2)],
-            CounterOpType::Sum,
-        );
-        let mut out = Vec::new();
-        cunion_next_bundle(&mut sum_wrap, &mut out, usize::MAX);
-        assert_eq!(out, vec![("AAA".to_string(), 1)]);
+        assert!(!ccomparer_equals(&mut comparer, &mut progress));
     }
 
     #[test]
@@ -12469,7 +13788,10 @@ mod tests {
         assert_eq!(cbundle_size(&bundle), 1);
         assert_eq!(cbundle_nrec_left(&bundle), 1);
         cbundle_ignore_rest(&mut bundle);
-        assert!(cbundle_finished(&mut bundle));
+        assert!(cbundle_finished(
+            &mut bundle,
+            &mut cpercent_progress::default()
+        ));
         assert!(bundle.ignored_rest);
 
         let mut output = coutput_bundle_coutput_bundle(SimpleOpType::Union, CounterOpType::Diff, 2);
@@ -12479,15 +13801,15 @@ mod tests {
         output.counter_op = CounterOpType::Sum;
         assert_eq!(coutput_bundle_get_counter(&output, u32::MAX, 2), 1);
         output.counter_op = CounterOpType::Diff;
-        coutput_bundle_insert_and_send_if_full(&mut output, "AAA".to_string(), 1);
+        coutput_bundle_insert_and_send_if_full(&mut output, "AAA".to_string(), 1, None).unwrap();
         assert!(output.sent_parts.is_empty());
-        coutput_bundle_insert_and_send_if_full(&mut output, "CCC".to_string(), 2);
+        coutput_bundle_insert_and_send_if_full(&mut output, "CCC".to_string(), 2, None).unwrap();
         assert_eq!(
             output.sent_parts,
             vec![vec![("AAA".to_string(), 1), ("CCC".to_string(), 2)]]
         );
-        coutput_bundle_insert_and_send_if_full(&mut output, "GGG".to_string(), 3);
-        coutput_bundle_notify_finish(&mut output);
+        coutput_bundle_insert_and_send_if_full(&mut output, "GGG".to_string(), 3, None).unwrap();
+        coutput_bundle_notify_finish(&mut output, None).unwrap();
         assert_eq!(
             output.sent_parts,
             vec![
@@ -12503,7 +13825,8 @@ mod tests {
         csuf_write_queue_init(&mut suf, 4, 1);
         let mut first = vec![1, 2, 3];
         assert!(csuf_write_queue_push(&mut suf, &mut first, 3));
-        assert_eq!(first, vec![0, 0, 0, 0]);
+        assert!(first.is_empty());
+        assert!(first.capacity() >= 4);
         let mut blocked = vec![9];
         assert!(!csuf_write_queue_push(&mut suf, &mut blocked, 1));
         assert_eq!(csuf_write_queue_pop(&mut suf), Some((vec![1, 2, 3], 3)));
@@ -12527,16 +13850,16 @@ mod tests {
         csuff_buf_queue_force_finish(&mut suff_buf_q);
         assert!(!csuff_buf_queue_push(&mut suff_buf_q, &mut suffix_out, 4));
 
-        let mut suff_buf_q = csuff_buf_queue_csuff_buf_queue(4, 3);
+        let mut suff_buf_q = csuff_buf_queue_csuff_buf_queue(1, 3);
         let mut suff_reader = csuff_buff_reader_csuff_buff_reader(5, 3, "tiny.kmc_suf");
-        assert!(csuff_buff_reader_operator(
-            &mut suff_reader,
-            b"abcde",
-            &mut suff_buf_q
-        ));
+        let mut bytes = std::io::Cursor::new(b"abcde");
+        csuff_buff_reader_operator(&mut suff_reader, &mut bytes, &mut suff_buf_q).unwrap();
+        assert!(!suff_buf_q.is_completed);
         let mut chunk = Vec::new();
         assert_eq!(csuff_buf_queue_pop(&mut suff_buf_q, &mut chunk), Some(3));
         assert_eq!(&chunk[..3], b"abc");
+        csuff_buff_reader_operator(&mut suff_reader, &mut bytes, &mut suff_buf_q).unwrap();
+        assert!(suff_buf_q.is_completed);
         assert_eq!(csuff_buf_queue_pop(&mut suff_buf_q, &mut chunk), Some(2));
         assert_eq!(&chunk[..2], b"de");
         assert_eq!(csuff_buf_queue_pop(&mut suff_buf_q, &mut chunk), None);
@@ -12550,12 +13873,9 @@ mod tests {
             6
         ));
         csuf_write_queue_mark_completed(&mut suffix_write_q);
-        let mut suffix_writer = ckmc1_suffix_file_writer_ckmc1_suffix_file_writer();
-        assert!(ckmc1_suffix_file_writer_operator(
-            &mut suffix_writer,
-            &mut suffix_write_q
-        ));
-        assert_eq!(suffix_writer.written, b"suffix");
+        let mut suffix_writer = ckmc1_suffix_file_writer_ckmc1_suffix_file_writer(Vec::new());
+        ckmc1_suffix_file_writer_operator(&mut suffix_writer, &mut suffix_write_q).unwrap();
+        assert_eq!(suffix_writer.output, b"suffix");
 
         let mut circ = ccircular_queue_ccircular_queue(2, 2);
         let mut one = cbundle_data_cbundle_data(2);
@@ -12914,9 +14234,9 @@ mod tests {
             cdump_writer_base_kmer_to_str(&dump.base, &[0b0001_1011]),
             "ACGT"
         );
-        cdump_writer_for_transform_put_kmer(&mut dump, "AAAA", 1, header.counter_size);
-        cdump_writer_for_transform_put_kmer(&mut dump, "CCCC", 4, header.counter_size);
-        cdump_writer_for_transform_put_kmer(&mut dump, "GGGG", 9, header.counter_size);
+        cdump_writer_for_transform_put_kmer(&mut dump, "AAAA", 1, header.counter_size).unwrap();
+        cdump_writer_for_transform_put_kmer(&mut dump, "CCCC", 4, header.counter_size).unwrap();
+        cdump_writer_for_transform_put_kmer(&mut dump, "GGGG", 9, header.counter_size).unwrap();
         cdump_writer_for_transform_finish(&mut dump).unwrap();
         assert_eq!(std::fs::read_to_string(&dump_path).unwrap(), "CCCC\t3\n");
 
@@ -12981,7 +14301,7 @@ mod tests {
             cutoff_max: 255,
             ..cinput_desc::default()
         };
-        let checker = ckmer_check_ckmer_check(&header, &input);
+        let checker = ckmer_check_ckmer_check(&header, &input).unwrap();
         assert_eq!(checker.max_prefix, 3);
         assert_eq!(checker.record_size, 2);
         let wrapped_checker = ckmer_check_ckmer_check(
@@ -12992,7 +14312,8 @@ mod tests {
                 ..ckmer_file_header::default()
             },
             &input,
-        );
+        )
+        .unwrap();
         assert_eq!(wrapped_checker.record_size, 1_073_741_824);
         let shifted_checker = ckmer_check_ckmer_check(
             &ckmer_file_header {
@@ -13002,10 +14323,14 @@ mod tests {
                 ..ckmer_file_header::default()
             },
             &input,
-        );
+        )
+        .unwrap();
         assert_eq!(shifted_checker.max_prefix, 0);
         assert_eq!(shifted_checker.record_size, 1);
-        assert_eq!(ckmer_check_get_lower_upper(&checker, 0).unwrap(), (0, 1));
+        assert_eq!(
+            ckmer_check_get_lower_upper(&checker, 0, &[0, 1, 2, 3, 0]).unwrap(),
+            (0, 1)
+        );
         assert_eq!(ckmer_check_check_kmer(&checker, "ACGTA").unwrap(), 7);
         assert_eq!(ckmer_check_check_kmer(&checker, "AAAAA").unwrap(), 0);
         assert_eq!(
@@ -13038,7 +14363,7 @@ mod tests {
         );
         assert_eq!(
             ckmer_check_kff_check_kmer(&kff_checker, &config).unwrap_err(),
-            format!("Error: cannot open file {}", input.file_src)
+            format!("Error: cannot open file {}\n", input.file_src)
         );
 
         remove_small_kmc1_fixture(&prefix);
@@ -13071,15 +14396,30 @@ mod tests {
         ));
         assert_eq!(counters, vec![7]);
 
-        let header = ckmer_file_header {
-            kmer_len: 5,
-            lut_prefix_len: 1,
-            counter_size: 1,
-            kmer_file_type: KmerFileType::Kff1,
+        let kff_prefix = dir.join("encoded");
+        let output_desc = coutput_desc {
+            file_src: kff_prefix.to_string_lossy().to_string(),
+            cutoff_min: 1,
+            cutoff_max: 255,
+            counter_max: 255,
             encoding: 0b01_00_11_10,
-            ..ckmer_file_header::default()
+            ..coutput_desc::default()
         };
-        assert!(ckff_and_kmcrandom_access_open_kff(&mut access, &header));
+        let mut writer = ckffdb_writer_ckffdb_writer(&output_desc, 5, false).unwrap();
+        let mut bundle = cbundle_cbundle(1);
+        cbundle_insert(&mut bundle, "CATGC".to_string(), 3);
+        ckffdb_writer_process(&mut writer, &mut bundle, &mut cpercent_progress::default()).unwrap();
+        let kff_path = kff_prefix.with_extension("kff");
+        let kff_path = kff_path.to_str().unwrap();
+        let header = ckmer_file_header_ckmer_file_header(kff_path).unwrap();
+        let desc = cinput_desc {
+            file_src: kff_path.to_owned(),
+            cutoff_min: 1,
+            cutoff_max: 255,
+            threads: 1,
+        };
+        let mut progress = cpercent_progress::default();
+        ckff_and_kmcrandom_access_open_kff(&mut access, &header, &desc, &mut progress).unwrap();
         assert!(access.need_to_encode_reads);
         assert_eq!(access.encode_reads_map[b'A' as usize], b'C');
         assert_eq!(access.encode_reads_map[b'C' as usize], b'A');
@@ -13088,6 +14428,13 @@ mod tests {
         let (prefix_code, stored) = ckff_and_kmcrandom_access_store(&access, "ACGTA", 3);
         assert_eq!(prefix_code, 0);
         assert_eq!(stored, vec![0b0110_1100, 3]);
+        assert!(ckff_and_kmcrandom_access_get_counters_for_read(
+            &access,
+            "ACGTA",
+            &mut counters,
+        ));
+        assert_eq!(counters, vec![3]);
+        std::fs::remove_file(kff_path).unwrap();
 
         remove_small_kmc1_fixture(&prefix);
         std::fs::remove_dir(dir).unwrap();
@@ -13097,10 +14444,7 @@ mod tests {
     fn kmc1_writer_leaf_functions_emit_little_endian_buffers_and_lut_choice() {
         let mut prefix_out = Vec::new();
         let mut suffix_out = Vec::new();
-        assert!(ckmc1_db_writer_start_writing(
-            &mut prefix_out,
-            &mut suffix_out
-        ));
+        ckmc1_db_writer_start_writing(&mut prefix_out, &mut suffix_out).unwrap();
         assert_eq!(prefix_out, b"KMCP");
         assert_eq!(suffix_out, b"KMCS");
 
@@ -13115,12 +14459,13 @@ mod tests {
             suf_buff: vec![1, 2, 3, 4],
             ..ckmc1_db_writer::default()
         };
-        ckmc1_db_writer_store_pre_buf(&mut writer, &mut prefix_out);
+        ckmc1_db_writer_store_pre_buf(&mut writer.pre_buff, &mut writer.pre_pos, &mut prefix_out)
+            .unwrap();
         assert_eq!(writer.pre_pos, 0);
         assert!(prefix_out.ends_with(&9u64.to_le_bytes()));
 
         csuf_write_queue_init(&mut writer.suf_buf_queue, 4, 1);
-        assert!(ckmc1_db_writer_send_suf_buf_to_queue(&mut writer));
+        ckmc1_db_writer_send_suf_buf_to_queue(&mut writer).unwrap();
         assert_eq!(writer.suf_pos, 0);
         assert_eq!(
             csuf_write_queue_pop(&mut writer.suf_buf_queue),
@@ -13131,7 +14476,7 @@ mod tests {
         writer.suf_pos = 2;
         writer.suf_buff = vec![9, 8, 7];
         csuf_write_queue_init(&mut writer.suf_buf_queue, 3, 1);
-        assert!(ckmc1_db_writer_send_suf_buf_to_queue(&mut writer));
+        ckmc1_db_writer_send_suf_buf_to_queue(&mut writer).unwrap();
         assert_eq!(
             csuf_write_queue_pop(&mut writer.suf_buf_queue),
             Some((vec![9, 8, 7], u32::MAX - 1))
@@ -13141,7 +14486,7 @@ mod tests {
         writer.output_desc.cutoff_max = u64::MAX;
         writer.output_desc.counter_max = u32::MAX;
         writer.added_kmers = u64::MAX;
-        ckmc1_db_writer_add_kmer(&mut writer, "AAAAA", 1);
+        ckmc1_db_writer_add_kmer(&mut writer, "AAAAA", 1).unwrap();
         assert_eq!(writer.added_kmers, 0);
 
         let headers = vec![
@@ -13269,11 +14614,12 @@ mod tests {
         assert_eq!(&reader.prefix_buff[..3], &[1, 1, 1]);
         assert_eq!(&reader.suffix_buff[..2], &[0b0110_1100, 7]);
         assert_eq!(reader.suffix_buff_pos, 1);
-        assert_eq!(reader.suffix_data_pos, 2);
+        assert_eq!(reader.suff_buff_reader.suffix_file_pos, 6);
         assert_eq!(reader.suffix_record_pos, 0);
         assert_eq!(reader.suffix_number, 0);
         assert_eq!(reader.total_kmers_left, 1);
-        ckmc1_db_reader_cbf37d2f_open_files(&reader).unwrap();
+        assert!(reader.prefix_file.is_some());
+        assert!(reader.suffix_file.is_some());
 
         let mut bundle = cbundle_cbundle(2);
         ckmc1_db_reader_cbf37d2f_next_bundle(&mut reader, &mut bundle, &mut progress);
@@ -13367,6 +14713,35 @@ mod tests {
         assert!(counter_reader.prefix_buff.is_empty());
         assert!(counter_reader.suffix_buff.is_empty());
 
+        let mut prefix_file = File::options()
+            .write(true)
+            .open(prefix.with_extension("kmc_pre"))
+            .unwrap();
+        prefix_file.seek(SeekFrom::Start(12)).unwrap();
+        for offset in [0u64, 0, 1] {
+            prefix_file.write_all(&offset.to_le_bytes()).unwrap();
+        }
+        drop(prefix_file);
+        let mut reader = ckmc1_db_reader_cbf37d2f_ckmc1_db_reader(
+            &header,
+            &desc,
+            &mut progress,
+            KmerDBOpenMode::Sequential,
+        )
+        .unwrap();
+        reader.prefix_buff_size = 1;
+        reader.prefix_left_to_read = 3;
+        reader.prefix_file_pos = 12;
+        ckmc1_db_reader_cbf37d2f_reload_pref_buff(&mut reader).unwrap();
+        assert!(ckmc1_db_reader_cbf37d2f_next_kmer_sequential(
+            &mut reader,
+            &mut kmer,
+            &mut counter,
+            &mut progress,
+        ));
+        assert_eq!((kmer.as_str(), counter), ("GCGTA", 7));
+        assert_eq!(reader.prefix_file_pos, 36);
+
         remove_small_kmc1_fixture(&prefix);
         std::fs::remove_dir(dir).unwrap();
     }
@@ -13395,7 +14770,12 @@ mod tests {
         cbundle_insert(&mut bundle, "ACGTA".to_string(), 250);
         cbundle_insert(&mut bundle, "TTTTT".to_string(), 0);
         let mut writer = ckmc1_db_writer_ckmc1_db_writer(&output_desc, &header);
-        assert!(ckmc1_db_writer_process(&mut writer, &mut bundle).unwrap());
+        assert!(ckmc1_db_writer_process(
+            &mut writer,
+            &mut bundle,
+            &mut cpercent_progress::default()
+        )
+        .unwrap());
         assert_eq!(writer.added_kmers, 1);
 
         let mut kmc_file = ckmcfile_ckmcfile();
@@ -13422,10 +14802,12 @@ mod tests {
         multi_desc.file_src = multi_prefix.to_string_lossy().to_string();
         multi_desc.counter_value = 11;
         let mut writer = ckmc1_db_writer_ckmc1_db_writer(&multi_desc, &header);
-        ckmc1_db_writer_multi_optput_init(&mut writer);
+        writer.pre_buff_size = 2;
+        writer.suf_buff_size = 1;
+        ckmc1_db_writer_multi_optput_init(&mut writer).unwrap();
         let mut part = cbundle_cbundle(2);
         cbundle_insert(&mut part, "ACGTA".to_string(), 7);
-        ckmc1_db_writer_multi_optput_add_result_part_bundle(&mut writer, &mut part);
+        ckmc1_db_writer_multi_optput_add_result_part_bundle(&mut writer, &mut part).unwrap();
         ckmc1_db_writer_multi_optput_finish(&mut writer).unwrap();
 
         let mut kmc_file = ckmcfile_ckmcfile();
@@ -13640,10 +15022,10 @@ mod tests {
             size: 2,
         };
         raw_bin.pos = 0;
-        assert_eq!(
-            cbin_a5ba23e0_next_kmer(&mut raw_bin),
-            Some(("CCCC".to_string(), 1))
-        );
+        let (packed, counter) = cbin_a5ba23e0_next_kmer::<1>(&mut raw_bin, None).unwrap();
+        let mut decoded = String::new();
+        packed.decode(4, &mut decoded);
+        assert_eq!((decoded.as_str(), counter), ("CCCC", 1));
         assert_eq!(raw_bin.kmers_left, 0);
 
         let mut raw_bins = vec![
@@ -13670,17 +15052,81 @@ mod tests {
             size: 2,
         };
         raw_bins[1].pos = 0;
-        let mut pq = ckmer_pq_154a011b_ckmer_pq(2);
-        ckmer_pq_154a011b_init_add(&mut pq, &mut raw_bins[0]);
-        ckmer_pq_154a011b_init_add(&mut pq, &mut raw_bins[1]);
-        assert_eq!(pq.elems[0], ("AAAA".to_string(), 1));
+        let mut pq = ckmer_pq_154a011b_ckmer_pq::<1>(2);
+        ckmer_pq_154a011b_init_add(&mut pq, 0, &mut raw_bins[0], None);
+        ckmer_pq_154a011b_init_add(&mut pq, 1, &mut raw_bins[1], None);
+        assert_eq!(pq.elems.peek(), Some(&Reverse((ckmer::default(), 1, 1))));
         let mut out = ccircular_queue_ccircular_queue(2, 4);
-        ckmer_pq_154a011b_process(&mut pq, &mut out);
+        ckmer_pq_154a011b_process(&mut pq, &mut raw_bins, &mut out, None);
         let mut bundle = cbundle_data_cbundle_data(4);
         assert!(ccircular_queue_pop(&mut out, &mut bundle));
         assert_eq!(cbundle_data_top_kmer(&bundle), Some("AAAA"));
         cbundle_data_pop(&mut bundle);
         assert_eq!(cbundle_data_top_kmer(&bundle), Some("CCCC"));
+    }
+
+    #[test]
+    fn merger_parent_resumes_after_backpressure_and_waits_for_each_input() {
+        let queues = vec![ccircular_queue_ccircular_queue(1, 2); 2];
+        let output = ccircular_queue_ccircular_queue(1, 1);
+        let mut parent = cmerger_parent_2a3a2c06_cmerger_parent(queues, output, 1);
+        let mut left = cbundle_data_cbundle_data(2);
+        cbundle_data_insert(&mut left, "AAA".to_owned(), 1);
+        cbundle_data_insert(&mut left, "TTT".to_owned(), 4);
+        assert!(ccircular_queue_push(&mut parent.input_queues[0], &mut left));
+        ccircular_queue_mark_completed(&mut parent.input_queues[0]);
+
+        cmerger_parent_2a3a2c06_operator(&mut parent);
+        let mut result = cbundle_data_cbundle_data(1);
+        assert!(!ccircular_queue_pop(&mut parent.output_queue, &mut result));
+        assert!(!parent.output_queue.is_completed);
+
+        let mut right = cbundle_data_cbundle_data(2);
+        cbundle_data_insert(&mut right, "CCC".to_owned(), 2);
+        cbundle_data_insert(&mut right, "GGG".to_owned(), 3);
+        assert!(ccircular_queue_push(&mut parent.input_queues[1], &mut right));
+        ccircular_queue_mark_completed(&mut parent.input_queues[1]);
+
+        for (kmer, counter) in [("AAA", 1), ("CCC", 2), ("GGG", 3), ("TTT", 4)] {
+            cmerger_parent_2a3a2c06_operator(&mut parent);
+            assert!(ccircular_queue_pop(&mut parent.output_queue, &mut result));
+            assert_eq!(cbundle_data_top_kmer(&result), Some(kmer));
+            assert_eq!(cbundle_data_top_counter(&result), Some(counter));
+        }
+        cmerger_parent_2a3a2c06_operator(&mut parent);
+        assert!(parent.output_queue.is_completed);
+        assert!(!ccircular_queue_pop(&mut parent.output_queue, &mut result));
+    }
+
+    #[test]
+    fn merger_parent_workers_emit_ordered_partitions_across_input_refills() {
+        let mut queues = Vec::new();
+        for records in [["AAA", "CCA", "GAA"], ["AAC", "CCT", "TTT"], ["ACT", "CTC", "TTC"]] {
+            let mut queue = ccircular_queue_ccircular_queue(2, 2);
+            let mut bundle = cbundle_data_cbundle_data(2);
+            cbundle_data_insert(&mut bundle, records[0].to_owned(), 1);
+            cbundle_data_insert(&mut bundle, records[1].to_owned(), 1);
+            assert!(ccircular_queue_push(&mut queue, &mut bundle));
+            cbundle_data_insert(&mut bundle, records[2].to_owned(), 1);
+            assert!(ccircular_queue_push(&mut queue, &mut bundle));
+            ccircular_queue_mark_completed(&mut queue);
+            queues.push(queue);
+        }
+        let output = ccircular_queue_ccircular_queue(1, 8);
+        let mut parent = cmerger_parent_2a3a2c06_cmerger_parent(queues, output, 2);
+        let mut result = cbundle_data_cbundle_data(8);
+        let mut observed = Vec::new();
+        while !parent.output_queue.is_completed {
+            cmerger_parent_2a3a2c06_operator(&mut parent);
+            if ccircular_queue_pop(&mut parent.output_queue, &mut result) {
+                observed.extend(
+                    result.kmers_with_counters[..result.insert_pos]
+                        .iter()
+                        .map(|item| item.kmer.clone()),
+                );
+            }
+        }
+        assert_eq!(observed, ["AAA", "AAC", "ACT", "CCA", "CCT", "CTC", "GAA", "TTC", "TTT"]);
     }
 
     #[test]
@@ -13749,13 +15195,16 @@ mod tests {
         };
         bin2.pos = 0;
         let mut child =
-            cmerger_child_cmerger_child(vec![bin1, bin2], ccircular_queue_ccircular_queue(2, 4));
-        cmerger_child_operator(&mut child);
-        let mut child_out = cbundle_data_cbundle_data(4);
+            cmerger_child_cmerger_child(vec![bin1, bin2], ccircular_queue_ccircular_queue(1, 1));
+        cmerger_child_operator(&mut child, None);
+        let mut child_out = cbundle_data_cbundle_data(1);
         assert!(ccircular_queue_pop(&mut child.output_queue, &mut child_out));
         assert_eq!(cbundle_data_top_kmer(&child_out), Some("AAAA"));
-        cbundle_data_pop(&mut child_out);
+        assert!(!child.output_queue.is_completed);
+        cmerger_child_operator(&mut child, None);
+        assert!(ccircular_queue_pop(&mut child.output_queue, &mut child_out));
         assert_eq!(cbundle_data_top_kmer(&child_out), Some("GGGG"));
+        assert!(child.output_queue.is_completed);
     }
 
     #[test]
@@ -13772,6 +15221,8 @@ mod tests {
             ..coutput_desc::default()
         };
         let mut writer = ckffdb_writer_ckffdb_writer(&output_desc, 5, true).unwrap();
+        writer.buff_size = 1; // Exercise the buffer flush during add_kmer.
+
         let mut wide_cutoff_desc = output_desc.clone();
         wide_cutoff_desc.file_src = dir.join("wide_cutoff").to_string_lossy().to_string();
         wide_cutoff_desc.cutoff_max = u64::MAX;
@@ -13785,9 +15236,12 @@ mod tests {
         let mut bundle = cbundle_cbundle(4);
         cbundle_insert(&mut bundle, "ACGTA".to_string(), 7);
         cbundle_insert(&mut bundle, "TTTTT".to_string(), 300);
-        assert!(ckffdb_writer_process(&mut writer, &mut bundle).unwrap());
+        assert!(
+            ckffdb_writer_process(&mut writer, &mut bundle, &mut cpercent_progress::default())
+                .unwrap()
+        );
         writer.buff_pos = u64::MAX;
-        ckffdb_writer_add_kmer(&mut writer, "CCCCC", 8);
+        ckffdb_writer_add_kmer(&mut writer, "CCCCC", 8).unwrap();
         assert_eq!(writer.buff_pos, 0);
 
         let kff_path = out_prefix.with_extension("kff");
@@ -13795,6 +15249,9 @@ mod tests {
         assert_eq!(header.kmer_file_type, KmerFileType::Kff1);
         assert_eq!(header.kmer_len, 5);
         assert_eq!(header.counter_size, 1);
+        let kff_data = std::fs::read(&kff_path).unwrap();
+        let start = header.kff_file_struct.scopes[0].data_sections[0].data_start_pos as usize;
+        assert_eq!(&kff_data[start..start + 3], &[0x00, 0x6c, 7]);
         let info_text = info(&cconfig {
             headers: vec![header.clone()],
             ..cconfig::default()
@@ -14012,14 +15469,14 @@ mod tests {
         let mut raw_section = csection_0c82ce4e_csection(8, 1, 1, 1, 0, 255, 1);
         raw_section.kmer_size = 3;
         raw_section.section_buf = csection_buff {
-            buf: vec![0xfc, 9],
+            buf: vec![0x3f, 9],
             size: 2,
         };
         raw_section.pos = 0;
-        assert_eq!(
-            csection_0c82ce4e_next_kmer(&mut raw_section),
-            Some(("TTT".to_string(), 9))
-        );
+        let (packed, counter) = csection_0c82ce4e_next_kmer::<1>(&mut raw_section, None).unwrap();
+        let mut decoded = String::new();
+        packed.decode(3, &mut decoded);
+        assert_eq!((decoded.as_str(), counter), ("TTT", 9));
         assert_eq!(raw_section.kmers_left, 0);
 
         let mut raw_sections = vec![
@@ -14028,7 +15485,7 @@ mod tests {
         ];
         raw_sections[0].kmer_size = 3;
         raw_sections[0].section_buf = csection_buff {
-            buf: vec![0x54, 3],
+            buf: vec![0x15, 3],
             size: 2,
         };
         raw_sections[1].kmer_size = 3;
@@ -14036,12 +15493,12 @@ mod tests {
             buf: vec![0, 1],
             size: 2,
         };
-        let mut pq = csection_kmer_pq_391a5b81_csection_kmer_pq(2);
-        csection_kmer_pq_391a5b81_init_add(&mut pq, &mut raw_sections[0]);
-        csection_kmer_pq_391a5b81_init_add(&mut pq, &mut raw_sections[1]);
-        assert_eq!(pq.elems[0], ("AAA".to_string(), 1));
+        let mut pq = csection_kmer_pq_391a5b81_csection_kmer_pq::<1>(2);
+        csection_kmer_pq_391a5b81_init_add(&mut pq, 0, &mut raw_sections[0], None);
+        csection_kmer_pq_391a5b81_init_add(&mut pq, 1, &mut raw_sections[1], None);
+        assert_eq!(pq.elems.peek(), Some(&Reverse((ckmer::default(), 1, 1))));
         let mut out = ccircular_queue_ccircular_queue(2, 4);
-        csection_kmer_pq_391a5b81_process(&mut pq, &mut out);
+        csection_kmer_pq_391a5b81_process(&mut pq, &mut raw_sections, &mut out, None);
         let mut bundle = cbundle_data_cbundle_data(4);
         assert!(ccircular_queue_pop(&mut out, &mut bundle));
         assert_eq!(cbundle_data_top_kmer(&bundle), Some("AAA"));
@@ -14051,7 +15508,7 @@ mod tests {
         let mut section1 = csection_0c82ce4e_csection(0, 1, 1, 1, 0, 255, 1);
         section1.kmer_size = 3;
         section1.section_buf = csection_buff {
-            buf: vec![0xa8, 7],
+            buf: vec![0x2a, 7],
             size: 2,
         };
         let mut section2 = csection_0c82ce4e_csection(1, 1, 1, 1, 0, 255, 1);
@@ -14064,7 +15521,7 @@ mod tests {
             vec![section1, section2],
             ccircular_queue_ccircular_queue(2, 4),
         );
-        csection_merger_child_operator(&mut child);
+        csection_merger_child_operator(&mut child, None);
         let mut child_out = cbundle_data_cbundle_data(4);
         assert!(ccircular_queue_pop(&mut child.output_queue, &mut child_out));
         assert_eq!(cbundle_data_top_kmer(&child_out), Some("AAA"));
@@ -14618,10 +16075,16 @@ mod tests {
             output_type: OutputType::Kmc1,
             ..coutput_desc::default()
         };
-        let mut writer = db_writer_factory(&output_desc, &kmc1_header).unwrap();
+        let mut writer =
+            db_writer_factory(&output_desc, std::slice::from_ref(&kmc1_header)).unwrap();
         let mut bundle = cbundle_cbundle(2);
         cbundle_insert(&mut bundle, "ACGTA".to_string(), 9);
-        assert!(cdb_writer_0a2b36d3_process(&mut writer, &mut bundle).unwrap());
+        assert!(cdb_writer_0a2b36d3_process(
+            &mut writer,
+            &mut bundle,
+            &mut cpercent_progress::default()
+        )
+        .unwrap());
         let mut kmc_file = ckmcfile_ckmcfile();
         assert!(ckmcfile_open_for_listing(
             &mut kmc_file,
@@ -14644,10 +16107,16 @@ mod tests {
             output_type: OutputType::Kff1,
             ..coutput_desc::default()
         };
-        let mut writer = db_writer_factory(&output_desc, &kmc1_header).unwrap();
+        let mut writer =
+            db_writer_factory(&output_desc, std::slice::from_ref(&kmc1_header)).unwrap();
         let mut bundle = cbundle_cbundle(2);
         cbundle_insert(&mut bundle, "ACGTA".to_string(), 11);
-        assert!(cdb_writer_0a2b36d3_process(&mut writer, &mut bundle).unwrap());
+        assert!(cdb_writer_0a2b36d3_process(
+            &mut writer,
+            &mut bundle,
+            &mut cpercent_progress::default()
+        )
+        .unwrap());
         let kff_path = writer_kff_prefix.with_extension("kff");
         let kff_header = ckmer_file_header_ckmer_file_header(kff_path.to_str().unwrap()).unwrap();
         let kff_desc = cinput_desc {
@@ -14901,13 +16370,17 @@ mod tests {
             "Error: None output was defined\n"
         );
 
+        let var_path = std::env::temp_dir().join(format!("kmc_kff_var_{}", std::process::id()));
+        std::fs::write(&var_path, [0xff, 0]).unwrap();
         let mut reader = ckffinfo_reader {
-            data: vec![0xff, 0],
+            file: Some(BufReader::new(File::open(&var_path).unwrap())),
             ..ckffinfo_reader::default()
         };
         assert_eq!(
             ckffinfo_reader_read_var_name(&mut reader).unwrap(),
             "\u{fffd}"
         );
+        drop(reader);
+        std::fs::remove_file(var_path).unwrap();
     }
 }

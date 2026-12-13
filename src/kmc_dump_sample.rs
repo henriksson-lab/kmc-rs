@@ -4,7 +4,12 @@
 
 //! Auditable Rust translation for `kmc_dump_sample` from `kmc_dump_sample.cpp.json`.
 
-use crate::kmc_api;
+use std::io::{BufWriter, Write};
+
+use crate::{
+    kmc_api,
+    kmc_dump::{parse_dump_args, DumpArguments},
+};
 
 pub const KMC_VER: &str = "3.2.4";
 pub const KMC_DATE: &str = "2024-02-09";
@@ -26,73 +31,19 @@ pub fn main(argv: &[String]) -> i32 {
         return 0;
     }
 
-    if argv.len() < 3 {
+    let Some(DumpArguments {
+        input_file_name,
+        output_file_name,
+        min_count_to_set,
+        max_count_to_set,
+    }) = parse_dump_args(argv)
+    else {
         print!("{}", print_info());
         return 1;
-    }
+    };
 
-    let mut i = 1;
-    let mut min_count_to_set = 0u32;
-    let mut max_count_to_set = 0u32;
-    while i < argv.len() {
-        let arg = &argv[i];
-        if arg.starts_with('-') {
-            if arg.starts_with("-ci") {
-                let value = &arg[3..];
-                let bytes = value.as_bytes();
-                let mut start = 0usize;
-                while bytes.get(start).is_some_and(u8::is_ascii_whitespace) {
-                    start += 1;
-                }
-                let mut end = start;
-                if bytes.get(end).is_some_and(|c| *c == b'+' || *c == b'-') {
-                    end += 1;
-                }
-                while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-                    end += 1;
-                }
-                min_count_to_set =
-                    if end == start || (end == start + 1 && matches!(bytes[start], b'+' | b'-')) {
-                        0
-                    } else {
-                        value[start..end].parse::<i64>().unwrap_or(0) as u32
-                    };
-            } else if arg.starts_with("-cx") {
-                let value = &arg[3..];
-                let bytes = value.as_bytes();
-                let mut start = 0usize;
-                while bytes.get(start).is_some_and(u8::is_ascii_whitespace) {
-                    start += 1;
-                }
-                let mut end = start;
-                if bytes.get(end).is_some_and(|c| *c == b'+' || *c == b'-') {
-                    end += 1;
-                }
-                while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-                    end += 1;
-                }
-                max_count_to_set =
-                    if end == start || (end == start + 1 && matches!(bytes[start], b'+' | b'-')) {
-                        0
-                    } else {
-                        value[start..end].parse::<i64>().unwrap_or(0) as u32
-                    };
-            }
-            i += 1;
-        } else {
-            break;
-        }
-    }
-
-    if argv.len() - i < 2 {
-        print!("{}", print_info());
-        return 1;
-    }
-
-    let input_file_name = &argv[i];
-    let output_file_name = &argv[i + 1];
     let mut out = match std::fs::File::create(output_file_name) {
-        Ok(file) => file,
+        Ok(file) => BufWriter::with_capacity(1 << 24, file),
         Err(_) => {
             print!("{}", print_info());
             return 1;
@@ -100,7 +51,7 @@ pub fn main(argv: &[String]) -> i32 {
     };
 
     let mut kmer_data_base = kmc_api::ckmcfile_ckmcfile();
-    if !kmc_api::ckmcfile_open_for_listing(&mut kmer_data_base, input_file_name) {
+    if !kmc_api::ckmcfile_open_for_listing(&mut kmer_data_base, &input_file_name) {
         print!("{}", print_info());
         return 1;
     }
@@ -119,32 +70,17 @@ pub fn main(argv: &[String]) -> i32 {
         return 1;
     }
 
-    let mut kmer_object = kmc_api::ckmer_api {
-        kmer_length,
-        byte_alignment: if kmer_length % 4 != 0 {
-            4 - kmer_length % 4
-        } else {
-            0
-        },
-        ..Default::default()
-    };
-    let aligned_kmer_length = kmer_object
-        .kmer_length
-        .wrapping_add(kmer_object.byte_alignment);
-    kmer_object.no_of_rows = if aligned_kmer_length % 32 != 0 {
-        aligned_kmer_length / 32 + 1
-    } else {
-        aligned_kmer_length / 32
-    };
-    kmer_object
-        .kmer_data
-        .resize(kmer_object.no_of_rows as usize, 0);
+    let mut kmer_object = kmc_api::ckmer_api_ckmer_api(kmer_length);
+    let mut kmer = String::new();
     let mut counter = 0u32;
     while kmc_api::ckmcfile_read_next_kmer(&mut kmer_data_base, &mut kmer_object, &mut counter) {
-        use std::io::Write;
-        if writeln!(out, "{}\t{}", kmer_object.symbols, counter).is_err() {
+        kmc_api::ckmer_api_to_string_c1523c5d(&kmer_object, &mut kmer);
+        if writeln!(out, "{kmer}\t{counter}").is_err() {
             return 1;
         }
+    }
+    if out.flush().is_err() {
+        return 1;
     }
     let _ = kmc_api::ckmcfile_close(&mut kmer_data_base);
     0
@@ -210,15 +146,18 @@ Options:\n\
             main(&["kmc_dump_sample".to_string(), "-cx2".to_string()]),
             1
         );
+        let out =
+            std::env::temp_dir().join(format!("kmc_dump_sample_invalid_{}", std::process::id()));
         assert_eq!(
             main(&[
                 "kmc_dump_sample".to_string(),
                 "-ci2".to_string(),
                 "db".to_string(),
-                "out".to_string()
+                out.to_string_lossy().to_string()
             ]),
             1
         );
+        std::fs::remove_file(out).unwrap();
     }
 
     #[test]

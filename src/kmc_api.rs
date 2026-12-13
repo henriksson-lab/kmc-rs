@@ -4,6 +4,10 @@
 
 //! Auditable Rust translation for `kmc_api` from `kmc_api.cpp.json`.
 
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::sync::{Arc, Mutex, OnceLock};
+
 #[doc = "Original struct: CKMCFileInfo (KMC/kmc_api/kmc_file.h:21)"]
 #[derive(Clone, Debug, Default)]
 pub struct ckmcfile_info {
@@ -25,6 +29,8 @@ pub struct ckmcfile {
     pub end_of_file: bool,
     pub pre_path: String,
     pub suf_path: String,
+    pub file_pre: Option<Arc<Mutex<File>>>,
+    pub file_suf: Option<Arc<Mutex<File>>>,
     pub pre_data: Vec<u8>,
     pub suffix_data: Vec<u8>,
     pub sufix_file_buf: Vec<u8>,
@@ -68,6 +74,9 @@ pub struct cprefix_file_buffer_for_listing_mode {
     pub buff_capacity: u64,
     pub buff: Vec<u64>,
     pub source: Vec<u64>,
+    pub file: Option<Arc<Mutex<File>>>,
+    pub whole_lut_size: u64,
+    pub read_failed: bool,
     pub buff_pos_in_file: u64,
     pub buff_size: u64,
     pub pos_in_buf: u64,
@@ -89,10 +98,31 @@ pub fn cprefix_file_buffer_for_listing_mode_reload(
     let start = buffer.buff_pos_in_file as usize;
     let end = start.saturating_add(buffer.buff_size as usize);
     buffer.buff.clear();
-    buffer
-        .buff
-        .extend_from_slice(buffer.source.get(start..end).unwrap_or(&[]));
-    buffer.buff.resize(buffer.buff_size as usize, 0);
+    if let Some(file) = &buffer.file {
+        let mut bytes = vec![0; buffer.buff_size as usize * 8];
+        let read = file.lock().ok().is_some_and(|mut file| {
+            file.seek(SeekFrom::Start(12 + buffer.buff_pos_in_file * 8))
+                .is_ok()
+                && file.read_exact(&mut bytes).is_ok()
+        });
+        if !read {
+            buffer.buff_size = 0;
+            buffer.left_to_read = 0;
+            buffer.pos_in_buf = 0;
+            buffer.read_failed = true;
+            return;
+        }
+        buffer.buff.extend(
+            bytes
+                .chunks_exact(8)
+                .map(|chunk| u64::from_le_bytes(chunk.try_into().unwrap())),
+        );
+    } else {
+        buffer
+            .buff
+            .extend_from_slice(buffer.source.get(start..end).unwrap_or(&[]));
+        buffer.buff.resize(buffer.buff_size as usize, 0);
+    }
     if buffer.is_kmc1 && buffer.buff_size == buffer.left_to_read && buffer.buff_size != 0 {
         let last = buffer.buff_size as usize - 1;
         buffer.buff[last] = buffer.total_kmers;
@@ -113,6 +143,9 @@ pub fn cprefix_file_buffer_for_listing_mode_cprefix_file_buffer_for_listing_mode
         buff_capacity: 1 << 22,
         buff: Vec::new(),
         source: source_after_lut0,
+        file: None,
+        whole_lut_size,
+        read_failed: false,
         buff_pos_in_file: 0,
         buff_size: 0,
         pos_in_buf: 0,
@@ -151,18 +184,17 @@ pub fn cprefix_file_buffer_for_listing_mode_destructor_cprefix_file_buffer_for_l
 ) {
     buffer.buff.clear();
     buffer.source.clear();
+    buffer.file = None;
     buffer.buff_pos_in_file = 0;
     buffer.buff_size = 0;
     buffer.pos_in_buf = 0;
     buffer.left_to_read = 0;
+    buffer.read_failed = false;
 }
 
-#[doc = "Original class: CKMCFile (KMC/kmc_api/kmer_api.h:21)"]
-#[derive(Clone, Debug, Default)]
-pub struct ckmcfile_2e37e2e1 {}
-
 #[doc = "Original class: CKmerAPI (KMC/kmc_api/kmer_api.h:23)"]
-#[derive(Clone, Debug, Default)]
+#[doc = "Vec drop frees the packed words released by CKmerAPI::~CKmerAPI (KMC/kmc_api/kmer_api.h:310)."]
+#[derive(Debug, Default)]
 pub struct ckmer_api {
     pub kmer_length: u32,
     pub byte_alignment: u32,
@@ -171,9 +203,34 @@ pub struct ckmer_api {
     pub symbols: String,
 }
 
-#[doc = "Original struct: _si (KMC/kmc_api/kmer_api.h:265)"]
-#[derive(Clone, Debug, Default)]
-pub struct si {}
+impl Clone for ckmer_api {
+    #[doc = "Original function: CKmerAPI::CKmerAPI (KMC/kmc_api/kmer_api.h:319)"]
+    fn clone(&self) -> Self {
+        Self {
+            kmer_length: self.kmer_length,
+            byte_alignment: self.byte_alignment,
+            no_of_rows: self.no_of_rows,
+            kmer_data: self.kmer_data.clone(),
+            symbols: self.symbols.clone(),
+        }
+    }
+}
+
+const CKMER_NUM_CODES: [i8; 256] = ckmer_api_si_si();
+
+#[doc = "Original function: CKmerAPI::_si::_si (KMC/kmc_api/kmer_api.h:267)"]
+const fn ckmer_api_si_si() -> [i8; 256] {
+    let mut codes = [-1; 256];
+    codes[b'A' as usize] = 0;
+    codes[b'a' as usize] = 0;
+    codes[b'C' as usize] = 1;
+    codes[b'c' as usize] = 1;
+    codes[b'G' as usize] = 2;
+    codes[b'g' as usize] = 2;
+    codes[b'T' as usize] = 3;
+    codes[b't' as usize] = 3;
+    codes
+}
 
 #[doc = "Original class: CMmer (KMC/kmc_api/mmer.h:25)"]
 #[derive(Clone, Debug, Default)]
@@ -183,11 +240,14 @@ pub struct cmmer {
     pub str_: u32,
     pub current_val: u32,
     pub norm_kind: u32,
+    pub norm: &'static [u32],
 }
 
-#[doc = "Original struct: _si (KMC/kmc_api/mmer.h:66)"]
-#[derive(Clone, Debug, Default)]
-pub struct si_ba122bf2 {}
+#[doc = "Original function: CMmer::_si::_si (KMC/kmc_api/mmer.h:93)"]
+fn cmmer_si_si(len: u32) -> &'static [u32] {
+    static NORM: [OnceLock<Vec<u32>>; 7] = [const { OnceLock::new() }; 7];
+    NORM[(len - 5) as usize].get_or_init(|| cmmer_si_init_norm(len))
+}
 
 #[doc = "Original function: CMmer::CMmer (KMC/kmc_api/mmer.cpp:26)"]
 pub fn cmmer_cmmer(len: u32) -> cmmer {
@@ -195,16 +255,22 @@ pub fn cmmer_cmmer(len: u32) -> cmmer {
         5..=11 => len,
         _ => 0,
     };
+    let norm = if norm_kind != 0 {
+        cmmer_si_si(norm_kind)
+    } else {
+        &[]
+    };
     cmmer {
         len,
         mask: 1u32.wrapping_shl(len.wrapping_mul(2)).wrapping_sub(1),
         str_: 0,
         current_val: 0,
         norm_kind,
+        norm,
     }
 }
 
-#[doc = "Original function: CMmer::is_allowed (KMC/kmc_api/mmer.h:38)"]
+#[doc = "Original function: CMmer::is_allowed (KMC/kmc_api/mmer.h:40)"]
 pub fn cmmer_is_allowed(mut mmer: u32, len: u32) -> bool {
     if (mmer & 0x3f) == 0x3f {
         return false;
@@ -236,7 +302,7 @@ pub fn cmmer_is_allowed(mut mmer: u32, len: u32) -> bool {
     true
 }
 
-#[doc = "Original function: CMmer::_si::get_rev (KMC/kmc_api/mmer.h:66)"]
+#[doc = "Original function: CMmer::_si::get_rev (KMC/kmc_api/mmer.h:68)"]
 pub fn cmmer_si_get_rev(mut mmer: u32, len: u32) -> u32 {
     let mut rev = 0u32;
     let mut shift = len.wrapping_mul(2).wrapping_sub(2);
@@ -248,7 +314,7 @@ pub fn cmmer_si_get_rev(mut mmer: u32, len: u32) -> u32 {
     rev
 }
 
-#[doc = "Original function: CMmer::_si::init_norm (KMC/kmc_api/mmer.h:78)"]
+#[doc = "Original function: CMmer::_si::init_norm (KMC/kmc_api/mmer.h:81)"]
 pub fn cmmer_si_init_norm(len: u32) -> Vec<u32> {
     let special = 1u32.wrapping_shl(len.wrapping_mul(2));
     let mut norm = vec![0u32; special as usize];
@@ -265,58 +331,69 @@ pub fn cmmer_si_init_norm(len: u32) -> Vec<u32> {
     norm
 }
 
-#[doc = "Original function: CMmer::insert (KMC/kmc_api/mmer.h:122)"]
+#[doc = "Original function: CMmer::insert (KMC/kmc_api/mmer.h:121)"]
+#[inline]
 pub fn cmmer_insert(mmer: &mut cmmer, symb: u8) {
     mmer.str_ = mmer.str_.wrapping_shl(2);
     mmer.str_ = mmer.str_.wrapping_add(u32::from(symb));
     mmer.str_ &= mmer.mask;
-    let special = 1u32.wrapping_shl(mmer.len.wrapping_mul(2));
-    let rev = cmmer_si_get_rev(mmer.str_, mmer.len);
-    let str_val = if cmmer_is_allowed(mmer.str_, mmer.len) {
-        mmer.str_
+    if let Some(&normalized) = mmer.norm.get(mmer.str_ as usize) {
+        mmer.current_val = normalized;
     } else {
-        special
-    };
-    let rev_val = if cmmer_is_allowed(rev, mmer.len) {
-        rev
-    } else {
-        special
-    };
-    mmer.current_val = str_val.min(rev_val);
+        let special = 1u32.wrapping_shl(mmer.len.wrapping_mul(2));
+        let rev = cmmer_si_get_rev(mmer.str_, mmer.len);
+        let str_val = if cmmer_is_allowed(mmer.str_, mmer.len) {
+            mmer.str_
+        } else {
+            special
+        };
+        let rev_val = if cmmer_is_allowed(rev, mmer.len) {
+            rev
+        } else {
+            special
+        };
+        mmer.current_val = str_val.min(rev_val);
+    }
 }
 
-#[doc = "Original function: CMmer::get (KMC/kmc_api/mmer.h:132)"]
+#[doc = "Original function: CMmer::get (KMC/kmc_api/mmer.h:131)"]
+#[inline]
 pub fn cmmer_get(mmer: &cmmer) -> u32 {
     mmer.current_val
 }
 
-#[doc = "Original function: CMmer::operator== (KMC/kmc_api/mmer.h:138)"]
+#[doc = "Original function: CMmer::operator== (KMC/kmc_api/mmer.h:137)"]
+#[inline]
 pub fn cmmer_operator_equal(mmer: &cmmer, x: &cmmer) -> bool {
     mmer.current_val == x.current_val
 }
 
-#[doc = "Original function: CMmer::operator< (KMC/kmc_api/mmer.h:144)"]
+#[doc = "Original function: CMmer::operator< (KMC/kmc_api/mmer.h:143)"]
+#[inline]
 pub fn cmmer_operator_less(mmer: &cmmer, x: &cmmer) -> bool {
     mmer.current_val < x.current_val
 }
 
-#[doc = "Original function: CMmer::clear (KMC/kmc_api/mmer.h:150)"]
+#[doc = "Original function: CMmer::clear (KMC/kmc_api/mmer.h:149)"]
 pub fn cmmer_clear(mmer: &mut cmmer) {
     mmer.str_ = 0;
 }
 
-#[doc = "Original function: CMmer::operator<= (KMC/kmc_api/mmer.h:156)"]
+#[doc = "Original function: CMmer::operator<= (KMC/kmc_api/mmer.h:155)"]
+#[inline]
 pub fn cmmer_operator_less_equal(mmer: &cmmer, x: &cmmer) -> bool {
     mmer.current_val <= x.current_val
 }
 
-#[doc = "Original function: CMmer::set (KMC/kmc_api/mmer.h:162)"]
+#[doc = "Original function: CMmer::set (KMC/kmc_api/mmer.h:161)"]
+#[inline]
 pub fn cmmer_set(mmer: &mut cmmer, x: &cmmer) {
     mmer.str_ = x.str_;
     mmer.current_val = x.current_val;
 }
 
-#[doc = "Original function: CMmer::insert (KMC/kmc_api/mmer.h:169)"]
+#[doc = "Original function: CMmer::insert (KMC/kmc_api/mmer.h:168)"]
+#[inline]
 pub fn cmmer_insert_7a8d5ad9(mmer: &mut cmmer, seq: &[u8]) {
     match mmer.len {
         5 => {
@@ -389,25 +466,36 @@ pub fn cmmer_insert_7a8d5ad9(mmer: &mut cmmer, seq: &[u8]) {
                 + (u32::from(seq[9]) << 2)
                 + u32::from(seq[10]);
         }
-        _ => {}
+        _ => {
+            mmer.str_ = seq
+                .iter()
+                .take(mmer.len as usize)
+                .fold(0u32, |value, &symbol| {
+                    (value << 2).wrapping_add(u32::from(symbol)) & mmer.mask
+                });
+        }
     }
 
-    let special = 1u32.wrapping_shl(mmer.len.wrapping_mul(2));
-    let rev = cmmer_si_get_rev(mmer.str_, mmer.len);
-    let str_val = if cmmer_is_allowed(mmer.str_, mmer.len) {
-        mmer.str_
+    if let Some(&normalized) = mmer.norm.get(mmer.str_ as usize) {
+        mmer.current_val = normalized;
     } else {
-        special
-    };
-    let rev_val = if cmmer_is_allowed(rev, mmer.len) {
-        rev
-    } else {
-        special
-    };
-    mmer.current_val = str_val.min(rev_val);
+        let special = 1u32.wrapping_shl(mmer.len.wrapping_mul(2));
+        let rev = cmmer_si_get_rev(mmer.str_, mmer.len);
+        let str_val = if cmmer_is_allowed(mmer.str_, mmer.len) {
+            mmer.str_
+        } else {
+            special
+        };
+        let rev_val = if cmmer_is_allowed(rev, mmer.len) {
+            rev
+        } else {
+            special
+        };
+        mmer.current_val = str_val.min(rev_val);
+    }
 }
 
-#[doc = "Original function: CKmerAPI::CKmerAPI (KMC/kmc_api/kmer_api.h:286)"]
+#[doc = "Original function: CKmerAPI::CKmerAPI (KMC/kmc_api/kmer_api.h:284)"]
 pub fn ckmer_api_ckmer_api(length: u32) -> ckmer_api {
     let byte_alignment = if length != 0 && length % 4 != 0 {
         4 - (length % 4)
@@ -433,7 +521,7 @@ pub fn ckmer_api_ckmer_api(length: u32) -> ckmer_api {
     }
 }
 
-#[doc = "Original function: CKmerAPI::clear (KMC/kmc_api/kmer_api.h:29)"]
+#[doc = "Original function: CKmerAPI::clear (KMC/kmc_api/kmer_api.h:39)"]
 pub fn ckmer_api_clear(kmer: &mut ckmer_api) {
     for word in &mut kmer.kmer_data {
         *word = 0;
@@ -441,7 +529,7 @@ pub fn ckmer_api_clear(kmer: &mut ckmer_api) {
     kmer.symbols.clear();
 }
 
-#[doc = "Original function: CKmerAPI::insert2bits (KMC/kmc_api/kmer_api.h:35)"]
+#[doc = "Original function: CKmerAPI::insert2bits (KMC/kmc_api/kmer_api.h:45)"]
 pub fn ckmer_api_insert2bits(kmer: &mut ckmer_api, pos: u32, val: u8) {
     let idx = pos.wrapping_add(kmer.byte_alignment) >> 5;
     let Some(word) = kmer.kmer_data.get_mut(idx as usize) else {
@@ -451,7 +539,7 @@ pub fn ckmer_api_insert2bits(kmer: &mut ckmer_api, pos: u32, val: u8) {
     *word = word.wrapping_add(u64::from(val).wrapping_shl(shift));
 }
 
-#[doc = "Original function: CKmerAPI::extract2bits (KMC/kmc_api/kmer_api.h:40)"]
+#[doc = "Original function: CKmerAPI::extract2bits (KMC/kmc_api/kmer_api.h:50)"]
 pub fn ckmer_api_extract2bits(kmer: &ckmer_api, pos: u32) -> u8 {
     let idx = pos.wrapping_add(kmer.byte_alignment) >> 5;
     let Some(word) = kmer.kmer_data.get(idx as usize) else {
@@ -461,7 +549,7 @@ pub fn ckmer_api_extract2bits(kmer: &ckmer_api, pos: u32) -> u8 {
     word.wrapping_shr(shift) as u8 & 3
 }
 
-#[doc = "Original function: CKmerAPI::SHL_insert2bits (KMC/kmc_api/kmer_api.h:44)"]
+#[doc = "Original function: CKmerAPI::SHL_insert2bits (KMC/kmc_api/kmer_api.h:55)"]
 pub fn ckmer_api_shl_insert2bits(kmer: &mut ckmer_api, val: u8) {
     if kmer.kmer_data.is_empty() {
         return;
@@ -489,7 +577,7 @@ pub fn ckmer_api_shl_insert2bits(kmer: &mut ckmer_api, val: u8) {
     kmer.kmer_data[last] = kmer.kmer_data[last].wrapping_add(u64::from(val).wrapping_shl(shift));
 }
 
-#[doc = "Original function: CKmerAPI::SHR_insert2bits (KMC/kmc_api/kmer_api.h:62)"]
+#[doc = "Original function: CKmerAPI::SHR_insert2bits (KMC/kmc_api/kmer_api.h:72)"]
 pub fn ckmer_api_shr_insert2bits(kmer: &mut ckmer_api, val: u8) {
     if kmer.kmer_data.is_empty() {
         return;
@@ -512,7 +600,7 @@ pub fn ckmer_api_shr_insert2bits(kmer: &mut ckmer_api, val: u8) {
         .wrapping_add((u64::from(val).wrapping_shl(62)).wrapping_shr(kmer.byte_alignment * 2));
 }
 
-#[doc = "Original function: CKmerAPI::from_binary (KMC/kmc_api/kmer_api.h:76)"]
+#[doc = "Original function: CKmerAPI::from_binary (KMC/kmc_api/kmer_api.h:85)"]
 pub fn ckmer_api_from_binary(kmer: &mut ckmer_api, input: &[u8]) {
     ckmer_api_clear(kmer);
     for i in 0..kmer.kmer_length {
@@ -520,7 +608,7 @@ pub fn ckmer_api_from_binary(kmer: &mut ckmer_api, input: &[u8]) {
     }
 }
 
-#[doc = "Original function: CKmerAPI::from_binary_rev (KMC/kmc_api/kmer_api.h:83)"]
+#[doc = "Original function: CKmerAPI::from_binary_rev (KMC/kmc_api/kmer_api.h:93)"]
 pub fn ckmer_api_from_binary_rev(kmer: &mut ckmer_api, input: &[u8]) {
     ckmer_api_clear(kmer);
     for i in 0..kmer.kmer_length {
@@ -533,10 +621,8 @@ pub fn ckmer_api_from_binary_rev(kmer: &mut ckmer_api, input: &[u8]) {
     }
 }
 
-#[doc = "Original function: CKmerAPI::to_string_impl (KMC/kmc_api/kmer_api.h:99)"]
-pub fn ckmer_api_to_string_impl(kmer: &ckmer_api, out: &mut String) {
-    out.clear();
-    out.reserve(kmer.kmer_length as usize);
+#[doc = "Original function: CKmerAPI::to_string_impl (KMC/kmc_api/kmer_api.h:102)"]
+pub fn ckmer_api_to_string_impl(kmer: &ckmer_api, mut write: impl FnMut(char)) {
     let mut temp_byte_alignment = kmer.byte_alignment;
     let mut cur_string_size = 0u32;
     for row_counter in 0..kmer.no_of_rows as usize {
@@ -551,7 +637,7 @@ pub fn ckmer_api_to_string_impl(kmer: &ckmer_api, out: &mut String) {
                     temp_byte_alignment = temp_byte_alignment.wrapping_sub(1);
                 } else {
                     let c = (byte >> shift) & 3;
-                    out.push(['A', 'C', 'G', 'T'][c as usize]);
+                    write(['A', 'C', 'G', 'T'][c as usize]);
                     cur_string_size = cur_string_size.wrapping_add(1);
                 }
             }
@@ -559,7 +645,7 @@ pub fn ckmer_api_to_string_impl(kmer: &ckmer_api, out: &mut String) {
     }
 }
 
-#[doc = "Original function: CKmerAPI::from_string_impl (KMC/kmc_api/kmer_api.h:151)"]
+#[doc = "Original function: CKmerAPI::from_string_impl (KMC/kmc_api/kmer_api.h:157)"]
 pub fn ckmer_api_from_string_impl(kmer: &mut ckmer_api, iter: &[u8], len: u32) -> bool {
     if kmer.kmer_length != len {
         kmer.kmer_length = len;
@@ -585,13 +671,11 @@ pub fn ckmer_api_from_string_impl(kmer: &mut ckmer_api, iter: &[u8], len: u32) -
         *word = 0;
     }
     for (i, base) in iter.iter().copied().take(len as usize).enumerate() {
-        let c_binary = match base {
-            b'A' | b'a' => 0u64,
-            b'C' | b'c' => 1,
-            b'G' | b'g' => 2,
-            b'T' | b't' => 3,
-            _ => return false,
-        };
+        let c_binary = CKMER_NUM_CODES[base as usize];
+        if c_binary < 0 {
+            return false;
+        }
+        let c_binary = c_binary as u64;
         let pos = (i as u32).wrapping_add(kmer.byte_alignment);
         let row = (pos >> 5) as usize;
         let current_pos = (pos & 31).wrapping_mul(2);
@@ -603,7 +687,7 @@ pub fn ckmer_api_from_string_impl(kmer: &mut ckmer_api, iter: &[u8], len: u32) -
     true
 }
 
-#[doc = "Original function: CKmerAPI::operator= (KMC/kmc_api/kmer_api.h:329)"]
+#[doc = "Original function: CKmerAPI::operator= (KMC/kmc_api/kmer_api.h:335)"]
 pub fn ckmer_api_operator_assign(kmer: &mut ckmer_api, other: &ckmer_api) -> ckmer_api {
     if other.kmer_length != kmer.kmer_length {
         kmer.kmer_length = other.kmer_length;
@@ -618,7 +702,7 @@ pub fn ckmer_api_operator_assign(kmer: &mut ckmer_api, other: &ckmer_api) -> ckm
     kmer.clone()
 }
 
-#[doc = "Original function: CKmerAPI::operator== (KMC/kmc_api/kmer_api.h:351)"]
+#[doc = "Original function: CKmerAPI::operator== (KMC/kmc_api/kmer_api.h:358)"]
 pub fn ckmer_api_operator_equal(kmer: &ckmer_api, other: &ckmer_api) -> bool {
     if other.kmer_length != kmer.kmer_length {
         return false;
@@ -633,7 +717,7 @@ pub fn ckmer_api_operator_equal(kmer: &ckmer_api, other: &ckmer_api) -> bool {
     true
 }
 
-#[doc = "Original function: CKmerAPI::operator< (KMC/kmc_api/kmer_api.h:367)"]
+#[doc = "Original function: CKmerAPI::operator< (KMC/kmc_api/kmer_api.h:374)"]
 pub fn ckmer_api_operator_less(kmer: &ckmer_api, other: &ckmer_api) -> bool {
     if other.kmer_length != kmer.kmer_length {
         return false;
@@ -650,7 +734,7 @@ pub fn ckmer_api_operator_less(kmer: &ckmer_api, other: &ckmer_api) -> bool {
     false
 }
 
-#[doc = "Original function: CKmerAPI::get_asci_symbol (KMC/kmc_api/kmer_api.h:388)"]
+#[doc = "Original function: CKmerAPI::get_asci_symbol (KMC/kmc_api/kmer_api.h:395)"]
 pub fn ckmer_api_get_asci_symbol(kmer: &ckmer_api, pos: u32) -> char {
     if pos >= kmer.kmer_length {
         return '\0';
@@ -662,7 +746,7 @@ pub fn ckmer_api_get_asci_symbol(kmer: &ckmer_api, pos: u32) -> char {
     ['A', 'C', 'G', 'T'][symbol as usize]
 }
 
-#[doc = "Original function: CKmerAPI::get_num_symbol (KMC/kmc_api/kmer_api.h:410)"]
+#[doc = "Original function: CKmerAPI::get_num_symbol (KMC/kmc_api/kmer_api.h:415)"]
 pub fn ckmer_api_get_num_symbol(kmer: &ckmer_api, pos: u32) -> u8 {
     if pos >= kmer.kmer_length {
         return 0;
@@ -674,19 +758,50 @@ pub fn ckmer_api_get_num_symbol(kmer: &ckmer_api, pos: u32) -> u8 {
     symbol as u8
 }
 
-#[doc = "Original function: CKmerAPI::to_string (KMC/kmc_api/kmer_api.h:431)"]
+#[doc = "Original function: CKmerAPI::to_string (KMC/kmc_api/kmer_api.h:434)"]
 pub fn ckmer_api_to_string(kmer: &ckmer_api) -> String {
     let mut string_kmer = String::with_capacity(kmer.kmer_length as usize);
-    ckmer_api_to_string_impl(kmer, &mut string_kmer);
+    ckmer_api_to_string_impl(kmer, |symbol| string_kmer.push(symbol));
     string_kmer
 }
 
-#[doc = "Original function: CKmerAPI::to_string (KMC/kmc_api/kmer_api.h:443)"]
-pub fn ckmer_api_to_string_2d1564fd(kmer: &ckmer_api, out: &mut String) {
-    *out = ckmer_api_to_string(kmer);
+#[doc = "Original function: CKmerAPI::to_string (KMC/kmc_api/kmer_api.h:445)"]
+pub fn ckmer_api_to_string_2d1564fd(kmer: &ckmer_api, out: &mut [u8]) {
+    const SYMBOLS: [[u8; 4]; 256] = {
+        let bases = *b"ACGT";
+        let mut table = [[0; 4]; 256];
+        let mut i = 0;
+        while i < table.len() {
+            table[i] = [
+                bases[i >> 6],
+                bases[(i >> 4) & 3],
+                bases[(i >> 2) & 3],
+                bases[i & 3],
+            ];
+            i += 1;
+        }
+        table
+    };
+
+    let (mut output, terminator) = out.split_at_mut(kmer.kmer_length as usize);
+    let mut alignment = kmer.byte_alignment as usize;
+    for row in 0..kmer.no_of_rows as usize {
+        let word = kmer.kmer_data.get(row).copied().unwrap_or(0);
+        for byte in word.to_be_bytes() {
+            if output.is_empty() {
+                break;
+            }
+            let symbols = &SYMBOLS[byte as usize][alignment..];
+            let (dest, rest) = output.split_at_mut(symbols.len().min(output.len()));
+            dest.copy_from_slice(&symbols[..dest.len()]);
+            output = rest;
+            alignment = 0;
+        }
+    }
+    terminator[0] = 0;
 }
 
-#[doc = "Original function: CKmerAPI::to_long (KMC/kmc_api/kmer_api.h:449)"]
+#[doc = "Original function: CKmerAPI::to_long (KMC/kmc_api/kmer_api.h:452)"]
 pub fn ckmer_api_to_long(kmer: &ckmer_api, out: &mut Vec<u64>) {
     out.resize(kmer.no_of_rows as usize, 0);
     if kmer.no_of_rows == 0 {
@@ -713,46 +828,108 @@ pub fn ckmer_api_to_long(kmer: &ckmer_api, out: &mut Vec<u64>) {
     }
 }
 
-#[doc = "Original function: CKmerAPI::to_string (KMC/kmc_api/kmer_api.h:474)"]
+#[doc = "Original function: CKmerAPI::to_string (KMC/kmc_api/kmer_api.h:476)"]
 pub fn ckmer_api_to_string_c1523c5d(kmer: &ckmer_api, out: &mut String) {
-    *out = ckmer_api_to_string(kmer);
+    out.clear();
+    out.reserve(kmer.kmer_length as usize);
+    ckmer_api_to_string_impl(kmer, |symbol| out.push(symbol));
 }
 
-#[doc = "Original function: CKmerAPI::from_string (KMC/kmc_api/kmer_api.h:484)"]
+#[doc = "Original function: CKmerAPI::from_string (KMC/kmc_api/kmer_api.h:487)"]
 pub fn ckmer_api_from_string(kmer: &mut ckmer_api, kmer_string: &str) -> bool {
+    let mut len = 0;
+    for c in kmer_string.bytes().take_while(|&c| c != 0) {
+        if CKMER_NUM_CODES[c as usize] == -1 {
+            return false;
+        }
+        len += 1;
+    }
+    ckmer_api_from_string_impl(kmer, &kmer_string.as_bytes()[..len], len as u32)
+}
+
+#[doc = "Original function: CKmerAPI::from_string (KMC/kmc_api/kmer_api.h:503)"]
+pub fn ckmer_api_from_string_c434b81d(kmer: &mut ckmer_api, kmer_string: &str) -> bool {
     for c in kmer_string.bytes() {
-        if !matches!(c, b'A' | b'a' | b'C' | b'c' | b'G' | b'g' | b'T' | b't') {
+        if CKMER_NUM_CODES[c as usize] == -1 {
             return false;
         }
     }
-    let len = kmer_string.len() as u32;
-    ckmer_api_from_string_impl(kmer, kmer_string.as_bytes(), len)
+    ckmer_api_from_string_impl(kmer, kmer_string.as_bytes(), kmer_string.len() as u32)
 }
 
-#[doc = "Original function: CKmerAPI::from_string (KMC/kmc_api/kmer_api.h:501)"]
-pub fn ckmer_api_from_string_c434b81d(kmer: &mut ckmer_api, kmer_string: &str) -> bool {
-    ckmer_api_from_string(kmer, kmer_string)
-}
-
-#[doc = "Original function: CKmerAPI::reverse (KMC/kmc_api/kmer_api.h:517)"]
+#[doc = "Original function: CKmerAPI::reverse (KMC/kmc_api/kmer_api.h:516)"]
 pub fn ckmer_api_reverse(kmer: &mut ckmer_api) -> bool {
     if kmer.kmer_data.is_empty() {
         return false;
     }
-    let mut reversed = String::with_capacity(kmer.kmer_length as usize);
-    for pos in (0..kmer.kmer_length).rev() {
-        reversed.push(match ckmer_api_get_num_symbol(kmer, pos) {
-            0 => 'T',
-            1 => 'G',
-            2 => 'C',
-            3 => 'A',
-            _ => 'A',
-        });
+
+    const REV_COMP_BYTES_LUT: [u8; 256] = {
+        let mut table = [0; 256];
+        let mut i = 0u16;
+        while i < 256 {
+            let b = i as u8;
+            table[i as usize] = !((b << 6) | ((b & 12) << 2) | ((b & 48) >> 2) | (b >> 6));
+            i += 1;
+        }
+        table
+    };
+
+    let rows = kmer.no_of_rows as usize;
+    let alignment = 2 * kmer.byte_alignment;
+    let size_in_bytes = ((kmer.kmer_length + kmer.byte_alignment) / 4) as usize - 8 * (rows - 1);
+
+    if rows == 1 {
+        kmer.kmer_data[0] <<= alignment;
+    } else {
+        if size_in_bytes != 8 {
+            let padding = 64 - 8 * size_in_bytes as u32;
+            for row in (1..rows).rev() {
+                let word = (kmer.kmer_data[row] >> (padding - alignment))
+                    | (kmer.kmer_data[row - 1] << (64 - padding + alignment));
+                let mut bytes = word.to_le_bytes();
+                bytes.reverse();
+                for byte in &mut bytes {
+                    *byte = REV_COMP_BYTES_LUT[*byte as usize];
+                }
+                kmer.kmer_data[row] = u64::from_le_bytes(bytes);
+            }
+            kmer.kmer_data[0] >>= padding - alignment;
+            kmer.kmer_data[0] <<= padding;
+        } else {
+            let mut to_less_sign_row = 0;
+            for row in (1..rows).rev() {
+                let from_less_sign_row = to_less_sign_row;
+                if alignment != 0 {
+                    to_less_sign_row = kmer.kmer_data[row] >> (64 - alignment);
+                }
+                let word = (kmer.kmer_data[row] << alignment) | from_less_sign_row;
+                let mut bytes = word.to_le_bytes();
+                bytes.reverse();
+                for byte in &mut bytes {
+                    *byte = REV_COMP_BYTES_LUT[*byte as usize];
+                }
+                kmer.kmer_data[row] = u64::from_le_bytes(bytes);
+            }
+            kmer.kmer_data[0] <<= alignment;
+            kmer.kmer_data[0] |= to_less_sign_row;
+        }
     }
-    ckmer_api_from_string(kmer, &reversed)
+
+    let mut bytes = kmer.kmer_data[0].to_le_bytes();
+    let used = &mut bytes[8 - size_in_bytes..];
+    used.reverse();
+    for byte in used {
+        *byte = REV_COMP_BYTES_LUT[*byte as usize];
+    }
+    kmer.kmer_data[0] = u64::from_le_bytes(bytes);
+    kmer.kmer_data.reverse();
+    kmer.kmer_data[0] &= u64::MAX >> alignment;
+    kmer.symbols = ckmer_api_to_string(kmer);
+
+    true
 }
 
-#[doc = "Original function: CKmerAPI::get_signature (KMC/kmc_api/kmer_api.h:634)"]
+#[doc = "Original function: CKmerAPI::get_signature (KMC/kmc_api/kmer_api.h:654)"]
 pub fn ckmer_api_get_signature(kmer: &ckmer_api, sig_len: u32) -> u32 {
     let mut cur_mmr = cmmer_cmmer(sig_len);
     for i in 0..sig_len {
@@ -772,33 +949,33 @@ pub fn ckmer_api_get_signature(kmer: &ckmer_api, sig_len: u32) -> u32 {
 
 #[doc = "Original function: CKMCFile::OpenForRA (KMC/kmc_api/kmc_file.cpp:25)"]
 pub fn ckmcfile_open_for_ra(file: &mut ckmcfile, file_name: &str) -> bool {
-    if !file.pre_data.is_empty() {
+    if file.file_pre.is_some() || file.file_suf.is_some() || !file.pre_data.is_empty() {
         return false;
     }
     let pre_path = format!("{file_name}.kmc_pre");
     let suf_path = format!("{file_name}.kmc_suf");
-    let Some(size) = ckmcfile_open_asingle_file(&pre_path, b"KMCP") else {
-        return false;
-    };
-    let Ok(pre_data) = std::fs::read(&pre_path) else {
+    let Some((pre, size)) = ckmcfile_open_asingle_file(&pre_path, b"KMCP") else {
         return false;
     };
     file.pre_path = pre_path;
-    file.pre_data = pre_data;
+    file.file_pre = Some(Arc::new(Mutex::new(pre)));
     let _ = ckmcfile_read_params_from_prefix_file_buf(file, size, KmcFileOpenMode::OpenedForRa);
-    if ckmcfile_open_asingle_file(&suf_path, b"KMCS").is_none() {
-        return false;
-    }
-    let Ok(suf_data) = std::fs::read(&suf_path) else {
+    let Some((suf, suf_size)) = ckmcfile_open_asingle_file(&suf_path, b"KMCS") else {
         return false;
     };
-    if suf_data.len() < 8 {
+    let Ok(suf_len) = usize::try_from(suf_size) else {
+        return false;
+    };
+    let mut suffix = Vec::new();
+    if suffix.try_reserve_exact(suf_len).is_err() {
+        return false;
+    }
+    if suf.take(suf_size).read_to_end(&mut suffix).is_err() || suffix.len() != suf_len {
         return false;
     }
     file.suf_path = suf_path;
-    file.suffix_data = suf_data[4..suf_data.len() - 4].to_vec();
-    file.sufix_file_buf = file.suffix_data.clone();
-    file.suffix_file_total_to_read = file.suffix_data.len() as u64;
+    file.sufix_file_buf = suffix;
+    file.suffix_file_total_to_read = suf_size;
     file.suf_file_left_to_read = 0;
     file.is_opened = KmcFileOpenMode::OpenedForRa;
     file.end_of_file = false;
@@ -811,6 +988,8 @@ pub fn ckmcfile_open_for_ra(file: &mut ckmcfile, file_name: &str) -> bool {
 #[doc = "Original function: CKMCFile::OpenForListing (KMC/kmc_api/kmc_file.cpp:61)"]
 pub fn ckmcfile_open_for_listing(file: &mut ckmcfile, file_name: &str) -> bool {
     if file.is_opened != KmcFileOpenMode::Closed
+        || file.file_pre.is_some()
+        || file.file_suf.is_some()
         || !file.pre_data.is_empty()
         || !file.suffix_data.is_empty()
     {
@@ -818,30 +997,24 @@ pub fn ckmcfile_open_for_listing(file: &mut ckmcfile, file_name: &str) -> bool {
     }
     let pre_path = format!("{file_name}.kmc_pre");
     let suf_path = format!("{file_name}.kmc_suf");
-    let Some(size) = ckmcfile_open_asingle_file(&pre_path, b"KMCP") else {
-        return false;
-    };
-    let Ok(pre_data) = std::fs::read(&pre_path) else {
+    let Some((pre, size)) = ckmcfile_open_asingle_file(&pre_path, b"KMCP") else {
         return false;
     };
     file.pre_path = pre_path;
-    file.pre_data = pre_data;
+    file.file_pre = Some(Arc::new(Mutex::new(pre)));
     let _ =
         ckmcfile_read_params_from_prefix_file_buf(file, size, KmcFileOpenMode::OpenedForListing);
-    if ckmcfile_open_asingle_file(&suf_path, b"KMCS").is_none() {
-        return false;
-    }
-    let Ok(suf_data) = std::fs::read(&suf_path) else {
+    let Some((suf, suf_size)) = ckmcfile_open_asingle_file(&suf_path, b"KMCS") else {
         return false;
     };
-    if suf_data.len() < 8 {
+    file.suf_path = suf_path;
+    file.file_suf = Some(Arc::new(Mutex::new(suf)));
+    file.suffix_file_total_to_read = suf_size;
+    file.suf_file_left_to_read = suf_size;
+    if !ckmcfile_reload_sufix_file_buf(file) {
+        ckmcfile_destructor_ckmcfile(file);
         return false;
     }
-    file.suf_path = suf_path;
-    file.suffix_data = suf_data[4..suf_data.len() - 4].to_vec();
-    file.suffix_file_total_to_read = file.suffix_data.len() as u64;
-    file.suf_file_left_to_read = file.suffix_file_total_to_read;
-    ckmcfile_reload_sufix_file_buf(file);
     file.is_opened = KmcFileOpenMode::OpenedForListing;
     file.end_of_file = file.total_kmers == 0;
     file.index_in_partial_buf = 0;
@@ -862,6 +1035,8 @@ pub fn ckmcfile_destructor_ckmcfile(file: &mut ckmcfile) {
     }
     file.pre_path.clear();
     file.suf_path.clear();
+    file.file_pre = None;
+    file.file_suf = None;
     file.pre_data.clear();
     file.suffix_data.clear();
     file.prefix_file_buf.clear();
@@ -877,16 +1052,21 @@ pub fn ckmcfile_destructor_ckmcfile(file: &mut ckmcfile) {
 }
 
 #[doc = "Original function: CKMCFile::OpenASingleFile (KMC/kmc_api/kmc_file.cpp:133)"]
-pub fn ckmcfile_open_asingle_file(file_name: &str, marker: &[u8; 4]) -> Option<u64> {
-    let data = std::fs::read(file_name).ok()?;
-    if data.len() < 8 {
+pub fn ckmcfile_open_asingle_file(file_name: &str, marker: &[u8; 4]) -> Option<(File, u64)> {
+    let mut file = File::open(file_name).ok()?;
+    let payload_size = file.seek(SeekFrom::End(0)).ok()?.checked_sub(8)?;
+    let mut file_marker = [0; 4];
+    file.seek(SeekFrom::End(-4)).ok()?;
+    file.read_exact(&mut file_marker).ok()?;
+    if &file_marker != marker {
         return None;
     }
-    if &data[0..4] == marker && &data[data.len() - 4..] == marker {
-        Some((data.len() - 8) as u64)
-    } else {
-        None
+    file.rewind().ok()?;
+    file.read_exact(&mut file_marker).ok()?;
+    if &file_marker != marker {
+        return None;
     }
+    Some((file, payload_size))
 }
 
 #[doc = "Original function: CKMCFile::ReadParamsFrom_prefix_file_buf (KMC/kmc_api/kmc_file.cpp:178)"]
@@ -895,20 +1075,52 @@ pub fn ckmcfile_read_params_from_prefix_file_buf(
     mut size: u64,
     open_mode: KmcFileOpenMode,
 ) -> bool {
-    let data = &file.pre_data;
-    if data.len() < 20 || &data[..4] != b"KMCP" || &data[data.len() - 4..] != b"KMCP" {
+    let file_len = if file.file_pre.is_some() {
+        size.saturating_add(8)
+    } else {
+        file.pre_data.len() as u64
+    };
+    let read = |pos: u64, buffer: &mut [u8]| -> bool {
+        if let Some(pre) = &file.file_pre {
+            pre.lock().ok().is_some_and(|mut pre| {
+                pre.seek(SeekFrom::Start(pos)).is_ok() && pre.read_exact(buffer).is_ok()
+            })
+        } else if let Some(data) = file
+            .pre_data
+            .get(pos as usize..)
+            .and_then(|rest| rest.get(..buffer.len()))
+        {
+            buffer.copy_from_slice(data);
+            true
+        } else {
+            false
+        }
+    };
+    if file_len < 20 {
         return false;
     }
-    let read_u32 = |pos: usize| -> Option<u32> {
-        data.get(pos..pos + 4)
-            .map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]))
+    let mut marker = [0; 4];
+    if !read(0, &mut marker)
+        || &marker != b"KMCP"
+        || !read(file_len - 4, &mut marker)
+        || &marker != b"KMCP"
+    {
+        return false;
+    }
+    let read_u32 = |pos| -> Option<u32> {
+        let mut bytes = [0; 4];
+        read(pos, &mut bytes).then(|| u32::from_le_bytes(bytes))
     };
-    let read_u64 = |pos: usize| -> Option<u64> {
-        data.get(pos..pos + 8)
-            .map(|x| u64::from_le_bytes([x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]]))
+    let read_u64 = |pos| -> Option<u64> {
+        let mut bytes = [0; 8];
+        read(pos, &mut bytes).then(|| u64::from_le_bytes(bytes))
+    };
+    let read_byte = |pos| -> Option<u8> {
+        let mut byte = [0];
+        read(pos, &mut byte).then_some(byte[0])
     };
 
-    let Some(kmc_version) = read_u32(data.len().saturating_sub(12)) else {
+    let Some(kmc_version) = read_u32(file_len - 12) else {
         return false;
     };
     file.kmc_version = kmc_version;
@@ -916,10 +1128,11 @@ pub fn ckmcfile_read_params_from_prefix_file_buf(
         return false;
     }
 
-    let header_offset_pos = data.len().saturating_sub(8);
-    let header_offset = data[header_offset_pos] as usize;
+    let Some(header_offset) = read_byte(file_len - 8).map(u64::from) else {
+        return false;
+    };
     size = size.saturating_sub(4);
-    let header_start = data.len().saturating_sub(header_offset + 8);
+    let header_start = file_len.saturating_sub(header_offset + 8);
 
     file.kmer_length = read_u32(header_start).unwrap_or(0);
     file.mode = read_u32(header_start + 4).unwrap_or(0);
@@ -937,54 +1150,60 @@ pub fn ckmcfile_read_params_from_prefix_file_buf(
         file.max_count = read_u32(header_start + 24).unwrap_or(0) as u64;
         file.original_max_count = file.max_count;
         file.total_kmers = read_u64(header_start + 28).unwrap_or(0);
-        file.both_strands = data.get(header_start + 36).copied().unwrap_or(1) == 0;
+        file.both_strands = read_byte(header_start + 36).unwrap_or(1) == 0;
 
         let signature_map_size = 1usize
             .wrapping_shl(file.signature_len.wrapping_mul(2))
             .wrapping_add(1);
-        file.signature_map = vec![0; signature_map_size];
-        let signature_map_bytes = file.signature_map.len() * 4;
-        let lut_area_size =
-            size.saturating_sub(signature_map_bytes as u64 + header_offset as u64 + 8) as usize;
-        file.single_lut_size = 1u32.wrapping_shl(file.lut_prefix_length.wrapping_mul(2));
-        let lut_end = 4 + lut_area_size + 8;
-        let lut_bytes = data.get(4..lut_end).unwrap_or(&[]);
-        let mut parsed_prefix_file_buf = Vec::new();
-        for chunk in lut_bytes.chunks_exact(8) {
-            parsed_prefix_file_buf.push(u64::from_le_bytes([
-                chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-            ]));
+        let Some(signature_map_bytes) = signature_map_size.checked_mul(4) else {
+            return false;
+        };
+        if signature_map_bytes as u64 > file_len {
+            return false;
         }
+        let lut_area_size = size.saturating_sub(signature_map_bytes as u64 + header_offset + 8);
+        file.single_lut_size = 1u32.wrapping_shl(file.lut_prefix_length.wrapping_mul(2));
+        let sig_start = 4 + lut_area_size + 8;
+        let mut signature_bytes = vec![0; signature_map_bytes];
+        read(sig_start, &mut signature_bytes);
+        file.signature_map = signature_bytes
+            .chunks_exact(4)
+            .map(|chunk| u32::from_le_bytes(chunk.try_into().unwrap()))
+            .collect();
+
         let last_data_index = lut_area_size / 8;
         if open_mode == KmcFileOpenMode::OpenedForListing {
-            file.prefix_file_buffer_for_listing_mode = Some(
+            let mut in_memory = Vec::new();
+            if file.file_pre.is_none() {
+                let mut lut_bytes = vec![0; lut_area_size as usize];
+                if read(12, &mut lut_bytes) {
+                    in_memory = lut_bytes
+                        .chunks_exact(8)
+                        .map(|chunk| u64::from_le_bytes(chunk.try_into().unwrap()))
+                        .collect();
+                }
+            }
+            let mut buffer =
                 cprefix_file_buffer_for_listing_mode_cprefix_file_buffer_for_listing_mode(
-                    parsed_prefix_file_buf
-                        .get(1..=last_data_index)
-                        .unwrap_or(&[])
-                        .to_vec(),
-                    last_data_index as u64,
+                    in_memory,
+                    last_data_index,
                     file.lut_prefix_length as u64,
                     false,
                     file.total_kmers,
-                ),
-            );
+                );
+            buffer.file = file.file_pre.clone();
+            file.prefix_file_buffer_for_listing_mode = Some(buffer);
             file.prefix_file_buf.clear();
         } else {
-            file.prefix_file_buf = parsed_prefix_file_buf;
-            if !file.prefix_file_buf.is_empty() {
-                let last = last_data_index.min(file.prefix_file_buf.len() - 1);
-                file.prefix_file_buf[last] = file.total_kmers.wrapping_add(1);
+            let mut lut_bytes = vec![0; lut_area_size as usize + 8];
+            if !read(4, &mut lut_bytes) {
+                return false;
             }
-        }
-        let sig_start = 4 + lut_area_size + 8;
-        for (i, chunk) in data
-            .get(sig_start..sig_start + signature_map_bytes)
-            .unwrap_or(&[])
-            .chunks_exact(4)
-            .enumerate()
-        {
-            file.signature_map[i] = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+            file.prefix_file_buf = lut_bytes
+                .chunks_exact(8)
+                .map(|chunk| u64::from_le_bytes(chunk.try_into().unwrap()))
+                .collect();
+            file.prefix_file_buf[last_data_index as usize] = file.total_kmers.wrapping_add(1);
         }
     } else {
         file.signature_len = 0;
@@ -992,40 +1211,49 @@ pub fn ckmcfile_read_params_from_prefix_file_buf(
         file.original_min_count = file.min_count;
         let max_count_lo = read_u32(header_start + 20).unwrap_or(0);
         file.total_kmers = read_u64(header_start + 24).unwrap_or(0);
-        file.both_strands = data.get(header_start + 32).copied().unwrap_or(1) == 0;
+        file.both_strands = read_byte(header_start + 32).unwrap_or(1) == 0;
         let max_count_hi = read_u32(header_start + 33).unwrap_or(0);
         file.max_count = max_count_lo as u64 + ((max_count_hi as u64) << 32);
         file.original_max_count = file.max_count;
         let prefix_file_buf_size = 1usize
             .wrapping_shl(file.lut_prefix_length.wrapping_mul(2))
             .wrapping_add(1);
-        let mut parsed_prefix_file_buf = Vec::new();
-        for chunk in data
-            .get(4..4 + prefix_file_buf_size * 8)
-            .unwrap_or(&[])
-            .chunks_exact(8)
-        {
-            parsed_prefix_file_buf.push(u64::from_le_bytes([
-                chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-            ]));
-        }
+        let last_data_index = prefix_file_buf_size.wrapping_sub(1);
         if open_mode == KmcFileOpenMode::OpenedForListing {
-            file.prefix_file_buffer_for_listing_mode = Some(
+            let mut in_memory = Vec::new();
+            if file.file_pre.is_none() && last_data_index as u64 <= file_len / 8 {
+                let mut lut_bytes = vec![0; last_data_index * 8];
+                if read(12, &mut lut_bytes) {
+                    in_memory = lut_bytes
+                        .chunks_exact(8)
+                        .map(|chunk| u64::from_le_bytes(chunk.try_into().unwrap()))
+                        .collect();
+                }
+            }
+            let mut buffer =
                 cprefix_file_buffer_for_listing_mode_cprefix_file_buffer_for_listing_mode(
-                    parsed_prefix_file_buf.get(1..).unwrap_or(&[]).to_vec(),
-                    prefix_file_buf_size.wrapping_sub(1) as u64,
+                    in_memory,
+                    last_data_index as u64,
                     file.lut_prefix_length as u64,
                     true,
                     file.total_kmers,
-                ),
-            );
+                );
+            buffer.file = file.file_pre.clone();
+            file.prefix_file_buffer_for_listing_mode = Some(buffer);
             file.prefix_file_buf.clear();
         } else {
-            file.prefix_file_buf = parsed_prefix_file_buf;
-            if file.prefix_file_buf.len() == prefix_file_buf_size {
-                let last = prefix_file_buf_size - 1;
-                file.prefix_file_buf[last] = file.total_kmers.wrapping_add(1);
+            if prefix_file_buf_size as u64 > file_len / 8 {
+                return false;
             }
+            let mut lut_bytes = vec![0; prefix_file_buf_size * 8];
+            if !read(4, &mut lut_bytes) {
+                return false;
+            }
+            file.prefix_file_buf = lut_bytes
+                .chunks_exact(8)
+                .map(|chunk| u64::from_le_bytes(chunk.try_into().unwrap()))
+                .collect();
+            file.prefix_file_buf[last_data_index] = file.total_kmers.wrapping_add(1);
         }
     }
 
@@ -1036,6 +1264,7 @@ pub fn ckmcfile_read_params_from_prefix_file_buf(
     file.sufix_rec_size = file.sufix_size.wrapping_add(file.counter_size);
     file.prefix_listing_pos = 1;
     if open_mode == KmcFileOpenMode::OpenedForRa {
+        file.file_pre = None;
         file.pre_data.clear();
     }
     true
@@ -1254,7 +1483,13 @@ pub fn ckmcfile_read_next_kmer(file: &mut ckmcfile, kmer: &mut ckmer_api, count:
                 return false;
             }
             let prefix = if let Some(buffer) = file.prefix_file_buffer_for_listing_mode.as_mut() {
-                cprefix_file_buffer_for_listing_mode_get_prefix(buffer, file.sufix_number)
+                let prefix =
+                    cprefix_file_buffer_for_listing_mode_get_prefix(buffer, file.sufix_number);
+                if buffer.read_failed {
+                    file.end_of_file = true;
+                    return false;
+                }
+                prefix
             } else {
                 while file.prefix_listing_pos < file.prefix_file_buf.len()
                     && file.sufix_number == file.prefix_file_buf[file.prefix_listing_pos]
@@ -1344,6 +1579,14 @@ pub fn ckmcfile_read_next_kmer_88daf4e6(
     kmer: &mut ckmer_api,
     count: &mut u64,
 ) -> bool {
+    ckmcfile_read_next_listing_record::<true>(file, kmer, count)
+}
+
+pub(crate) fn ckmcfile_read_next_listing_record<const MATERIALIZE_SYMBOLS: bool>(
+    file: &mut ckmcfile,
+    kmer: &mut ckmer_api,
+    count: &mut u64,
+) -> bool {
     if file.is_opened != KmcFileOpenMode::OpenedForListing || file.end_of_file {
         false
     } else {
@@ -1352,7 +1595,13 @@ pub fn ckmcfile_read_next_kmer_88daf4e6(
                 return false;
             }
             let prefix = if let Some(buffer) = file.prefix_file_buffer_for_listing_mode.as_mut() {
-                cprefix_file_buffer_for_listing_mode_get_prefix(buffer, file.sufix_number)
+                let prefix =
+                    cprefix_file_buffer_for_listing_mode_get_prefix(buffer, file.sufix_number);
+                if buffer.read_failed {
+                    file.end_of_file = true;
+                    return false;
+                }
+                prefix
             } else {
                 while file.prefix_listing_pos < file.prefix_file_buf.len()
                     && file.sufix_number == file.prefix_file_buf[file.prefix_listing_pos]
@@ -1426,7 +1675,9 @@ pub fn ckmcfile_read_next_kmer_88daf4e6(
                 file.end_of_file = true;
             }
 
-            kmer.symbols = ckmer_api_to_string(kmer);
+            if MATERIALIZE_SYMBOLS {
+                kmer.symbols = ckmer_api_to_string(kmer);
+            }
 
             *count = c;
             if file.counter_size == 0 || (c >= file.min_count as u64 && c <= file.max_count) {
@@ -1437,18 +1688,37 @@ pub fn ckmcfile_read_next_kmer_88daf4e6(
 }
 
 #[doc = "Original function: CKMCFile::Reload_sufix_file_buf (KMC/kmc_api/kmc_file.cpp:583)"]
-pub fn ckmcfile_reload_sufix_file_buf(file: &mut ckmcfile) {
+pub fn ckmcfile_reload_sufix_file_buf(file: &mut ckmcfile) -> bool {
     let already_read = file
         .suffix_file_total_to_read
         .saturating_sub(file.suf_file_left_to_read);
-    let to_read = file.suf_file_left_to_read.min(1 << 25);
-    let start = already_read as usize;
-    let end = (start + to_read as usize).min(file.suffix_data.len());
-    file.sufix_file_buf = file.suffix_data.get(start..end).unwrap_or(&[]).to_vec();
-    file.suf_file_left_to_read = file
-        .suf_file_left_to_read
-        .saturating_sub(file.sufix_file_buf.len() as u64);
+    let to_read = file.suf_file_left_to_read.min(1 << 25) as usize;
+    file.sufix_file_buf.clear();
     file.index_in_partial_buf = 0;
+
+    if to_read != 0 {
+        if let Some(file_suf) = &file.file_suf {
+            let Ok(mut file_suf) = file_suf.lock() else {
+                return false;
+            };
+            file.sufix_file_buf.resize(to_read, 0);
+            if file_suf.seek(SeekFrom::Start(4 + already_read)).is_err()
+                || file_suf.read_exact(&mut file.sufix_file_buf).is_err()
+            {
+                file.sufix_file_buf.clear();
+                eprintln!("Error: some error while reading suffix file");
+                return false;
+            }
+        } else {
+            let start = already_read as usize;
+            let end = (start + to_read).min(file.suffix_data.len());
+            file.sufix_file_buf
+                .extend_from_slice(file.suffix_data.get(start..end).unwrap_or(&[]));
+        }
+    }
+
+    file.suf_file_left_to_read -= file.sufix_file_buf.len() as u64;
+    true
 }
 
 #[doc = "Original function: CKMCFile::Close (KMC/kmc_api/kmc_file.cpp:600)"]
@@ -1458,6 +1728,8 @@ pub fn ckmcfile_close(file: &mut ckmcfile) -> bool {
         file.end_of_file = false;
         file.pre_path.clear();
         file.suf_path.clear();
+        file.file_pre = None;
+        file.file_suf = None;
         file.pre_data.clear();
         file.suffix_data.clear();
         file.sufix_file_buf.clear();
@@ -1479,7 +1751,9 @@ pub fn ckmcfile_close(file: &mut ckmcfile) -> bool {
 pub fn ckmcfile_restart_listing(file: &mut ckmcfile) -> bool {
     if file.is_opened == KmcFileOpenMode::OpenedForListing {
         file.suf_file_left_to_read = file.suffix_file_total_to_read;
-        ckmcfile_reload_sufix_file_buf(file);
+        if !ckmcfile_reload_sufix_file_buf(file) {
+            return false;
+        }
         file.sufix_number = 0;
         file.index_in_partial_buf = 0;
         file.prefix_listing_pos = 1;
@@ -1488,7 +1762,8 @@ pub fn ckmcfile_restart_listing(file: &mut ckmcfile) -> bool {
             buffer.buff_pos_in_file = 0;
             buffer.buff_size = 0;
             buffer.pos_in_buf = 0;
-            buffer.left_to_read = buffer.source.len() as u64;
+            buffer.left_to_read = buffer.whole_lut_size;
+            buffer.read_failed = false;
         }
         file.end_of_file = file.total_kmers == 0;
         true
@@ -2503,8 +2778,9 @@ mod tests {
 
         assert_eq!(ckmer_api_to_string(&kmer), "ACGTA");
         let mut out_string = String::new();
-        ckmer_api_to_string_2d1564fd(&kmer, &mut out_string);
-        assert_eq!(out_string, "ACGTA");
+        let mut out_chars = [0xff; 6];
+        ckmer_api_to_string_2d1564fd(&kmer, &mut out_chars);
+        assert_eq!(&out_chars, b"ACGTA\0");
         ckmer_api_to_string_c1523c5d(&kmer, &mut out_string);
         assert_eq!(out_string, "ACGTA");
         assert_eq!(ckmer_api_get_asci_symbol(&kmer, 0), 'A');
@@ -2529,6 +2805,11 @@ mod tests {
         let before_invalid = kmer.clone();
         assert!(!ckmer_api_from_string(&mut kmer, "ACNT"));
         assert!(ckmer_api_operator_equal(&kmer, &before_invalid));
+
+        let mut truncated = ckmer_api_ckmer_api(0);
+        assert!(ckmer_api_from_string(&mut truncated, "ACG\0T"));
+        assert_eq!(ckmer_api_to_string(&truncated), "ACG");
+        assert!(!ckmer_api_from_string_c434b81d(&mut truncated, "ACG\0T"));
 
         assert!(ckmer_api_reverse(&mut kmer));
         assert_eq!(ckmer_api_to_string(&kmer), "TACGT");
@@ -2918,6 +3199,14 @@ mod tests {
             prefix.to_str().unwrap()
         ));
         assert_eq!(listing.kmer_length, 5);
+        assert!(listing.pre_data.is_empty());
+        assert!(listing.suffix_data.is_empty());
+        assert!(listing
+            .prefix_file_buffer_for_listing_mode
+            .as_ref()
+            .unwrap()
+            .source
+            .is_empty());
         assert_eq!(listing.counter_size, 1);
         assert_eq!(listing.lut_prefix_length, 1);
         assert_eq!(listing.total_kmers, 1);
@@ -2963,6 +3252,7 @@ mod tests {
             &mut count64
         ));
         assert_eq!(count64, 7);
+        assert_eq!(ckmer_api_to_string(&kmer64), "ACGTA");
         assert!(!ckmcfile_read_next_kmer_88daf4e6(
             &mut listing,
             &mut kmer64,

@@ -21,6 +21,8 @@ use crate::kmc_core::{
     stage2_params_set_strict_memory_nuncompactors, stage2_params_set_without_output,
     stage2_results, EstimateHistogramCfg, InputFileType, OutputFileType,
 };
+use clap::{builder::ValueParser, Arg, ArgAction, ArgMatches, Command};
+use std::convert::Infallible;
 use std::fs::{remove_file, File};
 use std::io::{self, BufRead, Write};
 use std::path::Path;
@@ -113,418 +115,312 @@ pub fn can_create_file_in_path(path: &str) -> bool {
     can_create_file(&file_name)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CompactOption {
+    Int,
+    Long,
+    Text,
+    PrefixSwitch,
+    ExactSwitch,
+}
+
+#[derive(Clone)]
+pub(crate) enum CompactValue {
+    Int(i32),
+    Long(i64),
+    Text(String),
+    Switch,
+}
+
+pub(crate) type CompactOptions = &'static [(&'static str, CompactOption)];
+
+fn parse_atoll(value: &str) -> i64 {
+    let value = value.trim_start_matches(|c| matches!(c, ' ' | '\t'..='\r'));
+    let sign_length = usize::from(value.starts_with(['+', '-']));
+    let digit_length = value.as_bytes()[sign_length..]
+        .iter()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    if digit_length == 0 {
+        return 0;
+    }
+    value[..sign_length + digit_length]
+        .parse::<i64>()
+        .unwrap_or(if value.starts_with('-') {
+            i64::MIN
+        } else {
+            i64::MAX
+        })
+}
+
+pub(crate) fn parse_compact_args(
+    name: &'static str,
+    argv: &[String],
+    options: CompactOptions,
+    positionals: &[&'static str],
+) -> Result<ArgMatches, clap::Error> {
+    let mut command = Command::new(name)
+        .no_binary_name(true)
+        .disable_help_flag(true)
+        .disable_version_flag(true);
+    for &(spelling, option) in options {
+        let id = spelling.trim_start_matches('-');
+        let value_parser = ValueParser::new(move |value: &str| {
+            Ok::<_, Infallible>(match option {
+                CompactOption::Int => CompactValue::Int(parse_atoll(value) as i32),
+                CompactOption::Long => CompactValue::Long(parse_atoll(value)),
+                CompactOption::Text => CompactValue::Text(value.to_owned()),
+                CompactOption::PrefixSwitch | CompactOption::ExactSwitch => CompactValue::Switch,
+            })
+        });
+        command = command.arg(
+            Arg::new(id)
+                .long(id)
+                .action(ArgAction::Append)
+                .require_equals(true)
+                .value_parser(value_parser),
+        );
+    }
+    for (index, &positional) in positionals.iter().enumerate() {
+        command = command.arg(Arg::new(positional).index(index + 1));
+    }
+
+    // KMC recognizes compact options before the first filename and ignores
+    // unrecognized switches and extra positionals. Keep that syntax at the
+    // boundary and give clap ordinary attached option values.
+    let mut source = argv.iter().skip(1).peekable();
+    let mut normalized = Vec::new();
+    while let Some(argument) = source.next_if(|argument| argument.starts_with('-')) {
+        for &(spelling, option) in options {
+            if let Some(value) = argument.strip_prefix(spelling) {
+                if option != CompactOption::ExactSwitch || value.is_empty() {
+                    let id = spelling.trim_start_matches('-');
+                    normalized.push(format!("--{id}={value}"));
+                    break;
+                }
+            }
+        }
+    }
+    normalized.push("--".to_string());
+    normalized.extend(source.take(positionals.len()).cloned());
+    command.try_get_matches_from(normalized)
+}
+
+pub(crate) fn ordered_compact_options(
+    matches: &ArgMatches,
+    options: CompactOptions,
+) -> Vec<(&'static str, &CompactValue)> {
+    let mut occurrences = Vec::new();
+    for &(spelling, _) in options {
+        let id = spelling.trim_start_matches('-');
+        if let Some((indices, values)) = matches.indices_of(id).zip(matches.get_many(id)) {
+            occurrences.extend(
+                indices
+                    .zip(values)
+                    .map(|(index, value)| (index, spelling, value)),
+            );
+        }
+    }
+    occurrences.sort_unstable_by_key(|(index, _, _)| *index);
+    occurrences
+        .into_iter()
+        .map(|(_, spelling, value)| (spelling, value))
+        .collect()
+}
+
+const KMC_OPTIONS: CompactOptions = &[
+    ("-t", CompactOption::Int),
+    ("-k", CompactOption::Int),
+    ("-m", CompactOption::Int),
+    ("-ci", CompactOption::Int),
+    ("-cx", CompactOption::Long),
+    ("-cs", CompactOption::Long),
+    ("-p", CompactOption::Int),
+    ("-o", CompactOption::Text),
+    ("-fa", CompactOption::PrefixSwitch),
+    ("-fq", CompactOption::PrefixSwitch),
+    ("-fm", CompactOption::PrefixSwitch),
+    ("-fbam", CompactOption::PrefixSwitch),
+    ("-fkmc", CompactOption::PrefixSwitch),
+    ("-v", CompactOption::PrefixSwitch),
+    ("-sm", CompactOption::ExactSwitch),
+    ("-hp", CompactOption::ExactSwitch),
+    ("-hc", CompactOption::ExactSwitch),
+    ("-r", CompactOption::PrefixSwitch),
+    ("-b", CompactOption::PrefixSwitch),
+    ("-sf", CompactOption::Int),
+    ("-sp", CompactOption::Int),
+    ("-sr", CompactOption::Int),
+    ("-n", CompactOption::Int),
+    ("-j", CompactOption::Text),
+    ("-e", CompactOption::PrefixSwitch),
+    ("--opt-out-size", CompactOption::ExactSwitch),
+    ("-w", CompactOption::PrefixSwitch),
+    ("-smso", CompactOption::Int),
+    ("-smun", CompactOption::Int),
+    ("-smme", CompactOption::Int),
+];
+
 #[doc = "Original function: parse_parameters (KMC/kmc_CLI/kmc.cpp:96)"]
 pub fn parse_parameters(argv: &[String], params: &mut params) -> Result<bool, String> {
-    let argc = argv.len();
-    let mut i = 1;
+    if argv.len() < 4 {
+        return Ok(false);
+    }
+
+    let matches = parse_compact_args("kmc", argv, KMC_OPTIONS, &["input", "output", "tmp"])
+        .map_err(|error| error.to_string())?;
     let mut was_sm = false;
     let mut was_r = false;
     let mut was_e = false;
     let mut was_opt_out_size = false;
 
-    if argc < 4 {
-        return Ok(false);
-    }
-
-    while i < argc {
-        let arg = &argv[i];
-        if !arg.starts_with('-') {
-            break;
-        }
-
-        if arg.starts_with("-t") {
-            let value = &arg[2..];
-            let bytes = value.as_bytes();
-            let mut start = 0usize;
-            while bytes.get(start).is_some_and(u8::is_ascii_whitespace) {
-                start += 1;
+    for (option, value) in ordered_compact_options(&matches, KMC_OPTIONS) {
+        use CompactValue::{Int, Long, Switch, Text};
+        match (option, value) {
+            ("-t", Int(threads)) => {
+                stage1_params_set_nthreads(&mut params.stage1_params, *threads as u32);
+                stage2_params_set_nthreads(&mut params.stage2_params, *threads as u32)?;
             }
-            let mut end = start;
-            if bytes.get(end).is_some_and(|c| *c == b'+' || *c == b'-') {
-                end += 1;
+            ("-k", Int(k)) => stage1_params_set_kmer_len(&mut params.stage1_params, *k as u32)?,
+            ("-m", Int(memory)) => {
+                stage1_params_set_max_ram_gb(&mut params.stage1_params, *memory as u32)?;
+                stage2_params_set_max_ram_gb(&mut params.stage2_params, *memory as u32)?;
             }
-            while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-                end += 1;
+            ("-ci", Int(count)) => {
+                stage2_params_set_cutoff_min(&mut params.stage2_params, *count as u64)
             }
-            let n_threads =
-                if end == start || (end == start + 1 && matches!(bytes[start], b'+' | b'-')) {
-                    0
+            ("-cx", Long(count)) => {
+                stage2_params_set_cutoff_max(&mut params.stage2_params, *count as u64)
+            }
+            ("-cs", Long(count)) => {
+                stage2_params_set_counter_max(&mut params.stage2_params, *count as u64)
+            }
+            ("-p", Int(signature)) => {
+                stage1_params_set_signature_len(&mut params.stage1_params, *signature as u32)?;
+            }
+            ("-o", Text(format)) => {
+                let output_type = if format.starts_with("kff") {
+                    OutputFileType::Kff
+                } else if format.starts_with("kmc") {
+                    OutputFileType::Kmc
                 } else {
-                    value[start..end].parse::<i64>().unwrap_or(0) as u32
+                    return Err(format!(
+                        "Error: unsupported output type: -o{format} (use -okff or -okmc)\n"
+                    ));
                 };
-            stage1_params_set_nthreads(&mut params.stage1_params, n_threads);
-            stage2_params_set_nthreads(&mut params.stage2_params, n_threads)?;
-        } else if arg.starts_with("-k") {
-            let value = &arg[2..];
-            let bytes = value.as_bytes();
-            let mut start = 0usize;
-            while bytes.get(start).is_some_and(u8::is_ascii_whitespace) {
-                start += 1;
+                stage2_params_set_output_file_type(&mut params.stage2_params, output_type);
             }
-            let mut end = start;
-            if bytes.get(end).is_some_and(|c| *c == b'+' || *c == b'-') {
-                end += 1;
+            ("-fa", Switch) => {
+                stage1_params_set_input_file_type(&mut params.stage1_params, InputFileType::Fasta);
             }
-            while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-                end += 1;
+            ("-fq", Switch) => {
+                stage1_params_set_input_file_type(&mut params.stage1_params, InputFileType::Fastq);
             }
-            let parsed =
-                if end == start || (end == start + 1 && matches!(bytes[start], b'+' | b'-')) {
-                    0
-                } else {
-                    value[start..end].parse::<i64>().unwrap_or(0) as u32
-                };
-            stage1_params_set_kmer_len(&mut params.stage1_params, parsed)?;
-        } else if arg.starts_with("-m") {
-            let value = &arg[2..];
-            let bytes = value.as_bytes();
-            let mut start = 0usize;
-            while bytes.get(start).is_some_and(u8::is_ascii_whitespace) {
-                start += 1;
-            }
-            let mut end = start;
-            if bytes.get(end).is_some_and(|c| *c == b'+' || *c == b'-') {
-                end += 1;
-            }
-            while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-                end += 1;
-            }
-            let tmp = if end == start || (end == start + 1 && matches!(bytes[start], b'+' | b'-')) {
-                0
-            } else {
-                value[start..end].parse::<i64>().unwrap_or(0) as u32
-            };
-            stage1_params_set_max_ram_gb(&mut params.stage1_params, tmp)?;
-            stage2_params_set_max_ram_gb(&mut params.stage2_params, tmp)?;
-        } else if arg.starts_with("-ci") {
-            let value = &arg[3..];
-            let bytes = value.as_bytes();
-            let mut start = 0usize;
-            while bytes.get(start).is_some_and(u8::is_ascii_whitespace) {
-                start += 1;
-            }
-            let mut end = start;
-            if bytes.get(end).is_some_and(|c| *c == b'+' || *c == b'-') {
-                end += 1;
-            }
-            while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-                end += 1;
-            }
-            let parsed =
-                if end == start || (end == start + 1 && matches!(bytes[start], b'+' | b'-')) {
-                    0
-                } else {
-                    value[start..end].parse::<i64>().unwrap_or(0) as u64
-                };
-            stage2_params_set_cutoff_min(&mut params.stage2_params, parsed);
-        } else if arg.starts_with("-cx") {
-            let value = &arg[3..];
-            let bytes = value.as_bytes();
-            let mut start = 0usize;
-            while bytes.get(start).is_some_and(u8::is_ascii_whitespace) {
-                start += 1;
-            }
-            let mut end = start;
-            if bytes.get(end).is_some_and(|c| *c == b'+' || *c == b'-') {
-                end += 1;
-            }
-            while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-                end += 1;
-            }
-            let parsed =
-                if end == start || (end == start + 1 && matches!(bytes[start], b'+' | b'-')) {
-                    0
-                } else {
-                    match value[start..end].parse::<i64>() {
-                        Ok(parsed) => parsed as u64,
-                        Err(_) if bytes[start] == b'-' => i64::MIN as u64,
-                        Err(_) => i64::MAX as u64,
-                    }
-                };
-            stage2_params_set_cutoff_max(&mut params.stage2_params, parsed);
-        } else if arg.starts_with("-cs") {
-            let value = &arg[3..];
-            let bytes = value.as_bytes();
-            let mut start = 0usize;
-            while bytes.get(start).is_some_and(u8::is_ascii_whitespace) {
-                start += 1;
-            }
-            let mut end = start;
-            if bytes.get(end).is_some_and(|c| *c == b'+' || *c == b'-') {
-                end += 1;
-            }
-            while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-                end += 1;
-            }
-            let parsed =
-                if end == start || (end == start + 1 && matches!(bytes[start], b'+' | b'-')) {
-                    0
-                } else {
-                    match value[start..end].parse::<i64>() {
-                        Ok(parsed) => parsed as u64,
-                        Err(_) if bytes[start] == b'-' => i64::MIN as u64,
-                        Err(_) => i64::MAX as u64,
-                    }
-                };
-            stage2_params_set_counter_max(&mut params.stage2_params, parsed);
-        } else if arg.starts_with("-p") {
-            let value = &arg[2..];
-            let bytes = value.as_bytes();
-            let mut start = 0usize;
-            while bytes.get(start).is_some_and(u8::is_ascii_whitespace) {
-                start += 1;
-            }
-            let mut end = start;
-            if bytes.get(end).is_some_and(|c| *c == b'+' || *c == b'-') {
-                end += 1;
-            }
-            while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-                end += 1;
-            }
-            let parsed =
-                if end == start || (end == start + 1 && matches!(bytes[start], b'+' | b'-')) {
-                    0
-                } else {
-                    value[start..end].parse::<i64>().unwrap_or(0) as u32
-                };
-            stage1_params_set_signature_len(&mut params.stage1_params, parsed)?;
-        } else if arg.starts_with("-o") {
-            if arg[2..].starts_with("kff") {
-                stage2_params_set_output_file_type(&mut params.stage2_params, OutputFileType::Kff);
-            } else if arg[2..].starts_with("kmc") {
-                stage2_params_set_output_file_type(&mut params.stage2_params, OutputFileType::Kmc);
-            } else {
-                return Err(format!(
-                    "Error: unsupported output type: {arg} (use -okff or -okmc)\n"
-                ));
-            }
-        } else if arg.starts_with("-fa") {
-            stage1_params_set_input_file_type(&mut params.stage1_params, InputFileType::Fasta);
-        } else if arg.starts_with("-fq") {
-            stage1_params_set_input_file_type(&mut params.stage1_params, InputFileType::Fastq);
-        } else if arg.starts_with("-fm") {
-            stage1_params_set_input_file_type(
-                &mut params.stage1_params,
-                InputFileType::MultilineFasta,
-            );
-        } else if arg.starts_with("-fbam") {
-            stage1_params_set_input_file_type(&mut params.stage1_params, InputFileType::Bam);
-        } else if arg.starts_with("-fkmc") {
-            stage1_params_set_input_file_type(&mut params.stage1_params, InputFileType::Kmc);
-        } else if arg.starts_with("-v") {
-            stage1_params_set_verbose_logger(&mut params.stage1_params);
-        } else if arg.starts_with("-sm") && arg.len() == 3 {
-            was_sm = true;
-            stage2_params_set_strict_memory_mode(&mut params.stage2_params, true);
-        } else if arg.starts_with("-hp") && arg.len() == 3 {
-            stage1_params_set_percent_progress_observer(&mut params.stage1_params);
-            stage1_params_set_progress_observer(&mut params.stage1_params);
-        } else if arg.starts_with("-hc") && arg.len() == 3 {
-            stage1_params_set_homopolymer_compressed(&mut params.stage1_params, true);
-        } else if arg.starts_with("-r") {
-            stage1_params_set_ram_only_mode(&mut params.stage1_params, true);
-            was_r = true;
-        } else if arg.starts_with("-b") {
-            stage1_params_set_canonical_kmers(&mut params.stage1_params, false);
-        } else if arg.starts_with("-sf") {
-            let value = &arg[3..];
-            let bytes = value.as_bytes();
-            let mut start = 0usize;
-            while bytes.get(start).is_some_and(u8::is_ascii_whitespace) {
-                start += 1;
-            }
-            let mut end = start;
-            if bytes.get(end).is_some_and(|c| *c == b'+' || *c == b'-') {
-                end += 1;
-            }
-            while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-                end += 1;
-            }
-            let parsed =
-                if end == start || (end == start + 1 && matches!(bytes[start], b'+' | b'-')) {
-                    0
-                } else {
-                    value[start..end].parse::<i64>().unwrap_or(0) as u32
-                };
-            stage1_params_set_nreaders(&mut params.stage1_params, parsed)?;
-        } else if arg.starts_with("-sp") {
-            let value = &arg[3..];
-            let bytes = value.as_bytes();
-            let mut start = 0usize;
-            while bytes.get(start).is_some_and(u8::is_ascii_whitespace) {
-                start += 1;
-            }
-            let mut end = start;
-            if bytes.get(end).is_some_and(|c| *c == b'+' || *c == b'-') {
-                end += 1;
-            }
-            while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-                end += 1;
-            }
-            let parsed =
-                if end == start || (end == start + 1 && matches!(bytes[start], b'+' | b'-')) {
-                    0
-                } else {
-                    value[start..end].parse::<i64>().unwrap_or(0) as u32
-                };
-            stage1_params_set_nsplitters(&mut params.stage1_params, parsed)?;
-        } else if arg.starts_with("-sr") {
-            let value = &arg[3..];
-            let bytes = value.as_bytes();
-            let mut start = 0usize;
-            while bytes.get(start).is_some_and(u8::is_ascii_whitespace) {
-                start += 1;
-            }
-            let mut end = start;
-            if bytes.get(end).is_some_and(|c| *c == b'+' || *c == b'-') {
-                end += 1;
-            }
-            while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-                end += 1;
-            }
-            let parsed =
-                if end == start || (end == start + 1 && matches!(bytes[start], b'+' | b'-')) {
-                    0
-                } else {
-                    value[start..end].parse::<i64>().unwrap_or(0) as u32
-                };
-            stage2_params_set_nthreads(&mut params.stage2_params, parsed)?;
-        } else if arg.starts_with("-n") {
-            let value = &arg[2..];
-            let bytes = value.as_bytes();
-            let mut start = 0usize;
-            while bytes.get(start).is_some_and(u8::is_ascii_whitespace) {
-                start += 1;
-            }
-            let mut end = start;
-            if bytes.get(end).is_some_and(|c| *c == b'+' || *c == b'-') {
-                end += 1;
-            }
-            while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-                end += 1;
-            }
-            let parsed =
-                if end == start || (end == start + 1 && matches!(bytes[start], b'+' | b'-')) {
-                    0
-                } else {
-                    value[start..end].parse::<i64>().unwrap_or(0) as u32
-                };
-            stage1_params_set_nbins(&mut params.stage1_params, parsed)?;
-        } else if arg.starts_with("-j") {
-            params.cli_params.json_summary_file_name = arg[2..].to_string();
-            if params.cli_params.json_summary_file_name.is_empty() {
-                params.cli_params.warnings.push(
-                    "Warning: file name for json summary file missed (-j switch)\n".to_string(),
+            ("-fm", Switch) => {
+                stage1_params_set_input_file_type(
+                    &mut params.stage1_params,
+                    InputFileType::MultilineFasta,
                 );
             }
-        } else if arg.starts_with("-e") {
-            was_e = true;
-            stage1_params_set_estimate_histogram_cfg(
-                &mut params.stage1_params,
-                EstimateHistogramCfg::OnlyEstimate,
-            );
-        } else if arg == "--opt-out-size" {
-            was_opt_out_size = true;
-            if params.stage1_params.estimate_histogram_cfg != EstimateHistogramCfg::OnlyEstimate {
+            ("-fbam", Switch) => {
+                stage1_params_set_input_file_type(&mut params.stage1_params, InputFileType::Bam);
+            }
+            ("-fkmc", Switch) => {
+                stage1_params_set_input_file_type(&mut params.stage1_params, InputFileType::Kmc);
+            }
+            ("-v", Switch) => stage1_params_set_verbose_logger(&mut params.stage1_params),
+            ("-sm", Switch) => {
+                was_sm = true;
+                stage2_params_set_strict_memory_mode(&mut params.stage2_params, true);
+            }
+            ("-hp", Switch) => {
+                stage1_params_set_percent_progress_observer(&mut params.stage1_params);
+                stage1_params_set_progress_observer(&mut params.stage1_params);
+            }
+            ("-hc", Switch) => {
+                stage1_params_set_homopolymer_compressed(&mut params.stage1_params, true)
+            }
+            ("-r", Switch) => {
+                stage1_params_set_ram_only_mode(&mut params.stage1_params, true);
+                was_r = true;
+            }
+            ("-b", Switch) => stage1_params_set_canonical_kmers(&mut params.stage1_params, false),
+            ("-sf", Int(readers)) => {
+                stage1_params_set_nreaders(&mut params.stage1_params, *readers as u32)?
+            }
+            ("-sp", Int(splitters)) => {
+                stage1_params_set_nsplitters(&mut params.stage1_params, *splitters as u32)?
+            }
+            ("-sr", Int(threads)) => {
+                stage2_params_set_nthreads(&mut params.stage2_params, *threads as u32)?
+            }
+            ("-n", Int(bins)) => stage1_params_set_nbins(&mut params.stage1_params, *bins as u32)?,
+            ("-j", Text(file_name)) => {
+                params.cli_params.json_summary_file_name = file_name.clone();
+                if file_name.is_empty() {
+                    params.cli_params.warnings.push(
+                        "Warning: file name for json summary file missed (-j switch)\n".to_string(),
+                    );
+                }
+            }
+            ("-e", Switch) => {
+                was_e = true;
                 stage1_params_set_estimate_histogram_cfg(
                     &mut params.stage1_params,
-                    EstimateHistogramCfg::EstimateAndCountKmers,
+                    EstimateHistogramCfg::OnlyEstimate,
                 );
             }
-        } else if arg.starts_with("-w") {
-            stage2_params_set_without_output(&mut params.stage2_params, true);
+            ("--opt-out-size", Switch) => {
+                was_opt_out_size = true;
+                if params.stage1_params.estimate_histogram_cfg != EstimateHistogramCfg::OnlyEstimate
+                {
+                    stage1_params_set_estimate_histogram_cfg(
+                        &mut params.stage1_params,
+                        EstimateHistogramCfg::EstimateAndCountKmers,
+                    );
+                }
+            }
+            ("-w", Switch) => stage2_params_set_without_output(&mut params.stage2_params, true),
+            ("-smso", Int(sorters)) => {
+                stage2_params_set_strict_memory_nsorting_threads_per_sorters(
+                    &mut params.stage2_params,
+                    *sorters as u32,
+                )?
+            }
+            ("-smun", Int(uncompactors)) => {
+                stage2_params_set_strict_memory_nuncompactors(
+                    &mut params.stage2_params,
+                    *uncompactors as u32,
+                )?;
+            }
+            ("-smme", Int(mergers)) => {
+                stage2_params_set_strict_memory_nmergers(
+                    &mut params.stage2_params,
+                    *mergers as u32,
+                )?;
+            }
+            _ => unreachable!("compact option schema and dispatch disagree"),
         }
-
-        if arg.starts_with("-smso") {
-            let value = &arg[5..];
-            let bytes = value.as_bytes();
-            let mut start = 0usize;
-            while bytes.get(start).is_some_and(u8::is_ascii_whitespace) {
-                start += 1;
-            }
-            let mut end = start;
-            if bytes.get(end).is_some_and(|c| *c == b'+' || *c == b'-') {
-                end += 1;
-            }
-            while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-                end += 1;
-            }
-            let parsed =
-                if end == start || (end == start + 1 && matches!(bytes[start], b'+' | b'-')) {
-                    0
-                } else {
-                    value[start..end].parse::<i64>().unwrap_or(0) as u32
-                };
-            stage2_params_set_strict_memory_nsorting_threads_per_sorters(
-                &mut params.stage2_params,
-                parsed,
-            )?;
-        }
-        if arg.starts_with("-smun") {
-            let value = &arg[5..];
-            let bytes = value.as_bytes();
-            let mut start = 0usize;
-            while bytes.get(start).is_some_and(u8::is_ascii_whitespace) {
-                start += 1;
-            }
-            let mut end = start;
-            if bytes.get(end).is_some_and(|c| *c == b'+' || *c == b'-') {
-                end += 1;
-            }
-            while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-                end += 1;
-            }
-            let parsed =
-                if end == start || (end == start + 1 && matches!(bytes[start], b'+' | b'-')) {
-                    0
-                } else {
-                    value[start..end].parse::<i64>().unwrap_or(0) as u32
-                };
-            stage2_params_set_strict_memory_nuncompactors(&mut params.stage2_params, parsed)?;
-        }
-        if arg.starts_with("-smme") {
-            let value = &arg[5..];
-            let bytes = value.as_bytes();
-            let mut start = 0usize;
-            while bytes.get(start).is_some_and(u8::is_ascii_whitespace) {
-                start += 1;
-            }
-            let mut end = start;
-            if bytes.get(end).is_some_and(|c| *c == b'+' || *c == b'-') {
-                end += 1;
-            }
-            while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-                end += 1;
-            }
-            let parsed =
-                if end == start || (end == start + 1 && matches!(bytes[start], b'+' | b'-')) {
-                    0
-                } else {
-                    value[start..end].parse::<i64>().unwrap_or(0) as u32
-                };
-            stage2_params_set_strict_memory_nmergers(&mut params.stage2_params, parsed)?;
-        }
-
-        i += 1;
     }
 
-    if argc - i < 3 {
+    let (Some(input_file_name), Some(output_file_name), Some(tmp_path)) = (
+        matches.get_one::<String>("input"),
+        matches.get_one::<String>("output"),
+        matches.get_one::<String>("tmp"),
+    ) else {
         return Ok(false);
-    }
+    };
 
-    let input_file_name = argv[i].clone();
-    i += 1;
     if params.stage1_params.estimate_histogram_cfg == EstimateHistogramCfg::OnlyEstimate {
-        params.cli_params.estimated_histogram_file_name = argv[i].clone();
+        params.cli_params.estimated_histogram_file_name = output_file_name.clone();
     } else {
-        stage2_params_set_output_file_name(&mut params.stage2_params, argv[i].clone());
+        stage2_params_set_output_file_name(&mut params.stage2_params, output_file_name.clone());
     }
-    i += 1;
-    stage1_params_set_tmp_path(&mut params.stage1_params, argv[i].clone());
+    stage1_params_set_tmp_path(&mut params.stage1_params, tmp_path.clone());
 
     let mut input_file_names = Vec::new();
     if !input_file_name.starts_with('@') {
-        input_file_names.push(input_file_name);
+        input_file_names.push(input_file_name.clone());
     } else {
         let list_file_name = &input_file_name[1..];
         let file = match File::open(list_file_name) {
@@ -881,11 +777,12 @@ pub fn main(argv: &[String]) -> i32 {
     }
 
     let mut params = params::default();
-    match parse_parameters(argv, &mut params) {
+    let parsed = parse_parameters(argv, &mut params);
+    for warning in &params.cli_params.warnings {
+        eprint!("{warning}");
+    }
+    match parsed {
         Ok(false) => {
-            for warning in &params.cli_params.warnings {
-                eprint!("{warning}");
-            }
             for error in &params.cli_params.errors {
                 eprint!("{error}");
             }
@@ -893,13 +790,13 @@ pub fn main(argv: &[String]) -> i32 {
             0
         }
         Ok(true) => {
-            for warning in &params.cli_params.warnings {
-                eprint!("{warning}");
-            }
             let mut runner = runner_runner();
             let stage1_results = match runner_run_stage1(&mut runner, &params.stage1_params) {
                 Ok(results) => results,
-                Err(_) => return 1,
+                Err(error) => {
+                    eprintln!("Error: {error}");
+                    return 1;
+                }
             };
             if let Ok(Some(warning)) = save_estimated_histogram(
                 &params.cli_params.estimated_histogram_file_name,
@@ -909,7 +806,10 @@ pub fn main(argv: &[String]) -> i32 {
             }
             let stage2_results = match runner_run_stage2(&runner, &params.stage2_params) {
                 Ok(results) => results,
-                Err(_) => return 1,
+                Err(error) => {
+                    eprintln!("Error: {error}");
+                    return 1;
+                }
             };
             print!(
                 "{}",
@@ -923,7 +823,11 @@ pub fn main(argv: &[String]) -> i32 {
             0
         }
         Err(err) => {
-            eprint!("{err}");
+            if err.starts_with("Error: ") {
+                eprintln!("{}", err.trim_end_matches('\n'));
+            } else {
+                eprintln!("Error: {err}");
+            }
             1
         }
     }
@@ -1072,6 +976,47 @@ kmc -k27 -m24 @files.lst NA.res /data/kmc_tmp_dir/\n"
         assert_eq!(parsed.cli_params.json_summary_file_name, "summary.json");
         assert_eq!(parsed.cli_params.estimated_histogram_file_name, "");
 
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn parse_parameters_keeps_compact_option_order() {
+        let dir = std::env::temp_dir().join(format!("kmc_rs_parse_order_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut argv = [
+            "kmc",
+            "-unknown",
+            "-t2",
+            "-sr7",
+            "-t3",
+            "-fq",
+            "-fmextra",
+            "-ci4294967297suffix",
+            "-smextra",
+            "-w",
+            "input.fq",
+            "-output",
+            dir.to_str().unwrap(),
+            "-k0",
+        ]
+        .map(str::to_string)
+        .to_vec();
+
+        let mut parsed = params::default();
+        assert!(parse_parameters(&argv, &mut parsed).unwrap());
+        assert_eq!(parsed.stage1_params.n_threads, 3);
+        assert_eq!(parsed.stage2_params.n_threads, 3);
+        assert_eq!(
+            parsed.stage1_params.input_file_type,
+            InputFileType::MultilineFasta
+        );
+        assert_eq!(parsed.stage2_params.cutoff_min, 1);
+        assert!(!parsed.stage2_params.strict_memory_mode);
+        assert_eq!(parsed.stage2_params.output_file_name, "-output");
+
+        argv.insert(1, "-k0".to_string());
+        argv.insert(2, "-k17".to_string());
+        assert!(parse_parameters(&argv, &mut params::default()).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
