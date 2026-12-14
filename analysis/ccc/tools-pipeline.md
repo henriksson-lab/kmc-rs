@@ -24,22 +24,8 @@ A single block worker per reader serves owned file requests. Children refill bou
 
 On large KMC2 inputs, the reader uses the cumulative record counts in the prefix table to balance contiguous groups of bins. The pinned C++ reader assigns each worker approximately the same number of bins. On the 20-million-read fixture, that division gives two of the four child workers over 99% of the records. The balanced split keeps the groups contiguous in the suffix file and leaves the parent merge responsible for global order.
 
-The initial packed-merge benchmarks used `kmc_tools -t6 -hp transform <db> dump -s /dev/null`. Output was compared separately.
-
-| KMC2 database | Rust wall time | C++ wall time | Rust peak RSS | C++ peak RSS |
-| --- | ---: | ---: | ---: | ---: |
-| 4,702,688 records, k=17 | 0.33–0.37 s | 0.52–0.59 s | 59 MiB | 203 MiB |
-| 67,164,165 records from 5 million reads, k=31 | 4.49–4.75 s | 3.83–4.54 s | 673 MiB | 1,235 MiB |
-
-The scale benchmark uses `kmc_tools -t8 -hp transform <db> dump -s /dev/null` with release builds on a shared host. The 5- and 10-million-read fixtures share a 64 MiB template. The 20-million-read fixture contains 150-base synthetic FASTQ reads sampled from a seeded 256 MiB template. Pinned KMC counted it with `-k31 -ci2 -cs255 -t8 -m8 -fq`.
-
-| Reads | Distinct k-mers in the database | Rust wall time | C++ wall time | Rust peak RSS | C++ peak RSS |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 5 million | 67,164,165 | 11.19–11.70 s | 17.37–20.38 s | 0.76 GiB | 1.24 GiB |
-| 10 million | 68,087,459 | 17.10 s | 12.25 s | 0.77 GiB | 1.25 GiB |
-| 20 million | 268,672,029 | 52.15–54.71 s | 62.93–63.55 s | 1.19 GiB | 1.67 GiB |
-
-The 5- and 20-million-read workloads each used two alternating runs. The 10-million-read workload used one paired run.
+See the [README benchmarks](../../README.md#kmc2-sorted-dump) for timing,
+memory, and output comparisons.
 
 The readers validate database geometry before building worker state. KMC2 offsets must run monotonically from zero to the reported record count. KFF operations require raw sections with one k-mer per block. The C++ index reader labels minimizer sections as raw even though its record readers cannot decode them. Rust preserves their section type so the database loader can reject them. The histogram writer uses sparse buckets for large cutoffs and streams the output, including the row for the maximum 32-bit counter.
 

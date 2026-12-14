@@ -88,7 +88,13 @@ target/release/kmc_tools -t8 -hp compare cpp-counts rust-counts
 
 ## Benchmarking
 
-Benchmark results describe a particular input and machine. For a comparison with upstream, run release builds on the same input, thread count, memory limit, and storage. Measure the complete commands, including database writes.
+Benchmark results describe a particular input and machine. The runs below used
+release builds on a shared Linux host with a 20-core Intel Xeon Gold 6138 and
+40 logical CPUs.
+
+### Counting
+
+Measure the complete count, including database writes.
 
 A local scale test uses 10 million synthetic 150-base reads in four FASTQ files
 (3.17 GB total), sampled in both orientations from a seeded 64 MiB DNA template
@@ -104,6 +110,52 @@ workdir=$(mktemp -d)
 The `k=21` and `k=31` database comparisons exercise roughly 1.30 billion and
 1.20 billion k-mer occurrences respectively. Use full database comparisons to
 validate results alongside the timing measurements.
+
+### KMC2 sorted dump
+
+These runs compare release builds of Rust and pinned C++ on the same KMC2
+database. Timings include sorting and formatting every row. The timed commands
+write to `/dev/null`, and the complete output is compared separately.
+
+```sh
+/usr/bin/time -v target/release/kmc_tools -t8 -hp transform counts dump -s /dev/null
+```
+
+The inputs are synthetic 150-base reads sampled in both orientations, with
+simulated substitutions and ambiguous bases. The generator uses seed
+`20261213`. The 5- and 10-million-read fixtures share a 64 MiB DNA template. The
+20-million-read fixture uses a 256 MiB template and the 50-million-read fixture
+uses a 640 MiB template. Pinned KMC counts the fixtures with
+`-k31 -ci2 -cs255 -t8 -m8 -fq`.
+
+| Reads | Distinct k-mers in the database | Rust wall time | C++ wall time | Rust peak RSS | C++ peak RSS |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 5 million | 67,164,165 | 11.19–11.70 s | 17.37–20.38 s | 0.76 GiB | 1.24 GiB |
+| 10 million | 68,087,459 | 17.10 s | 12.25 s | 0.77 GiB | 1.25 GiB |
+| 20 million | 268,672,029 | 52.15–54.71 s | 62.93–63.55 s | 1.19 GiB | 1.67 GiB |
+| 50 million | 671,691,608 | 31.44–59.92 s | 37.52–74.13 s | 1.23 GiB | 1.72 GiB |
+
+The 5- and 20-million-read workloads each used two alternating runs on a shared
+host. The 10-million-read workload used one paired run. All three complete
+sorted dumps matched by SHA-256.
+
+The 50-million-read runs used a database with a 4.70 GB suffix file. Wall times
+varied across the three pairs on the shared host. The complete sorted dumps
+matched byte for byte.
+
+| 50-million-read pair | First implementation | Rust wall time | C++ wall time |
+| ---: | --- | ---: | ---: |
+| 1 | C++ | 59.92 s | 74.13 s |
+| 2 | Rust | 55.60 s | 37.52 s |
+| 3 | C++ | 31.44 s | 48.71 s |
+
+Earlier six-thread runs measured the packed merge before the bin groups were
+balanced by record count.
+
+| KMC2 database | Rust wall time | C++ wall time | Rust peak RSS | C++ peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| 4,702,688 records, k=17 | 0.33–0.37 s | 0.52–0.59 s | 59 MiB | 203 MiB |
+| 67,164,165 records from 5 million reads, k=31 | 4.49–4.75 s | 3.83–4.54 s | 673 MiB | 1,235 MiB |
 
 ## Citation
 
