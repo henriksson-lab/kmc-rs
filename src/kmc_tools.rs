@@ -35,6 +35,7 @@ const KFF_DB_READER_BUFF_BYTES: u64 = 1 << 24;
 const KFF_SECTION_BUFFER_BYTES: u32 = 1 << 21;
 const SUFFIX_BUFF_EXTRA_BYTES: usize = 16;
 const BUNDLE_CAPACITY: u32 = 1 << 12;
+const PARALLEL_MERGE_BUNDLE_CAPACITY: u32 = 1 << 16;
 const DUMP_BUF_SIZE: usize = 1 << 24;
 
 macro_rules! c_atoi_i32 {
@@ -385,6 +386,17 @@ pub fn cbundle_ignore_rest(bundle: &mut cbundle_27145af4) {
     bundle.data.get_pos = bundle.data.insert_pos;
     bundle.finished = true;
     bundle.ignored_rest = true;
+}
+
+fn cbundle_read_error(bundle: &cbundle_27145af4) -> Option<String> {
+    let operator = match bundle.input.as_deref()? {
+        cinput::Database(reader) => return database_read_error(reader),
+        cinput::Union(oper) => &oper.base,
+        cinput::Intersection(oper) => &oper.base,
+        cinput::KmersSubtract(oper) => &oper.base,
+        cinput::CountersSubtract(oper) => &oper.base,
+    };
+    cbundle_read_error(&operator.input1).or_else(|| cbundle_read_error(&operator.input2))
 }
 
 #[doc = "Original function: CBundle::Size (KMC/kmc_tools/bundle.h:226)"]
@@ -1496,6 +1508,25 @@ pub enum db_reader_factory_result {
     Kff(ckffdb_reader),
 }
 
+fn database_read_error(reader: &db_reader_factory_result) -> Option<String> {
+    match reader {
+        db_reader_factory_result::Kmc1(reader) => ckmc1_db_reader_error(reader).map(str::to_owned),
+        db_reader_factory_result::Kmc2(reader) => reader
+            .sorted
+            .as_ref()
+            .and_then(|sorted| sorted.source.suf_reader.worker.as_ref())
+            .and_then(|worker| worker.error())
+            .or_else(|| reader.sequential.as_ref()?.base.error.clone())
+            .or_else(|| reader.counters_only.as_ref()?.base.error.clone()),
+        db_reader_factory_result::Kff(reader) => reader
+            .sorted
+            .as_ref()
+            .and_then(|sorted| sorted.source.block_reader.worker.as_ref())
+            .and_then(|worker| worker.error())
+            .or_else(|| reader.sequential.as_ref()?.error.clone()),
+    }
+}
+
 #[doc = "Original function: db_reader_factory (KMC/kmc_tools/db_reader_factory.h:11)"]
 pub fn db_reader_factory(
     header: &ckmer_file_header,
@@ -1798,6 +1829,9 @@ pub fn cdump_writer_process(writer: &mut cdump_writer) -> Result<bool, String> {
             counter,
             writer.kmcdb.counter_size,
         )?;
+    }
+    if let Some(error) = writer.kmcdb.kmcdb.as_ref().and_then(database_read_error) {
+        return Err(error);
     }
     cdump_writer_base_finish(&mut writer.base)?;
     Ok(true)
@@ -2315,7 +2349,7 @@ pub struct cfastq_filter {
     pub n_max_kmers: u32,
     pub n_min_kmers: u32,
     pub kmer_len: u32,
-    pub kmc_api: Option<Box<ckff_and_kmcrandom_access>>,
+    pub kmc_api: Option<Arc<ckff_and_kmcrandom_access>>,
     pub counter_lookup: HashMap<String, Vec<u32>>,
     pub completed: bool,
 }
@@ -2449,6 +2483,7 @@ pub struct chistogram_writer_base {
     pub cutoff_max: u32,
     pub cutoff_min: u32,
     pub counters: Vec<u64>,
+    sparse_counters: HashMap<u32, u64>,
     pub finished: bool,
 }
 
@@ -2465,30 +2500,42 @@ pub struct chistogram_writer_for_transform {
 #[doc = "Original function: CHistogramWriterBase::Init (KMC/kmc_tools/histogram_writer.h:28)"]
 pub fn chistogram_writer_base_init(writer: &mut chistogram_writer_base) {
     writer.counters.clear();
-    writer
-        .counters
-        .resize(writer.cutoff_max.wrapping_add(1) as usize, 0);
+    writer.sparse_counters.clear();
+    // A large cutoff can include billions of empty buckets. Store only
+    // the counters seen in that case.
+    const MAX_DENSE_COUNTER: u32 = 1 << 20;
+    if writer.cutoff_max <= MAX_DENSE_COUNTER {
+        writer.counters.resize(writer.cutoff_max as usize + 1, 0);
+    }
     writer.finished = false;
 }
 
 #[doc = "Original function: CHistogramWriterBase::ProcessCounter (KMC/kmc_tools/histogram_writer.h:33)"]
 pub fn chistogram_writer_base_process_counter(writer: &mut chistogram_writer_base, counter: u32) {
     if counter >= writer.cutoff_min && counter <= writer.cutoff_max {
-        writer.counters[counter as usize] = writer.counters[counter as usize].wrapping_add(1);
+        let total = if writer.counters.is_empty() {
+            writer.sparse_counters.entry(counter).or_default()
+        } else {
+            &mut writer.counters[counter as usize]
+        };
+        *total = total.wrapping_add(1);
     }
 }
 
 #[doc = "Original function: CHistogramWriterBase::Finish (KMC/kmc_tools/histogram_writer.h:37)"]
 pub fn chistogram_writer_base_finish(writer: &mut chistogram_writer_base) -> Result<(), String> {
-    let mut text = String::new();
-    for i in writer.cutoff_min..=writer.cutoff_max {
-        text.push_str(&i.to_string());
-        text.push('\t');
-        text.push_str(&writer.counters[i as usize].to_string());
-        text.push('\n');
-    }
-    std::fs::write(&writer.file_src, text.as_bytes())
+    let file = File::create(&writer.file_src)
         .map_err(|_| format!("Error: cannot open file: {}", writer.file_src))?;
+    let mut file = BufWriter::new(file);
+    for i in writer.cutoff_min..=writer.cutoff_max {
+        let total = if writer.counters.is_empty() {
+            writer.sparse_counters.get(&i).copied().unwrap_or_default()
+        } else {
+            writer.counters[i as usize]
+        };
+        writeln!(file, "{i}\t{total}").map_err(|error| error.to_string())?;
+    }
+    file.flush().map_err(|error| error.to_string())?;
     writer.finished = true;
     Ok(())
 }
@@ -2504,6 +2551,7 @@ pub fn chistogram_writer_base_chistogram_writer_base(
         cutoff_max,
         cutoff_min,
         counters: Vec::new(),
+        sparse_counters: HashMap::new(),
         finished: false,
     }
 }
@@ -2573,8 +2621,7 @@ pub fn ckffdb_reader_ckffdb_reader(
         .flat_map(|scope| scope.data_sections.iter())
         .map(|section| section.nb_blocks)
         .sum();
-    let progress_id =
-        cpercent_progress_register_item(percent_progress, "in1".to_string(), total_kmers);
+    let (progress_id, _) = cpercent_progress_register_item_06a9e63d(percent_progress, total_kmers);
     let mut reader = ckffdb_reader {
         progress_id,
         open_mode,
@@ -3031,13 +3078,103 @@ pub fn csection_merger_parent_c1ed7f9d_last_lower_plus1(
     cmerger_parent_2a3a2c06_last_lower_plus1(bundle, start, end, kmer)
 }
 
+#[derive(Debug)]
+struct sorted_block_read {
+    position: u64,
+    bytes: u32,
+    buffer: Vec<u8>,
+    completed: std::sync::mpsc::Sender<(Vec<u8>, bool)>,
+}
+
+#[derive(Debug)]
+struct sorted_block_reader {
+    requests: Option<std::sync::mpsc::Sender<sorted_block_read>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+    failed: std::sync::atomic::AtomicBool,
+}
+
+impl sorted_block_reader {
+    fn new(file: Arc<Mutex<File>>) -> Result<Self, String> {
+        let (requests, input) = std::sync::mpsc::channel::<sorted_block_read>();
+        let worker = std::thread::Builder::new()
+            .spawn(move || {
+                for sorted_block_read {
+                    position,
+                    bytes,
+                    mut buffer,
+                    completed,
+                } in input
+                {
+                    let ok = sorted_read_block(&file, position, bytes, &mut buffer);
+                    let _ = completed.send((buffer, ok));
+                }
+            })
+            .map_err(|error| format!("Error: cannot start database block reader: {error}"))?;
+        Ok(Self {
+            requests: Some(requests),
+            worker: Some(worker),
+            failed: std::sync::atomic::AtomicBool::new(false),
+        })
+    }
+
+    fn read(&self, position: u64, bytes: u32, buffer: &mut Vec<u8>) -> bool {
+        let (completed, result) = std::sync::mpsc::channel();
+        let request = sorted_block_read {
+            position,
+            bytes,
+            buffer: std::mem::take(buffer),
+            completed,
+        };
+        if let Err(error) = self.requests.as_ref().unwrap().send(request) {
+            *buffer = error.0.buffer;
+            self.failed
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            return false;
+        }
+        let Ok((read, ok)) = result.recv() else {
+            self.failed
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            return false;
+        };
+        *buffer = read;
+        if !ok {
+            self.failed
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        ok
+    }
+
+    fn error(&self) -> Option<String> {
+        self.failed
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .then(|| "Error while reading database block".to_string())
+    }
+}
+
+impl Drop for sorted_block_reader {
+    fn drop(&mut self) {
+        self.requests.take();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn sorted_read_block(file: &Mutex<File>, position: u64, bytes: u32, buffer: &mut Vec<u8>) -> bool {
+    let Ok(mut file) = file.lock() else {
+        return false;
+    };
+    buffer.resize(bytes as usize, 0);
+    file.seek(SeekFrom::Start(position)).is_ok() && file.read_exact(buffer).is_ok()
+}
+
 #[doc = "Original class: CSectionBlockReader (KMC/kmc_tools/kff_db_reader.h:894)"]
 #[derive(Clone, Debug, Default)]
 pub struct csection_block_reader {
     pub file: Option<Arc<Mutex<File>>>,
+    worker: Option<Arc<sorted_block_reader>>,
 }
 
-// The caller services buffer-provider requests synchronously in the Rust port.
 #[derive(Clone, Debug, Default)]
 pub struct csection_data_source {
     pub buf_provider: csection_buff_provider,
@@ -3048,6 +3185,7 @@ pub struct csection_data_source {
 pub fn csection_block_reader_csection_block_reader(file: File) -> csection_block_reader {
     csection_block_reader {
         file: Some(Arc::new(Mutex::new(file))),
+        worker: None,
     }
 }
 
@@ -3062,17 +3200,16 @@ pub fn csection_block_reader_operator(
     let Some(file) = &reader.file else {
         return false;
     };
-    let Ok(mut file) = file.lock() else {
-        return false;
-    };
     while let Some((id, file_pos, size)) = csection_buff_provider_get_next_to_read(provider) {
         let Some(internal) = provider.internal_bufs.get_mut(id as usize) else {
             return false;
         };
-        internal.buf.resize(size as usize, 0);
-        if file.seek(SeekFrom::Start(file_pos)).is_err()
-            || file.read_exact(&mut internal.buf).is_err()
-        {
+        let ok = if let Some(worker) = &reader.worker {
+            worker.read(file_pos, size, &mut internal.buf)
+        } else {
+            sorted_read_block(file, file_pos, size, &mut internal.buf)
+        };
+        if !ok {
             return false;
         }
         internal.size = size;
@@ -3217,12 +3354,183 @@ fn section_merger_child_fill_output<const WORDS: usize>(
     csection_kmer_pq_391a5b81_process(kmers_pq, sections, output_queue, source);
 }
 
+fn sorted_reader_threads(threads: u32) -> (usize, u32) {
+    let children = match threads {
+        0..=2 => return (1, 0),
+        3 => 2,
+        4..=5 => 3,
+        6..=8 => 4,
+        9..=10 => 5,
+        11..=13 => 6,
+        14..=16 => 7,
+        _ => (threads - 17) / 5 + 8,
+    };
+    (children as usize, threads - children)
+}
+
+fn sorted_reader_groups<T>(records: Vec<T>, groups: usize) -> impl Iterator<Item = Vec<T>> {
+    let per_group = records.len() / groups;
+    let mut records = records.into_iter();
+    (0..groups).map(move |group| {
+        let count = if group + 1 == groups {
+            records.len()
+        } else {
+            per_group
+        };
+        records.by_ref().take(count).collect()
+    })
+}
+
+#[derive(Debug)]
+struct sorted_merge_work<C> {
+    index: usize,
+    child: C,
+    queue: ccircular_queue,
+    completed: std::sync::mpsc::Sender<(usize, C, ccircular_queue)>,
+}
+
+#[derive(Debug)]
+struct sorted_merge_workers<C> {
+    jobs: Option<std::sync::mpsc::Sender<sorted_merge_work<C>>>,
+    workers: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl<C: Send + 'static> sorted_merge_workers<C> {
+    fn new(count: usize, run: fn(&mut C, &mut ccircular_queue)) -> Result<Self, String> {
+        let (jobs, input) = std::sync::mpsc::channel::<sorted_merge_work<C>>();
+        let mut pool = Self {
+            jobs: Some(jobs),
+            workers: Vec::with_capacity(count),
+        };
+        let input = Arc::new(Mutex::new(input));
+        for _ in 0..count {
+            let input = Arc::clone(&input);
+            pool.workers.push(
+                std::thread::Builder::new()
+                    .spawn(move || loop {
+                        let work = input.lock().unwrap().recv();
+                        let Ok(sorted_merge_work {
+                            index,
+                            mut child,
+                            mut queue,
+                            completed,
+                        }) = work
+                        else {
+                            break;
+                        };
+                        run(&mut child, &mut queue);
+                        let _ = completed.send((index, child, queue));
+                    })
+                    .map_err(|error| {
+                        format!("Error: cannot start database merge worker: {error}")
+                    })?,
+            );
+        }
+        Ok(pool)
+    }
+}
+
+impl<C> Drop for sorted_merge_workers<C> {
+    fn drop(&mut self) {
+        self.jobs.take();
+        for worker in self.workers.drain(..) {
+            let _ = worker.join();
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct sorted_merge<C> {
+    workers: Arc<sorted_merge_workers<C>>,
+    children: Vec<Option<C>>,
+    parent: cmerger_parent_2a3a2c06,
+}
+
+impl<C: Send + 'static> sorted_merge<C> {
+    fn new(
+        children: Vec<C>,
+        threads: u32,
+        run: fn(&mut C, &mut ccircular_queue),
+    ) -> Result<Self, String> {
+        let count = children.len();
+        let workers = Arc::new(sorted_merge_workers::new(count, run)?);
+        // Larger bundles amortize parallel merge setup. Limit the number of
+        // queued bundles because they currently hold individual strings.
+        let bundle_size = if threads > 1 {
+            PARALLEL_MERGE_BUNDLE_CAPACITY
+        } else {
+            BUNDLE_CAPACITY
+        };
+        let queues = (0..count)
+            .map(|_| ccircular_queue_ccircular_queue(2, bundle_size))
+            .collect();
+        let parent = cmerger_parent_2a3a2c06_cmerger_parent(
+            queues,
+            ccircular_queue_ccircular_queue(2, bundle_size),
+            threads,
+        );
+        Ok(Self {
+            workers,
+            children: children.into_iter().map(Some).collect(),
+            parent,
+        })
+    }
+
+    fn next_bundle(&mut self, data: &mut cbundle_data) -> bool {
+        loop {
+            if ccircular_queue_pop(&mut self.parent.output_queue, data) {
+                return true;
+            }
+            cmerger_parent_2a3a2c06_operator(&mut self.parent);
+            if ccircular_queue_pop(&mut self.parent.output_queue, data) {
+                return true;
+            }
+            if self.parent.output_queue.is_completed {
+                return false;
+            }
+
+            // Refill each exhausted input in its child. A child owns its
+            // queue until it returns, so a cloned reader has its own cursor.
+            let (completed, results) = std::sync::mpsc::channel();
+            let mut scheduled = 0;
+            for (index, queue) in self.parent.input_queues.iter_mut().enumerate() {
+                if queue.is_completed || queue.full || queue.start != queue.end {
+                    continue;
+                }
+                let work = sorted_merge_work {
+                    index,
+                    child: self.children[index].take().unwrap(),
+                    queue: std::mem::take(queue),
+                    completed: completed.clone(),
+                };
+                if self.workers.jobs.as_ref().unwrap().send(work).is_err() {
+                    return false;
+                }
+                scheduled += 1;
+            }
+            if scheduled == 0 {
+                return false;
+            }
+            drop(completed);
+            for (index, child, queue) in results {
+                self.children[index] = Some(child);
+                self.parent.input_queues[index] = queue;
+                scheduled -= 1;
+            }
+            if scheduled != 0 {
+                return false;
+            }
+        }
+    }
+}
+
 #[doc = "Original class: CKFFDbReaderSorted (KMC/kmc_tools/kff_db_reader.h:1117)"]
 #[derive(Clone, Debug, Default)]
 pub struct ckffdb_reader_sorted_1bce5562 {
     pub child: csection_merger_child,
     pub source: csection_data_source,
     pub finished: bool,
+    merge: Option<sorted_merge<(csection_merger_child, csection_data_source)>>,
 }
 
 #[doc = "Original function: CKFFDbReaderSorted::CKFFDbReaderSorted (KMC/kmc_tools/kff_db_reader.h:1204)"]
@@ -3272,6 +3580,44 @@ pub fn ckffdb_reader_sorted_1bce5562_ckffdb_reader_sorted(
         buf_provider: csection_buff_provider::default(),
         block_reader: csection_block_reader_csection_block_reader(file),
     };
+    source.block_reader.worker = Some(Arc::new(sorted_block_reader::new(Arc::clone(
+        source.block_reader.file.as_ref().unwrap(),
+    ))?));
+    let (children, parent_threads) = sorted_reader_threads(desc.threads);
+    let groups = children.min(sections.len());
+    if groups > 1 {
+        let mut children = Vec::with_capacity(groups);
+        for mut group in sorted_reader_groups(sections, groups) {
+            for (id, value) in group.iter_mut().enumerate() {
+                value.id = id as u32;
+            }
+            let mut child_source = csection_data_source {
+                block_reader: source.block_reader.clone(),
+                ..Default::default()
+            };
+            csection_buff_provider_init(&mut child_source.buf_provider, &mut group);
+            if !csection_block_reader_operator(
+                &mut child_source.block_reader,
+                &mut child_source.buf_provider,
+            ) {
+                return Err("unexpected EOF".to_string());
+            }
+            children.push((
+                csection_merger_child_csection_merger_child(group, ccircular_queue::default()),
+                child_source,
+            ));
+        }
+        let merge = sorted_merge::new(children, parent_threads, |(child, source), queue| {
+            std::mem::swap(&mut child.output_queue, queue);
+            csection_merger_child_operator(child, Some(source));
+            std::mem::swap(&mut child.output_queue, queue);
+        })?;
+        return Ok(ckffdb_reader_sorted_1bce5562 {
+            source,
+            merge: Some(merge),
+            ..Default::default()
+        });
+    }
     csection_buff_provider_init(&mut source.buf_provider, &mut sections);
     if !csection_block_reader_operator(&mut source.block_reader, &mut source.buf_provider) {
         return Err("unexpected EOF".to_string());
@@ -3287,6 +3633,7 @@ pub fn ckffdb_reader_sorted_1bce5562_ckffdb_reader_sorted(
         child,
         source,
         finished: false,
+        merge: None,
     })
 }
 
@@ -3300,6 +3647,14 @@ pub fn ckffdb_reader_sorted_1bce5562_next_bundle(
     if reader.finished {
         *finished = true;
         bundle.finished = true;
+        return;
+    }
+    if let Some(merge) = &mut reader.merge {
+        if !merge.next_bundle(&mut bundle.data) {
+            reader.finished = true;
+            *finished = true;
+            bundle.finished = true;
+        }
         return;
     }
     if let [section] = reader.child.sections.as_mut_slice() {
@@ -3340,6 +3695,7 @@ pub fn ckffdb_reader_sorted_1bce5562_next_bundle(
 
 #[doc = "Original function: CKFFDbReaderSorted::IgnoreRest (KMC/kmc_tools/kff_db_reader.h:1299)"]
 pub fn ckffdb_reader_sorted_1bce5562_ignore_rest(reader: &mut ckffdb_reader_sorted_1bce5562) {
+    reader.merge.take();
     ccircular_queue_force_finish(&mut reader.child.output_queue);
     csection_buff_provider_force_to_finish(&mut reader.source.buf_provider);
     reader.finished = true;
@@ -3366,6 +3722,7 @@ pub struct ckffdb_reader_seq_fd3794b0 {
     pub buff_pos: u64,
     pub internal_sections: Vec<csection_internal>,
     pub cur_section_id: u64,
+    error: Option<String>,
 }
 
 #[doc = "Original struct: CSectionInternal (KMC/kmc_tools/kff_db_reader.h:1333)"]
@@ -3411,6 +3768,7 @@ pub fn ckffdb_reader_seq_fd3794b0_ckffdb_reader_seq(
         buff_pos: 0,
         internal_sections,
         cur_section_id: 0,
+        error: None,
     })
 }
 
@@ -3443,10 +3801,12 @@ pub fn ckffdb_reader_seq_fd3794b0_reload_buff(reader: &mut ckffdb_reader_seq_fd3
             return false;
         };
         if file.seek(SeekFrom::Start(start)).is_err() {
+            reader.error = Some("Error while seeking in KFF input".to_string());
             return false;
         }
         reader.buff.resize(buff_bytes as usize, 0);
         if file.read_exact(&mut reader.buff).is_err() {
+            reader.error = Some("Error while reading KFF input".to_string());
             return false;
         }
         reader.internal_sections[section_id].pos_in_file = reader.internal_sections[section_id]
@@ -3641,11 +4001,9 @@ pub fn ckffdb_writer_process_bundle_data(
     bundle_data: &mut cbundle_data,
 ) -> Result<(), String> {
     while !cbundle_data_empty(bundle_data) {
-        let kmer = cbundle_data_top_kmer(bundle_data)
-            .unwrap_or_default()
-            .to_string();
+        let kmer = cbundle_data_top_kmer(bundle_data).unwrap_or_default();
         let counter = cbundle_data_top_counter(bundle_data).unwrap_or_default();
-        ckffdb_writer_add_kmer(writer, &kmer, counter)?;
+        ckffdb_writer_add_kmer(writer, kmer, counter)?;
         cbundle_data_pop(bundle_data);
     }
     cbundle_data_clear(bundle_data);
@@ -3736,10 +4094,10 @@ pub fn ckffdb_writer_process(
 ) -> Result<bool, String> {
     ckffdb_writer_start(writer)?;
     while !cbundle_finished(bundle, progress) {
-        let kmer = cbundle_top_kmer(bundle).unwrap_or_default();
-        let counter = cbundle_top_counter(bundle).unwrap_or_default();
-        ckffdb_writer_add_kmer(writer, kmer, counter)?;
-        cbundle_pop(bundle);
+        ckffdb_writer_process_bundle_data(writer, &mut bundle.data)?;
+    }
+    if let Some(error) = cbundle_read_error(bundle) {
+        return Err(error);
     }
     ckffdb_writer_finish(writer)?;
     Ok(true)
@@ -4174,7 +4532,7 @@ pub fn csuff_buf_queue_csuff_buf_queue(n_recs: u32, buff_size: u64) -> csuff_buf
     }
 }
 
-#[doc = "Original function: CSuffBufQueue::pop (KMC/kmc_tools/kmc1_db_reader.h:55)"]
+#[doc = "Original function: CSuffBufQueue::pop (KMC/kmc_tools/kmc1_db_reader.h:57)"]
 pub fn csuff_buf_queue_pop(queue: &mut csuff_buf_queue, suffix_buff: &mut Vec<u8>) -> Option<u64> {
     if queue.forced_to_finish {
         return None;
@@ -4191,7 +4549,7 @@ pub fn csuff_buf_queue_pop(queue: &mut csuff_buf_queue, suffix_buff: &mut Vec<u8
     }
 }
 
-#[doc = "Original function: CSuffBufQueue::push (KMC/kmc_tools/kmc1_db_reader.h:74)"]
+#[doc = "Original function: CSuffBufQueue::push (KMC/kmc_tools/kmc1_db_reader.h:78)"]
 pub fn csuff_buf_queue_push(
     queue: &mut csuff_buf_queue,
     suffix_buff: &mut Vec<u8>,
@@ -4207,12 +4565,12 @@ pub fn csuff_buf_queue_push(
     true
 }
 
-#[doc = "Original function: CSuffBufQueue::mark_completed (KMC/kmc_tools/kmc1_db_reader.h:95)"]
+#[doc = "Original function: CSuffBufQueue::mark_completed (KMC/kmc_tools/kmc1_db_reader.h:100)"]
 pub fn csuff_buf_queue_mark_completed(queue: &mut csuff_buf_queue) {
     queue.is_completed = true;
 }
 
-#[doc = "Original function: CSuffBufQueue::force_finish (KMC/kmc_tools/kmc1_db_reader.h:102)"]
+#[doc = "Original function: CSuffBufQueue::force_finish (KMC/kmc_tools/kmc1_db_reader.h:107)"]
 pub fn csuff_buf_queue_force_finish(queue: &mut csuff_buf_queue) {
     queue.forced_to_finish = true;
 }
@@ -4227,7 +4585,7 @@ pub struct csuff_buff_reader {
     pub suffix_file_pos: u64,
 }
 
-#[doc = "Original function: CSuffBuffReader::CSuffBuffReader (KMC/kmc_tools/kmc1_db_reader.h:125)"]
+#[doc = "Original function: CSuffBuffReader::CSuffBuffReader (KMC/kmc_tools/kmc1_db_reader.h:127)"]
 pub fn csuff_buff_reader_csuff_buff_reader(
     suffix_left_to_read: u64,
     suffix_buff_size: u64,
@@ -4242,38 +4600,168 @@ pub fn csuff_buff_reader_csuff_buff_reader(
     }
 }
 
-#[doc = "Original function: CSuffBuffReader::operator() (KMC/kmc_tools/kmc1_db_reader.h:142)"]
+/// Run the raw suffix reader against a standalone queue.
 pub fn csuff_buff_reader_operator(
     reader: &mut csuff_buff_reader,
     suffix_file: &mut (impl Read + Seek),
     suff_buff_queue: &mut csuff_buf_queue,
 ) -> Result<(), String> {
-    let error = || {
-        format!(
-            "Error: some error while reading {}\n",
-            reader.suffix_file_name
-        )
-    };
-    suffix_file
-        .seek(SeekFrom::Start(reader.suffix_file_pos))
-        .map_err(|_| error())?;
     while !suff_buff_queue.forced_to_finish && suff_buff_queue.data.len() < suff_buff_queue.capacity
     {
-        let to_read = reader.suffix_left_to_read.min(reader.suffix_buf_size) as usize;
-        if to_read == 0 {
+        let size = csuff_buff_reader_read(reader, suffix_file)?;
+        if size == 0 {
             break;
         }
-        suffix_file
-            .read_exact(&mut reader.suff_buff[..to_read])
-            .map_err(|_| error())?;
-        reader.suffix_file_pos += to_read as u64;
-        reader.suffix_left_to_read -= to_read as u64;
-        csuff_buf_queue_push(suff_buff_queue, &mut reader.suff_buff, to_read as u64);
+        csuff_buf_queue_push(suff_buff_queue, &mut reader.suff_buff, size);
     }
     if reader.suffix_left_to_read == 0 || suff_buff_queue.forced_to_finish {
         csuff_buf_queue_mark_completed(suff_buff_queue);
     }
     Ok(())
+}
+
+fn csuff_buff_reader_read(
+    reader: &mut csuff_buff_reader,
+    file: &mut (impl Read + Seek),
+) -> Result<u64, String> {
+    let size = reader.suffix_left_to_read.min(reader.suffix_buf_size);
+    if size != 0 {
+        let error = || {
+            format!(
+                "Error: some error while reading {}\n",
+                reader.suffix_file_name
+            )
+        };
+        file.seek(SeekFrom::Start(reader.suffix_file_pos))
+            .map_err(|_| error())?;
+        file.read_exact(&mut reader.suff_buff[..size as usize])
+            .map_err(|_| error())?;
+        reader.suffix_file_pos += size;
+        reader.suffix_left_to_read -= size;
+    }
+    Ok(size)
+}
+
+#[derive(Debug)]
+struct kmc1_read_queue_receiver<T, R> {
+    queue: std::sync::mpsc::Receiver<T>,
+    recycle: std::sync::mpsc::SyncSender<R>,
+}
+
+struct kmc1_read_queue_sender<T, R> {
+    queue: std::sync::mpsc::SyncSender<T>,
+    recycled: std::sync::mpsc::Receiver<R>,
+}
+
+fn kmc1_read_queue<T, R>() -> (kmc1_read_queue_sender<T, R>, kmc1_read_queue_receiver<T, R>) {
+    let (send, receive) = std::sync::mpsc::sync_channel(4);
+    let (recycle, recycled) = std::sync::mpsc::sync_channel(4);
+    (
+        kmc1_read_queue_sender {
+            queue: send,
+            recycled,
+        },
+        kmc1_read_queue_receiver {
+            queue: receive,
+            recycle,
+        },
+    )
+}
+
+// Worker-side channels belong to one pipeline. A reader clone restarts from
+// the checkpoint stored outside this slot instead of sharing the stream.
+#[derive(Debug)]
+struct kmc1_read_worker_input<T, R>(Option<kmc1_read_queue_receiver<T, R>>);
+
+impl<T, R> Default for kmc1_read_worker_input<T, R> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<T, R> Clone for kmc1_read_worker_input<T, R> {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+#[derive(Debug, Default)]
+struct kmc1_read_workers {
+    output: Option<kmc1_read_queue_receiver<(cbundle_data, kmc1_read_cursor), cbundle_data>>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+    failure: Arc<Mutex<Option<String>>>,
+}
+
+impl Clone for kmc1_read_workers {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl Drop for kmc1_read_workers {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        // Disconnecting the consumer releases a blocked builder, then the
+        // suffix decoder and raw suffix reader as each upstream receiver drops.
+        self.output.take();
+        for thread in self.threads.drain(..).rev() {
+            if thread.join().is_err() {
+                self.failure
+                    .lock()
+                    .unwrap()
+                    .get_or_insert_with(|| "Error: KMC1 reader worker failed\n".to_owned());
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct kmc1_read_cursor {
+    suffix_number: u64,
+    total_kmers_left: u64,
+    current_prefix: u64,
+    kmers_left_for_current_prefix: u64,
+    prefix_buff_pos: u64,
+    prefix_file_pos: u64,
+    prefix_left_to_read: u64,
+    prefix_entries: usize,
+}
+
+impl kmc1_read_cursor {
+    fn from_reader(reader: &ckmc1_db_reader_cbf37d2f) -> Self {
+        Self {
+            suffix_number: reader.suffix_number,
+            total_kmers_left: reader.total_kmers_left,
+            current_prefix: reader.current_prefix,
+            kmers_left_for_current_prefix: reader.kmers_left_for_current_prefix,
+            prefix_buff_pos: reader.prefix_buff_pos,
+            prefix_file_pos: reader.prefix_file_pos,
+            prefix_left_to_read: reader.prefix_left_to_read,
+            prefix_entries: reader.prefix_buff.len().saturating_sub(1),
+        }
+    }
+
+    fn update_reader(self, reader: &mut ckmc1_db_reader_cbf37d2f) {
+        reader.suffix_number = self.suffix_number;
+        reader.total_kmers_left = self.total_kmers_left;
+        reader.current_prefix = self.current_prefix;
+        reader.kmers_left_for_current_prefix = self.kmers_left_for_current_prefix;
+        reader.prefix_buff_pos = self.prefix_buff_pos;
+        reader.prefix_file_pos = self.prefix_file_pos;
+        reader.prefix_left_to_read = self.prefix_left_to_read;
+        let chunk = reader.suffix_buff_size / u64::from(reader.record_size).max(1);
+        reader.suffix_buff_pos = if chunk == 0 {
+            0
+        } else {
+            self.suffix_number
+                .div_ceil(chunk)
+                .saturating_mul(chunk)
+                .min(reader.total_kmers)
+                .saturating_sub(self.suffix_number)
+        };
+        reader.streaming_cursor = Some(self);
+    }
 }
 
 #[doc = "Original class: CKMC1DbReader (KMC/kmc_tools/kmc1_db_reader.h:170)"]
@@ -4316,9 +4804,38 @@ pub struct ckmc1_db_reader_cbf37d2f {
     pub ignored_rest: bool,
     pub prefix_file_name: String,
     pub suffix_file_name: String,
+    raw_input: kmc1_read_worker_input<(Vec<u8>, u64), Vec<u8>>,
+    suffix_input: kmc1_read_worker_input<cbundle_data, cbundle_data>,
+    workers: kmc1_read_workers,
+    streaming_cursor: Option<kmc1_read_cursor>,
+    cancel_building: Option<Arc<std::sync::atomic::AtomicBool>>,
+    worker_failure: Option<Arc<Mutex<Option<String>>>>,
+    failure: Option<String>,
 }
 
-#[doc = "Original function: CKMC1DbReader::CKMC1DbReader (KMC/kmc_tools/kmc1_db_reader.h:283)"]
+pub fn ckmc1_db_reader_error(reader: &ckmc1_db_reader_cbf37d2f) -> Option<&str> {
+    reader.failure.as_deref()
+}
+
+fn ckmc1_db_reader_record_error(reader: &mut ckmc1_db_reader_cbf37d2f, error: String) {
+    if let Some(failure) = &reader.worker_failure {
+        failure.lock().unwrap().get_or_insert(error);
+    } else {
+        reader.failure.get_or_insert(error);
+    }
+}
+
+fn ckmc1_db_reader_join_workers(reader: &mut ckmc1_db_reader_cbf37d2f) {
+    let workers = std::mem::take(&mut reader.workers);
+    let failure = workers.failure.clone();
+    drop(workers);
+    let error = failure.lock().unwrap().take();
+    if let Some(error) = error {
+        ckmc1_db_reader_record_error(reader, error);
+    }
+}
+
+#[doc = "Original function: CKMC1DbReader::CKMC1DbReader (KMC/kmc_tools/kmc1_db_reader.h:317)"]
 pub fn ckmc1_db_reader_cbf37d2f_ckmc1_db_reader(
     header: &ckmer_file_header,
     desc: &cinput_desc,
@@ -4384,7 +4901,11 @@ pub fn ckmc1_db_reader_cbf37d2f_ckmc1_db_reader(
     ckmc1_db_reader_cbf37d2f_open_files(&mut reader)?;
     ckmc1_db_reader_cbf37d2f_allocate_buffers(&mut reader);
     ckmc1_db_reader_cbf37d2f_reload_pref_buff(&mut reader)?;
+    // Validate and expose the first block here. The file worker handles
+    // subsequent blocks while the caller consumes completed bundles.
+    reader.suff_buff_queue.capacity = 1;
     ckmc1_db_reader_cbf37d2f_reload_suf_buff(&mut reader)?;
+    reader.suff_buff_queue.capacity = 4;
     if header.lut_prefix_len == 0 {
         reader.kmers_left_for_current_prefix = header.total_kmers;
     }
@@ -4394,25 +4915,225 @@ pub fn ckmc1_db_reader_cbf37d2f_ckmc1_db_reader(
     Ok(reader)
 }
 
-#[doc = "Original function: CKMC1DbReader::NextBundle (KMC/kmc_tools/kmc1_db_reader.h:176)"]
+fn ckmc1_read_prefix_values(file: &mut impl Read, values: &mut [u64]) -> std::io::Result<()> {
+    // Every byte pattern is valid in a u64, and the slice covers initialized
+    // storage exclusively borrowed from the prefix buffer.
+    let bytes = unsafe {
+        std::slice::from_raw_parts_mut(
+            values.as_mut_ptr().cast::<u8>(),
+            std::mem::size_of_val(values),
+        )
+    };
+    file.read_exact(bytes)?;
+    for value in values {
+        *value = u64::from_le(*value);
+    }
+    Ok(())
+}
+
+fn ckmc1_db_reader_restore_cursor(
+    reader: &mut ckmc1_db_reader_cbf37d2f,
+    cursor: kmc1_read_cursor,
+) -> Result<(), String> {
+    let error = || {
+        format!(
+            "Error: some error while reading {}\n",
+            reader.prefix_file_name
+        )
+    };
+    reader
+        .prefix_buff
+        .resize(cursor.prefix_entries + 1, reader.total_kmers);
+    if cursor.prefix_entries != 0 {
+        let mut file = reader
+            .prefix_file
+            .as_ref()
+            .ok_or_else(error)?
+            .lock()
+            .map_err(|_| error())?;
+        file.seek(SeekFrom::Start(
+            cursor.prefix_file_pos - (cursor.prefix_entries as u64) * 8,
+        ))
+        .map_err(|_| error())?;
+        ckmc1_read_prefix_values(&mut *file, &mut reader.prefix_buff[..cursor.prefix_entries])
+            .map_err(|_| error())?;
+    }
+    reader.prefix_buff[cursor.prefix_entries] = reader.total_kmers;
+    reader.suff_buff_reader = csuff_buff_reader_csuff_buff_reader(
+        cursor.total_kmers_left * u64::from(reader.record_size),
+        reader.suffix_buff_size,
+        &reader.suffix_file_name,
+    );
+    reader.suff_buff_reader.suffix_file_pos =
+        4 + cursor.suffix_number * u64::from(reader.record_size);
+    reader.suffix_buff_pos = 0;
+    Ok(())
+}
+
+fn ckmc1_db_reader_start_workers(reader: &mut ckmc1_db_reader_cbf37d2f) -> Result<(), String> {
+    if let Some(cursor) = reader.streaming_cursor {
+        ckmc1_db_reader_restore_cursor(reader, cursor)?;
+    }
+    let prefix = std::mem::take(&mut reader.prefix_buff);
+    let raw = std::mem::take(&mut reader.suff_buff_reader);
+    let pending = std::mem::take(&mut reader.suff_buff_queue).data;
+    let suffix = std::mem::take(&mut reader.suffix_buff);
+    let decoded = std::mem::take(&mut reader.suffix_bundle_insert);
+    let decoded_get = std::mem::take(&mut reader.suffix_bundle_get);
+    let mut suffix_builder = reader.clone();
+    suffix_builder.suffix_buff = suffix;
+    suffix_builder.suffix_bundle_insert = cbundle_data_cbundle_data(BUNDLE_CAPACITY);
+    let mut builder = reader.clone();
+    builder.prefix_buff = prefix;
+    builder.suffix_bundle_get = decoded_get;
+    builder.suffix_bundle_insert = decoded;
+    builder.bundle_data = cbundle_data_cbundle_data(BUNDLE_CAPACITY);
+
+    let (raw_out, raw_in) = kmc1_read_queue();
+    let (suffix_out, suffix_in) = kmc1_read_queue();
+    let (bundle_out, bundle_in) = kmc1_read_queue();
+    suffix_builder.raw_input.0 = Some(raw_in);
+    builder.suffix_input.0 = Some(suffix_in);
+    builder.cancel_building = Some(reader.workers.cancel.clone());
+    builder.worker_failure = Some(reader.workers.failure.clone());
+    let file = reader
+        .suffix_file
+        .clone()
+        .ok_or_else(|| format!("Error: cannot open file: {}\n", reader.suffix_file_name))?;
+    let cancel = reader.workers.cancel.clone();
+    let failure = reader.workers.failure.clone();
+    let raw_thread = std::thread::spawn(move || {
+        csuff_buff_reader_run(raw, file, pending, raw_out, cancel, failure);
+    });
+    let suffix_thread = std::thread::spawn(move || {
+        while ckmc1_db_reader_cbf37d2f_fill_suffix(&mut suffix_builder) {
+            let mut next = suffix_out
+                .recycled
+                .try_recv()
+                .unwrap_or_else(|_| cbundle_data_cbundle_data(BUNDLE_CAPACITY));
+            next.size = BUNDLE_CAPACITY as usize;
+            let part = std::mem::replace(&mut suffix_builder.suffix_bundle_insert, next);
+            if suffix_out.queue.send(part).is_err() {
+                break;
+            }
+        }
+    });
+    let building_thread = std::thread::spawn(move || loop {
+        let have_records = ckmc1_db_reader_cbf37d2f_fill_bundle(&mut builder);
+        let cursor = kmc1_read_cursor::from_reader(&builder);
+        let mut next = bundle_out
+            .recycled
+            .try_recv()
+            .unwrap_or_else(|_| cbundle_data_cbundle_data(BUNDLE_CAPACITY));
+        next.size = BUNDLE_CAPACITY as usize;
+        let part = std::mem::replace(&mut builder.bundle_data, next);
+        if bundle_out.queue.send((part, cursor)).is_err() || !have_records {
+            break;
+        }
+    });
+    reader.workers.output = Some(bundle_in);
+    reader.workers.threads = vec![raw_thread, suffix_thread, building_thread];
+    Ok(())
+}
+
+#[doc = "Original function: CSuffBuffReader::operator() (KMC/kmc_tools/kmc1_db_reader.h:142)"]
+fn csuff_buff_reader_run(
+    mut reader: csuff_buff_reader,
+    file: Arc<Mutex<File>>,
+    pending: VecDeque<(Vec<u8>, u64)>,
+    output: kmc1_read_queue_sender<(Vec<u8>, u64), Vec<u8>>,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+    failure: Arc<Mutex<Option<String>>>,
+) {
+    for data in pending {
+        if output.queue.send(data).is_err() {
+            return;
+        }
+    }
+    while !cancel.load(Ordering::Relaxed) {
+        let read = file
+            .lock()
+            .map_err(|_| {
+                format!(
+                    "Error: some error while reading {}\n",
+                    reader.suffix_file_name
+                )
+            })
+            .and_then(|mut file| csuff_buff_reader_read(&mut reader, &mut *file));
+        match read {
+            Ok(0) => break,
+            Ok(size) => {
+                let mut next = Vec::new();
+                if reader.suffix_left_to_read != 0 {
+                    next = output.recycled.try_recv().unwrap_or_default();
+                    next.resize(reader.suffix_buf_size as usize + SUFFIX_BUFF_EXTRA_BYTES, 0);
+                }
+                let data = std::mem::replace(&mut reader.suff_buff, next);
+                if output.queue.send((data, size)).is_err() {
+                    break;
+                }
+            }
+            Err(error) => {
+                failure.lock().unwrap().get_or_insert(error);
+                break;
+            }
+        }
+    }
+}
+
+fn ckmc1_db_reader_pop_bundle(reader: &mut ckmc1_db_reader_cbf37d2f) -> bool {
+    if reader.workers.output.is_none() {
+        if let Err(error) = ckmc1_db_reader_start_workers(reader) {
+            ckmc1_db_reader_record_error(reader, error);
+            reader.finished = true;
+            return false;
+        }
+    }
+    let Some(output) = &reader.workers.output else {
+        return false;
+    };
+    cbundle_data_clear(&mut reader.bundle_data);
+    let _ = output
+        .recycle
+        .try_send(std::mem::take(&mut reader.bundle_data));
+    if let Ok((bundle, cursor)) = output.queue.recv() {
+        reader.bundle_data = bundle;
+        cursor.update_reader(reader);
+        if !cbundle_data_empty(&reader.bundle_data) {
+            return true;
+        }
+    }
+    ckmc1_db_reader_join_workers(reader);
+    reader.finished = true;
+    false
+}
+
+#[doc = "Original function: CKMC1DbReader::NextBundle (KMC/kmc_tools/kmc1_db_reader.h:175)"]
 pub fn ckmc1_db_reader_cbf37d2f_next_bundle(
     reader: &mut ckmc1_db_reader_cbf37d2f,
     bundle: &mut cbundle_27145af4,
     percent_progress: &mut cpercent_progress,
 ) {
     if reader.finished || reader.ignored_rest {
+        cpercent_progress_complete(percent_progress, reader.progress_id);
         bundle.finished = true;
         return;
     }
     cbundle_data_clear(&mut bundle.data);
     while !cbundle_data_full(&bundle.data) {
         if cbundle_data_empty(&reader.bundle_data) {
-            cbundle_data_clear(&mut reader.bundle_data);
-            if !ckmc1_db_reader_cbf37d2f_fill_bundle(reader) {
+            if !ckmc1_db_reader_pop_bundle(reader) {
                 break;
             }
         }
         if cbundle_data_empty(&reader.bundle_data) {
+            break;
+        }
+        if cbundle_data_empty(&bundle.data)
+            && reader.bundle_data.get_pos == 0
+            && reader.bundle_data.size == bundle.data.size
+        {
+            std::mem::swap(&mut reader.bundle_data, &mut bundle.data);
             break;
         }
         let item = &mut reader.bundle_data.kmers_with_counters[reader.bundle_data.get_pos];
@@ -4437,6 +5158,7 @@ pub fn ckmc1_db_reader_cbf37d2f_ignore_rest(reader: &mut ckmc1_db_reader_cbf37d2
         return;
     }
     csuff_buf_queue_force_finish(&mut reader.suff_buff_queue);
+    ckmc1_db_reader_join_workers(reader);
     reader.ignored_rest = true;
     reader.finished = true;
     reader.total_kmers_left = 0;
@@ -4447,6 +5169,7 @@ pub fn ckmc1_db_reader_cbf37d2f_ignore_rest(reader: &mut ckmc1_db_reader_cbf37d2
 
 #[doc = "Original function: CKMC1DbReader::~CKMC1DbReader (KMC/kmc_tools/kmc1_db_reader.h:203)"]
 pub fn ckmc1_db_reader_cbf37d2f_destructor_ckmc1_db_reader(reader: &mut ckmc1_db_reader_cbf37d2f) {
+    ckmc1_db_reader_join_workers(reader);
     reader.prefix_buff.clear();
     reader.suffix_buff.clear();
     reader.prefix_file = None;
@@ -4456,7 +5179,7 @@ pub fn ckmc1_db_reader_cbf37d2f_destructor_ckmc1_db_reader(reader: &mut ckmc1_db
     reader.finished = true;
 }
 
-#[doc = "Original function: CKMC1DbReader::NextKmerSequential (KMC/kmc_tools/kmc1_db_reader.h:221)"]
+#[doc = "Original function: CKMC1DbReader::NextKmerSequential (KMC/kmc_tools/kmc1_db_reader.h:216)"]
 pub fn ckmc1_db_reader_cbf37d2f_next_kmer_sequential(
     reader: &mut ckmc1_db_reader_cbf37d2f,
     kmer: &mut String,
@@ -4469,8 +5192,7 @@ pub fn ckmc1_db_reader_cbf37d2f_next_kmer_sequential(
         return false;
     }
     if cbundle_data_empty(&reader.bundle_data) {
-        cbundle_data_clear(&mut reader.bundle_data);
-        if !ckmc1_db_reader_cbf37d2f_fill_bundle(reader) {
+        if !ckmc1_db_reader_pop_bundle(reader) {
             cpercent_progress_complete(percent_progress, reader.progress_id);
             reader.finished = true;
             return false;
@@ -4485,7 +5207,7 @@ pub fn ckmc1_db_reader_cbf37d2f_next_kmer_sequential(
     true
 }
 
-#[doc = "Original function: CKMC1DbReader::NextCounter (KMC/kmc_tools/kmc1_db_reader.h:366)"]
+#[doc = "Original function: CKMC1DbReader::NextCounter (KMC/kmc_tools/kmc1_db_reader.h:394)"]
 pub fn ckmc1_db_reader_cbf37d2f_next_counter(
     reader: &mut ckmc1_db_reader_cbf37d2f,
     counter: &mut u32,
@@ -4497,8 +5219,7 @@ pub fn ckmc1_db_reader_cbf37d2f_next_counter(
         return false;
     }
     if cbundle_data_empty(&reader.bundle_data) {
-        cbundle_data_clear(&mut reader.bundle_data);
-        if !ckmc1_db_reader_cbf37d2f_fill_bundle(reader) {
+        if !ckmc1_db_reader_pop_bundle(reader) {
             cpercent_progress_complete(percent_progress, reader.progress_id);
             reader.finished = true;
             return false;
@@ -4511,7 +5232,7 @@ pub fn ckmc1_db_reader_cbf37d2f_next_counter(
     true
 }
 
-#[doc = "Original function: CKMC1DbReader::open_files (KMC/kmc_tools/kmc1_db_reader.h:406)"]
+#[doc = "Original function: CKMC1DbReader::open_files (KMC/kmc_tools/kmc1_db_reader.h:456)"]
 pub fn ckmc1_db_reader_cbf37d2f_open_files(
     reader: &mut ckmc1_db_reader_cbf37d2f,
 ) -> Result<(), String> {
@@ -4542,6 +5263,10 @@ pub fn ckmc1_db_reader_cbf37d2f_open_files(
             "Error: wrong start marker in file: {prefix_path}\n"
         ));
     }
+    let mut first_offset = [0; 8];
+    if prefix.read_exact(&mut first_offset).is_err() || u64::from_le_bytes(first_offset) != 0 {
+        return Err(format!("Error: invalid prefix offsets in {prefix_path}\n"));
+    }
     let file_size = prefix.metadata().map_err(|err| err.to_string())?.len();
     if file_size < 12 || reader.prefix_left_to_read > (file_size - 12) / 8 {
         return Err(format!("Error: some error while reading {prefix_path}\n"));
@@ -4558,7 +5283,7 @@ pub fn ckmc1_db_reader_cbf37d2f_allocate_buffers(reader: &mut ckmc1_db_reader_cb
     reader.prefix_buff = vec![0; reader.prefix_buff_size as usize];
 }
 
-#[doc = "Original function: CKMC1DbReader::reload_pref_buff (KMC/kmc_tools/kmc1_db_reader.h:386)"]
+#[doc = "Original function: CKMC1DbReader::reload_pref_buff (KMC/kmc_tools/kmc1_db_reader.h:419)"]
 pub fn ckmc1_db_reader_cbf37d2f_reload_pref_buff(
     reader: &mut ckmc1_db_reader_cbf37d2f,
 ) -> Result<(), String> {
@@ -4582,10 +5307,16 @@ pub fn ckmc1_db_reader_cbf37d2f_reload_pref_buff(
             .map_err(|_| error())?;
         file.seek(SeekFrom::Start(reader.prefix_file_pos))
             .map_err(|_| error())?;
-        let mut bytes = [0; 8];
-        for value in &mut reader.prefix_buff[..to_read] {
-            file.read_exact(&mut bytes).map_err(|_| error())?;
-            *value = u64::from_le_bytes(bytes);
+        ckmc1_read_prefix_values(&mut *file, &mut reader.prefix_buff[..to_read])
+            .map_err(|_| error())?;
+        let offsets = &reader.prefix_buff[..to_read];
+        if offsets.last().is_some_and(|&last| last > reader.total_kmers)
+            || offsets.windows(2).any(|pair| pair[0] > pair[1])
+        {
+            return Err(format!(
+                "Error: invalid prefix offsets in {}\n",
+                reader.prefix_file_name
+            ));
         }
         reader.prefix_left_to_read -= to_read as u64;
         reader.prefix_file_pos += (to_read as u64) * 8;
@@ -4595,11 +5326,23 @@ pub fn ckmc1_db_reader_cbf37d2f_reload_pref_buff(
     Ok(())
 }
 
-#[doc = "Original function: CKMC1DbReader::reload_suf_buff (KMC/kmc_tools/kmc1_db_reader.h:417)"]
+#[doc = "Original function: CKMC1DbReader::reload_suf_buff (KMC/kmc_tools/kmc1_db_reader.h:443)"]
 pub fn ckmc1_db_reader_cbf37d2f_reload_suf_buff(
     reader: &mut ckmc1_db_reader_cbf37d2f,
 ) -> Result<bool, String> {
     reader.suffix_buff_pos = 0;
+    if let Some(input) = &reader.raw_input.0 {
+        let _ = input
+            .recycle
+            .try_send(std::mem::take(&mut reader.suffix_buff));
+        if let Ok((buffer, size)) = input.queue.recv() {
+            reader.suffix_buff = buffer;
+            reader.suffix_record_pos = 0;
+            reader.suffix_buff_pos = size / u64::from(reader.record_size);
+            return Ok(true);
+        }
+        return Ok(false);
+    }
     if reader.suff_buff_queue.data.is_empty() && !reader.suff_buff_queue.is_completed {
         let error = || {
             format!(
@@ -4628,7 +5371,7 @@ pub fn ckmc1_db_reader_cbf37d2f_reload_suf_buff(
     Ok(true)
 }
 
-#[doc = "Original function: CKMC1DbReader::fill_suffix (KMC/kmc_tools/kmc1_db_reader.h:522)"]
+#[doc = "Original function: CKMC1DbReader::fill_suffix (KMC/kmc_tools/kmc1_db_reader.h:517)"]
 pub fn ckmc1_db_reader_cbf37d2f_fill_suffix(reader: &mut ckmc1_db_reader_cbf37d2f) -> bool {
     let record_size = reader.record_size as usize;
     let suffix_bytes = reader.suffix_bytes as usize;
@@ -4644,10 +5387,15 @@ pub fn ckmc1_db_reader_cbf37d2f_fill_suffix(reader: &mut ckmc1_db_reader_cbf37d2
     };
 
     while !cbundle_data_full(&reader.suffix_bundle_insert) {
-        if reader.suffix_buff_pos == 0
-            && !matches!(ckmc1_db_reader_cbf37d2f_reload_suf_buff(reader), Ok(true))
-        {
-            break;
+        if reader.suffix_buff_pos == 0 {
+            match ckmc1_db_reader_cbf37d2f_reload_suf_buff(reader) {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(error) => {
+                    ckmc1_db_reader_record_error(reader, error);
+                    break;
+                }
+            }
         }
         if reader.suffix_buff_pos == 0 {
             break;
@@ -4681,7 +5429,7 @@ pub fn ckmc1_db_reader_cbf37d2f_fill_suffix(reader: &mut ckmc1_db_reader_cbf37d2
     !cbundle_data_empty(&reader.suffix_bundle_insert)
 }
 
-#[doc = "Original function: CKMC1DbReader::fill_bundle (KMC/kmc_tools/kmc1_db_reader.h:578)"]
+#[doc = "Original function: CKMC1DbReader::fill_bundle (KMC/kmc_tools/kmc1_db_reader.h:569)"]
 pub fn ckmc1_db_reader_cbf37d2f_fill_bundle(reader: &mut ckmc1_db_reader_cbf37d2f) -> bool {
     let cutoff_min = reader.desc.cutoff_min;
     let cutoff_max = reader.desc.cutoff_max;
@@ -4689,9 +5437,30 @@ pub fn ckmc1_db_reader_cbf37d2f_fill_bundle(reader: &mut ckmc1_db_reader_cbf37d2
     let prefix_len = reader.header.lut_prefix_len as usize;
     let mut decoded_prefix = String::with_capacity(prefix_len);
     let mut decoded_prefix_id = None;
+    let cancel = reader.cancel_building.clone();
+    let cancelled = || {
+        cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+    };
+    let final_prefix = 1u64
+        .checked_shl((prefix_len * 2) as u32)
+        .unwrap_or(0)
+        .wrapping_sub(1);
 
-    while !cbundle_data_full(&reader.bundle_data) && reader.total_kmers_left != 0 {
+    while !cbundle_data_full(&reader.bundle_data) && reader.total_kmers_left != 0 && !cancelled() {
         while reader.kmers_left_for_current_prefix == 0 {
+            if cancelled() {
+                return !cbundle_data_empty(&reader.bundle_data);
+            }
+            if reader.current_prefix == final_prefix {
+                let error = format!(
+                    "Error: invalid prefix offsets in {}\n",
+                    reader.prefix_file_name
+                );
+                ckmc1_db_reader_record_error(reader, error);
+                return !cbundle_data_empty(&reader.bundle_data);
+            }
             reader.current_prefix = reader.current_prefix.wrapping_add(1);
             let tmp = reader
                 .prefix_buff
@@ -4699,31 +5468,54 @@ pub fn ckmc1_db_reader_cbf37d2f_fill_bundle(reader: &mut ckmc1_db_reader_cbf37d2
                 .copied()
                 .unwrap_or(reader.header.total_kmers);
             reader.prefix_buff_pos = reader.prefix_buff_pos.wrapping_add(1);
-            if reader.prefix_buff_pos >= reader.prefix_buff_size
-                && ckmc1_db_reader_cbf37d2f_reload_pref_buff(reader).is_err()
-            {
-                reader.total_kmers_left = 0;
-                return !cbundle_data_empty(&reader.bundle_data);
+            if reader.prefix_buff_pos >= reader.prefix_buff_size {
+                if let Err(error) = ckmc1_db_reader_cbf37d2f_reload_pref_buff(reader) {
+                    ckmc1_db_reader_record_error(reader, error);
+                    reader.total_kmers_left = 0;
+                    return !cbundle_data_empty(&reader.bundle_data);
+                }
             }
             let next = reader
                 .prefix_buff
                 .get(reader.prefix_buff_pos as usize)
                 .copied()
                 .unwrap_or(reader.header.total_kmers);
-            reader.kmers_left_for_current_prefix = next.wrapping_sub(tmp);
+            let Some(remaining) = next.checked_sub(tmp) else {
+                let error = format!(
+                    "Error: invalid prefix offsets in {}\n",
+                    reader.prefix_file_name
+                );
+                ckmc1_db_reader_record_error(reader, error);
+                return !cbundle_data_empty(&reader.bundle_data);
+            };
+            reader.kmers_left_for_current_prefix = remaining;
         }
 
         if cbundle_data_empty(&reader.suffix_bundle_get) {
-            if cbundle_data_empty(&reader.suffix_bundle_insert)
-                && !ckmc1_db_reader_cbf37d2f_fill_suffix(reader)
-            {
-                break;
+            if cbundle_data_empty(&reader.suffix_bundle_insert) {
+                if let Some(input) = &reader.suffix_input.0 {
+                    cbundle_data_clear(&mut reader.suffix_bundle_get);
+                    let _ = input
+                        .recycle
+                        .try_send(std::mem::take(&mut reader.suffix_bundle_get));
+                    let Ok(part) = input.queue.recv() else { break };
+                    reader.suffix_bundle_get = part;
+                } else if ckmc1_db_reader_cbf37d2f_fill_suffix(reader) {
+                    std::mem::swap(
+                        &mut reader.suffix_bundle_get,
+                        &mut reader.suffix_bundle_insert,
+                    );
+                    cbundle_data_clear(&mut reader.suffix_bundle_insert);
+                } else {
+                    break;
+                }
+            } else {
+                std::mem::swap(
+                    &mut reader.suffix_bundle_get,
+                    &mut reader.suffix_bundle_insert,
+                );
+                cbundle_data_clear(&mut reader.suffix_bundle_insert);
             }
-            std::mem::swap(
-                &mut reader.suffix_bundle_get,
-                &mut reader.suffix_bundle_insert,
-            );
-            cbundle_data_clear(&mut reader.suffix_bundle_insert);
         }
         if cbundle_data_empty(&reader.suffix_bundle_get) {
             break;
@@ -4845,36 +5637,39 @@ pub struct ckmc1_suffix_file_writer<W: Write> {
     pub output: W,
 }
 
-#[doc = "Original function: CKMC1SuffixFileWriter::CKMC1SuffixFileWriter (KMC/kmc_tools/kmc1_db_writer.h:29)"]
+#[doc = "Original function: CKMC1SuffixFileWriter::CKMC1SuffixFileWriter (KMC/kmc_tools/kmc1_db_writer.h:28)"]
 pub fn ckmc1_suffix_file_writer_ckmc1_suffix_file_writer<W: Write>(
     output: W,
 ) -> ckmc1_suffix_file_writer<W> {
     ckmc1_suffix_file_writer { output }
 }
 
-#[doc = "Original function: CKMC1SuffixFileWriter::operator() (KMC/kmc_tools/kmc1_db_writer.h:35)"]
+/// Run the suffix sink against a standalone queue.
 pub fn ckmc1_suffix_file_writer_operator(
     writer: &mut ckmc1_suffix_file_writer<impl Write>,
     input_queue: &mut csuf_write_queue,
 ) -> Result<(), String> {
-    while let Some((buf, size)) = csuf_write_queue_pop(input_queue) {
-        write_kmc1_suffix_part(writer, &buf, size)?;
-    }
-    Ok(())
+    ckmc1_suffix_file_writer_run(writer, || csuf_write_queue_pop(input_queue), drop)
 }
 
-fn write_kmc1_suffix_part(
+#[doc = "Original function: CKMC1SuffixFileWriter::operator() (KMC/kmc_tools/kmc1_db_writer.h:33)"]
+fn ckmc1_suffix_file_writer_run(
     writer: &mut ckmc1_suffix_file_writer<impl Write>,
-    buf: &[u8],
-    size: u32,
+    mut next: impl FnMut() -> Option<(Vec<u8>, u32)>,
+    mut recycle: impl FnMut(Vec<u8>),
 ) -> Result<(), String> {
-    let data = buf
-        .get(..size as usize)
-        .ok_or("Error: invalid KMC1 suffix buffer size")?;
-    writer
-        .output
-        .write_all(data)
-        .map_err(|err| format!("Error while writing to kmc_suf file: {err}"))
+    while let Some((mut buffer, size)) = next() {
+        let data = buffer
+            .get(..size as usize)
+            .ok_or("Error: invalid KMC1 suffix buffer size")?;
+        writer
+            .output
+            .write_all(data)
+            .map_err(|err| format!("Error while writing to kmc_suf file: {err}"))?;
+        buffer.clear();
+        recycle(buffer);
+    }
+    Ok(())
 }
 
 #[derive(Debug)]
@@ -4893,11 +5688,13 @@ impl kmc1_suffix_write_worker {
             .name("kmc1-suffix-writer".to_owned())
             .spawn(move || {
                 let mut writer = ckmc1_suffix_file_writer_ckmc1_suffix_file_writer(output);
-                while let Ok((mut buf, size)) = receiver.recv() {
-                    write_kmc1_suffix_part(&mut writer, &buf, size)?;
-                    buf.clear();
-                    let _ = recycle.try_send(buf);
-                }
+                ckmc1_suffix_file_writer_run(
+                    &mut writer,
+                    || receiver.recv().ok(),
+                    |buffer| {
+                        let _ = recycle.try_send(buffer);
+                    },
+                )?;
                 Ok(writer.output)
             })
             .map_err(|err| format!("Error starting KMC1 suffix writer: {err}"))?;
@@ -4926,6 +5723,79 @@ impl Drop for kmc1_suffix_write_worker {
     }
 }
 
+#[derive(Debug)]
+struct kmc1_write_preparer {
+    pending: Option<std::sync::mpsc::SyncSender<cbundle_data>>,
+    recycled: std::sync::mpsc::Receiver<cbundle_data>,
+    thread: Option<std::thread::JoinHandle<Result<ckmc1_db_writer, String>>>,
+}
+
+impl kmc1_write_preparer {
+    fn new(mut writer: ckmc1_db_writer) -> Result<Self, String> {
+        let (pending, bundles) = std::sync::mpsc::sync_channel::<cbundle_data>(4);
+        let (recycle, recycled) = std::sync::mpsc::sync_channel(4);
+        let thread = std::thread::Builder::new()
+            .name("kmc1-output-preparer".to_owned())
+            .spawn(move || {
+                while let Ok(mut data) = bundles.recv() {
+                    for item in &data.kmers_with_counters[data.get_pos..data.insert_pos] {
+                        ckmc1_db_writer_add_kmer(&mut writer, &item.kmer, item.counter)?;
+                    }
+                    cbundle_data_clear(&mut data);
+                    let _ = recycle.try_send(data);
+                }
+                Ok(writer)
+            })
+            .map_err(|error| format!("Error starting KMC1 output preparer: {error}"))?;
+        Ok(Self {
+            pending: Some(pending),
+            recycled,
+            thread: Some(thread),
+        })
+    }
+
+    fn send(&mut self, data: &mut cbundle_data) -> Result<(), String> {
+        if cbundle_data_empty(data) {
+            cbundle_data_clear(data);
+            return Ok(());
+        }
+        let mut next = self
+            .recycled
+            .try_recv()
+            .unwrap_or_else(|_| cbundle_data_cbundle_data(data.size as u32));
+        next.size = data.size;
+        if self
+            .pending
+            .as_ref()
+            .ok_or("KMC1 output preparer is closed")?
+            .send(std::mem::replace(data, next))
+            .is_err()
+        {
+            self.join()?;
+            return Err("Error while queuing a KMC1 output bundle".to_owned());
+        }
+        Ok(())
+    }
+
+    fn join(&mut self) -> Result<ckmc1_db_writer, String> {
+        self.pending.take();
+        self.thread
+            .take()
+            .ok_or("KMC1 output preparer is closed")?
+            .join()
+            .map_err(|_| "KMC1 output preparer failed".to_owned())?
+    }
+}
+
+impl Drop for kmc1_write_preparer {
+    fn drop(&mut self) {
+        if self.thread.is_some() {
+            // The returned writer still owns unpublished temporary files.
+            let _ = self.join();
+        }
+    }
+}
+
 #[doc = "Original class: CKMC1DbWriter (KMC/kmc_tools/kmc1_db_writer.h:55)"]
 #[derive(Debug, Default)]
 pub struct ckmc1_db_writer {
@@ -4946,9 +5816,10 @@ pub struct ckmc1_db_writer {
     pub started: bool,
     prefix_out: Option<kmc1_output_file>,
     suffix_writer: Option<kmc1_suffix_write_worker>,
+    preparer: Option<kmc1_write_preparer>,
 }
 
-#[doc = "Original function: CKMC1DbWriter::CKMC1DbWriter (KMC/kmc_tools/kmc1_db_writer.h:91)"]
+#[doc = "Original function: CKMC1DbWriter::CKMC1DbWriter (KMC/kmc_tools/kmc1_db_writer.h:113)"]
 pub fn ckmc1_db_writer_ckmc1_db_writer(
     output_desc: &coutput_desc,
     header: &ckmer_file_header,
@@ -4978,7 +5849,7 @@ pub fn ckmc1_db_writer_ckmc1_db_writer(
     writer
 }
 
-#[doc = "Original function: CKMC1DbWriter::Process (KMC/kmc_tools/kmc1_db_writer.h:145)"]
+#[doc = "Original function: CKMC1DbWriter::Process (KMC/kmc_tools/kmc1_db_writer.h:178)"]
 pub fn ckmc1_db_writer_process(
     writer: &mut ckmc1_db_writer,
     bundle: &mut cbundle_27145af4,
@@ -4986,17 +5857,35 @@ pub fn ckmc1_db_writer_process(
 ) -> Result<bool, String> {
     ckmc1_db_writer_multi_optput_init(writer)?;
     while !cbundle_finished(bundle, progress) {
-        let kmer = cbundle_top_kmer(bundle).unwrap_or_default();
-        let counter = cbundle_top_counter(bundle).unwrap_or_default();
-        ckmc1_db_writer_add_kmer(writer, kmer, counter)?;
-        cbundle_pop(bundle);
+        ckmc1_db_writer_multi_optput_add_result_part_bundle(writer, bundle)?;
+    }
+    if let Some(error) = cbundle_read_error(bundle) {
+        return Err(error);
     }
     ckmc1_db_writer_multi_optput_finish(writer)?;
     Ok(true)
 }
 
-#[doc = "Original function: CKMC1DbWriter::MultiOptputInit (KMC/kmc_tools/kmc1_db_writer.h:190)"]
+#[doc = "Original function: CKMC1DbWriter::MultiOptputInit (KMC/kmc_tools/kmc1_db_writer.h:229)"]
 pub fn ckmc1_db_writer_multi_optput_init(writer: &mut ckmc1_db_writer) -> Result<(), String> {
+    if writer.started {
+        return Ok(());
+    }
+    ckmc1_db_writer_open_outputs(writer)?;
+    let active = std::mem::take(writer);
+    writer.header = active.header.clone();
+    writer.output_desc = active.output_desc.clone();
+    writer.lut_prefix_len = active.lut_prefix_len;
+    writer.counter_size = active.counter_size;
+    writer.suffix_rec_bytes = active.suffix_rec_bytes;
+    writer.pre_buff_size = active.pre_buff_size;
+    writer.suf_buff_size = active.suf_buff_size;
+    writer.preparer = Some(kmc1_write_preparer::new(active)?);
+    writer.started = true;
+    Ok(())
+}
+
+fn ckmc1_db_writer_open_outputs(writer: &mut ckmc1_db_writer) -> Result<(), String> {
     let output_prefix = &writer.output_desc.file_src;
     let prefix_file = format!("{output_prefix}.kmc_pre");
     let suffix_file = format!("{output_prefix}.kmc_suf");
@@ -5023,11 +5912,14 @@ pub fn ckmc1_db_writer_multi_optput_init(writer: &mut ckmc1_db_writer) -> Result
     Ok(())
 }
 
-#[doc = "Original function: CKMC1DbWriter::MultiOptputAddResultPart (KMC/kmc_tools/kmc1_db_writer.h:212)"]
+#[doc = "Original function: CKMC1DbWriter::MultiOptputAddResultPart (KMC/kmc_tools/kmc1_db_writer.h:251)"]
 pub fn ckmc1_db_writer_multi_optput_add_result_part_output_bundle(
     writer: &mut ckmc1_db_writer,
     bundle: &mut coutput_bundle,
 ) -> Result<(), String> {
+    if let Some(preparer) = &mut writer.preparer {
+        return preparer.send(&mut bundle.bundle.data);
+    }
     while !cbundle_data_empty(&bundle.bundle.data) {
         let kmer = cbundle_data_top_kmer(&bundle.bundle.data).unwrap_or_default();
         let counter = cbundle_data_top_counter(&bundle.bundle.data).unwrap_or_default();
@@ -5038,11 +5930,14 @@ pub fn ckmc1_db_writer_multi_optput_add_result_part_output_bundle(
     Ok(())
 }
 
-#[doc = "Original function: CKMC1DbWriter::MultiOptputAddResultPart (KMC/kmc_tools/kmc1_db_writer.h:217)"]
+#[doc = "Original function: CKMC1DbWriter::MultiOptputAddResultPart (KMC/kmc_tools/kmc1_db_writer.h:256)"]
 pub fn ckmc1_db_writer_multi_optput_add_result_part_bundle(
     writer: &mut ckmc1_db_writer,
     bundle: &mut cbundle_27145af4,
 ) -> Result<(), String> {
+    if let Some(preparer) = &mut writer.preparer {
+        return preparer.send(&mut bundle.data);
+    }
     while !cbundle_empty(bundle) {
         let kmer = cbundle_top_kmer(bundle).unwrap_or_default();
         let counter = cbundle_top_counter(bundle).unwrap_or_default();
@@ -5053,12 +5948,12 @@ pub fn ckmc1_db_writer_multi_optput_add_result_part_bundle(
     Ok(())
 }
 
-#[doc = "Original function: CKMC1DbWriter::MultiOptputFinish (KMC/kmc_tools/kmc1_db_writer.h:222)"]
+#[doc = "Original function: CKMC1DbWriter::MultiOptputFinish (KMC/kmc_tools/kmc1_db_writer.h:261)"]
 pub fn ckmc1_db_writer_multi_optput_finish(writer: &mut ckmc1_db_writer) -> Result<(), String> {
     ckmc1_db_writer_finish_writing(writer)
 }
 
-#[doc = "Original function: CKMC1DbWriter::write_header_part (KMC/kmc_tools/kmc1_db_writer.h:266)"]
+#[doc = "Original function: CKMC1DbWriter::write_header_part (KMC/kmc_tools/kmc1_db_writer.h:282)"]
 pub fn ckmc1_db_writer_write_header_part<T: Into<u64> + Copy>(data: T, out: &mut Vec<u8>) {
     let value = data.into();
     for i in 0..std::mem::size_of::<T>() {
@@ -5066,7 +5961,7 @@ pub fn ckmc1_db_writer_write_header_part<T: Into<u64> + Copy>(data: T, out: &mut
     }
 }
 
-#[doc = "Original function: CKMC1DbWriter::start_writing (KMC/kmc_tools/kmc1_db_writer.h:279)"]
+#[doc = "Original function: CKMC1DbWriter::start_writing (KMC/kmc_tools/kmc1_db_writer.h:296)"]
 pub fn ckmc1_db_writer_start_writing(
     prefix_out: &mut impl Write,
     suffix_out: &mut impl Write,
@@ -5079,10 +5974,13 @@ pub fn ckmc1_db_writer_start_writing(
         .map_err(|err| format!("Error while writing starting KMCS marker: {err}"))
 }
 
-#[doc = "Original function: CKMC1DbWriter::finish_writing (KMC/kmc_tools/kmc1_db_writer.h:298)"]
+#[doc = "Original function: CKMC1DbWriter::finish_writing (KMC/kmc_tools/kmc1_db_writer.h:311)"]
 pub fn ckmc1_db_writer_finish_writing(writer: &mut ckmc1_db_writer) -> Result<(), String> {
     if !writer.started {
-        ckmc1_db_writer_multi_optput_init(writer)?;
+        ckmc1_db_writer_open_outputs(writer)?;
+    }
+    if let Some(mut preparer) = writer.preparer.take() {
+        *writer = preparer.join()?;
     }
     let kmer_len = writer.header.kmer_len;
     let lut_prefix_len = writer.lut_prefix_len.min(kmer_len);
@@ -5145,12 +6043,17 @@ pub fn ckmc1_db_writer_finish_writing(writer: &mut ckmc1_db_writer) -> Result<()
     Ok(())
 }
 
-#[doc = "Original function: CKMC1DbWriter::add_kmer (KMC/kmc_tools/kmc1_db_writer.h:343)"]
+#[doc = "Original function: CKMC1DbWriter::add_kmer (KMC/kmc_tools/kmc1_db_writer.h:375)"]
 pub fn ckmc1_db_writer_add_kmer(
     writer: &mut ckmc1_db_writer,
     kmer: &str,
     mut counter: u32,
 ) -> Result<(), String> {
+    if let Some(preparer) = &mut writer.preparer {
+        let mut part = cbundle_data_cbundle_data(1);
+        cbundle_data_insert(&mut part, kmer.to_owned(), counter);
+        return preparer.send(&mut part);
+    }
     if writer.output_desc.counter_value != 0 {
         counter = writer.output_desc.counter_value as u32;
     } else {
@@ -5212,7 +6115,7 @@ pub fn ckmc1_db_writer_add_kmer(
     Ok(())
 }
 
-#[doc = "Original function: CKMC1DbWriter::store_pre_buf (KMC/kmc_tools/kmc1_db_writer.h:373)"]
+#[doc = "Original function: CKMC1DbWriter::store_pre_buf (KMC/kmc_tools/kmc1_db_writer.h:407)"]
 pub fn ckmc1_db_writer_store_pre_buf(
     pre_buff: &mut Vec<u64>,
     pre_pos: &mut u32,
@@ -5228,7 +6131,7 @@ pub fn ckmc1_db_writer_store_pre_buf(
     Ok(())
 }
 
-#[doc = "Original function: CKMC1DbWriter::send_suf_buf_to_queue (KMC/kmc_tools/kmc1_db_writer.h:385)"]
+#[doc = "Original function: CKMC1DbWriter::send_suf_buf_to_queue (KMC/kmc_tools/kmc1_db_writer.h:418)"]
 pub fn ckmc1_db_writer_send_suf_buf_to_queue(writer: &mut ckmc1_db_writer) -> Result<(), String> {
     if writer.suf_pos == 0 {
         return Ok(());
@@ -5259,7 +6162,7 @@ pub fn ckmc1_db_writer_send_suf_buf_to_queue(writer: &mut ckmc1_db_writer) -> Re
     Ok(())
 }
 
-#[doc = "Original function: CKMC1DbWriter::calc_lut_prefix_len (KMC/kmc_tools/kmc1_db_writer.h:392)"]
+#[doc = "Original function: CKMC1DbWriter::calc_lut_prefix_len (KMC/kmc_tools/kmc1_db_writer.h:425)"]
 pub fn ckmc1_db_writer_calc_lut_prefix_len(headers: &[ckmer_file_header]) -> u32 {
     let mut best_lut_prefix_len_inputs = Vec::with_capacity(headers.len());
     for header in headers {
@@ -5282,7 +6185,6 @@ pub fn ckmc1_db_writer_calc_lut_prefix_len(headers: &[ckmer_file_header]) -> u32
     }
     best_lut_prefix_len_inputs.into_iter().max().unwrap_or(0)
 }
-
 #[doc = "Original class: CKMC2DbReaderSorted (KMC/kmc_tools/kmc2_db_reader.h:29)"]
 #[derive(Clone, Debug, Default)]
 pub struct ckmc2_db_reader_sorted {}
@@ -5437,9 +6339,9 @@ pub fn cbin_buf_provider_force_to_finish(provider: &mut cbin_buf_provider) {
 #[derive(Clone, Debug, Default)]
 pub struct csuf_bin_reader {
     pub file: Option<Arc<Mutex<File>>>,
+    worker: Option<Arc<sorted_block_reader>>,
 }
 
-// The caller services buffer-provider requests synchronously in the Rust port.
 #[derive(Clone, Debug, Default)]
 pub struct cbin_data_source {
     pub buf_provider: cbin_buf_provider,
@@ -5450,6 +6352,7 @@ pub struct cbin_data_source {
 pub fn csuf_bin_reader_csuf_bin_reader(file: File) -> csuf_bin_reader {
     csuf_bin_reader {
         file: Some(Arc::new(Mutex::new(file))),
+        worker: None,
     }
 }
 
@@ -5464,17 +6367,16 @@ pub fn csuf_bin_reader_operator(
     let Some(file) = &reader.file else {
         return false;
     };
-    let Ok(mut file) = file.lock() else {
-        return false;
-    };
     while let Some((bin_id, file_pos, size)) = cbin_buf_provider_get_next_to_read(provider) {
         let Some(internal) = provider.internal_bufs.get_mut(bin_id as usize) else {
             return false;
         };
-        internal.buf.resize(size as usize, 0);
-        if file.seek(SeekFrom::Start(file_pos)).is_err()
-            || file.read_exact(&mut internal.buf).is_err()
-        {
+        let ok = if let Some(worker) = &reader.worker {
+            worker.read(file_pos, size, &mut internal.buf)
+        } else {
+            sorted_read_block(file, file_pos, size, &mut internal.buf)
+        };
+        if !ok {
             return false;
         }
         internal.size = size;
@@ -5743,7 +6645,7 @@ pub fn cmerger_parent_2a3a2c06_operator(parent: &mut cmerger_parent_2a3a2c06) {
 pub fn cmerger_parent_2a3a2c06_process2_inputs(parent: &mut cmerger_parent_2a3a2c06) {
     cmerger_parent_process(parent, |inputs| {
         match (merger_input_top(&inputs[0]), merger_input_top(&inputs[1])) {
-            (Some(lhs), Some(rhs)) => Some(usize::from(lhs > rhs)),
+            (Some(lhs), Some(rhs)) => Some(usize::from(lhs >= rhs)),
             (Some(_), None) => Some(0),
             (None, Some(_)) => Some(1),
             (None, None) => None,
@@ -5786,19 +6688,24 @@ fn cmerger_parent_process(
         if !merger_refill_inputs(parent) {
             return;
         }
-        let Some(next) = first_input(&parent.input_bundles) else {
-            if !cbundle_data_empty(&parent.output_bundle) {
-                ccircular_queue_push(&mut parent.output_queue, &mut parent.output_bundle);
+        while !cbundle_data_full(&parent.output_bundle) {
+            let Some(next) = first_input(&parent.input_bundles) else {
+                if !cbundle_data_empty(&parent.output_bundle) {
+                    ccircular_queue_push(&mut parent.output_queue, &mut parent.output_bundle);
+                }
+                ccircular_queue_mark_completed(&mut parent.output_queue);
+                return;
+            };
+            let input = &mut parent.input_bundles[next];
+            std::mem::swap(
+                &mut input.kmers_with_counters[input.get_pos],
+                cbundle_data_insert_slot(&mut parent.output_bundle),
+            );
+            cbundle_data_pop(input);
+            if cbundle_data_empty(input) {
+                break;
             }
-            ccircular_queue_mark_completed(&mut parent.output_queue);
-            return;
-        };
-        let input = &mut parent.input_bundles[next];
-        std::mem::swap(
-            &mut input.kmers_with_counters[input.get_pos],
-            cbundle_data_insert_slot(&mut parent.output_bundle),
-        );
-        cbundle_data_pop(input);
+        }
     }
 }
 
@@ -5882,7 +6789,7 @@ pub fn cmerger_parent_2a3a2c06_process_with_subthreads(parent: &mut cmerger_pare
             total += size;
             parts.push((runs, size));
         }
-        if parts.is_empty() {
+        if total < BUNDLE_CAPACITY as usize {
             cmerger_parent_2a3a2c06_process_more_inputs(parent);
             return;
         }
@@ -5890,14 +6797,44 @@ pub fn cmerger_parent_2a3a2c06_process_with_subthreads(parent: &mut cmerger_pare
         if out.kmers_with_counters.len() < total {
             out.kmers_with_counters.resize_with(total, ckmer_with_counter::default);
         }
+        let mut unassigned: Vec<_> = parent
+            .input_bundles
+            .iter_mut()
+            .map(|input| &mut input.kmers_with_counters[input.get_pos..input.insert_pos])
+            .collect();
+        let mut output = &mut out.kmers_with_counters[..total];
+        let mut workers = Vec::with_capacity(parts.len());
+        for (runs, size) in parts {
+            let (part, remaining) = output.split_at_mut(size);
+            output = remaining;
+            let mut slices = Vec::with_capacity(runs.len());
+            for (id, range) in runs {
+                if !range.is_empty() {
+                    let (run, rest) = std::mem::take(&mut unassigned[id]).split_at_mut(range.len());
+                    unassigned[id] = rest;
+                    slices.push(run);
+                }
+            }
+            // Keep the borrowed slices available for a synchronous fallback
+            // if the operating system cannot start a thread.
+            workers.push(Mutex::new(Some((slices, part))));
+        }
         std::thread::scope(|scope| {
-            let mut output = &mut out.kmers_with_counters[..total];
-            for (runs, size) in parts {
-                let (part, remaining) = output.split_at_mut(size);
-                output = remaining;
-                scope.spawn(move || cmerger_parent_subthread_merge(inputs, runs, part));
+            for task in &workers {
+                let run = || {
+                    let (inputs, output) = task.lock().unwrap().take().unwrap();
+                    cmerger_parent_subthread_merge(inputs, output);
+                };
+                if std::thread::Builder::new()
+                    .spawn_scoped(scope, run)
+                    .is_err()
+                {
+                    run();
+                }
             }
         });
+        drop(workers);
+        drop(unassigned);
         for (input, pos) in parent.input_bundles.iter_mut().zip(positions) {
             input.get_pos = pos;
         }
@@ -5907,26 +6844,49 @@ pub fn cmerger_parent_2a3a2c06_process_with_subthreads(parent: &mut cmerger_pare
 
 #[doc = "Original function: CMergerParentSubthread::operator() (KMC/kmc_tools/kmc2_db_reader.h:842)"]
 fn cmerger_parent_subthread_merge(
-    inputs: &[cbundle_data],
-    runs: Vec<(usize, std::ops::Range<usize>)>,
+    mut inputs: Vec<&mut [ckmer_with_counter]>,
     output: &mut [ckmer_with_counter],
 ) {
-    let mut heap = BinaryHeap::with_capacity(runs.len());
-    for (id, range) in runs {
-        if !range.is_empty() {
-            let first = &inputs[id].kmers_with_counters[range.start].kmer;
-            heap.push(Reverse((first, id, range.start, range.end)));
+    let less = |inputs: &[&mut [ckmer_with_counter]], left: usize, right: usize| {
+        (&inputs[left][0].kmer, left) < (&inputs[right][0].kmer, right)
+    };
+    let mut heap = Vec::with_capacity(inputs.len());
+    for id in 0..inputs.len() {
+        let mut child = heap.len();
+        heap.push(id);
+        while child > 0 {
+            let parent = (child - 1) / 2;
+            if !less(&inputs, id, heap[parent]) {
+                break;
+            }
+            heap.swap(child, parent);
+            child = parent;
         }
     }
+
     for out in output {
-        let mut top = heap.peek_mut().unwrap();
-        let Reverse((_, id, pos, end)) = *top;
-        out.clone_from(&inputs[id].kmers_with_counters[pos]);
-        if pos + 1 == end {
-            std::collections::binary_heap::PeekMut::pop(top);
-        } else {
-            let next = &inputs[id].kmers_with_counters[pos + 1].kmer;
-            *top = Reverse((next, id, pos + 1, end));
+        let id = heap[0];
+        let (entry, rest) = std::mem::take(&mut inputs[id]).split_first_mut().unwrap();
+        std::mem::swap(out, entry);
+        inputs[id] = rest;
+        if inputs[id].is_empty() {
+            heap.swap_remove(0);
+        }
+
+        let mut parent = 0;
+        while 2 * parent + 1 < heap.len() {
+            let left = 2 * parent + 1;
+            let right = left + 1;
+            let lower = if right < heap.len() && less(&inputs, heap[right], heap[left]) {
+                right
+            } else {
+                left
+            };
+            if !less(&inputs, heap[lower], heap[parent]) {
+                break;
+            }
+            heap.swap(lower, parent);
+            parent = lower;
         }
     }
 }
@@ -6018,6 +6978,7 @@ pub struct ckmc2_db_reader_sorted_e1db15ba {
     pub child: cmerger_child,
     pub source: cbin_data_source,
     pub finished: bool,
+    merge: Option<sorted_merge<(cmerger_child, cbin_data_source)>>,
 }
 
 #[doc = "Original function: CKMC2DbReaderSorted::CKMC2DbReaderSorted (KMC/kmc_tools/kmc2_db_reader.h:1410)"]
@@ -6067,27 +7028,32 @@ pub fn ckmc2_db_reader_sorted_e1db15ba_ckmc2_db_reader_sorted(
     if record_size == 0 || record_size > KMC2_BIN_BUFFER_BYTES {
         return Err("Error: invalid KMC2 record size".to_string());
     }
+    if header.total_kmers.checked_mul(u64::from(record_size)) != Some(suffix_payload_end - 4) {
+        return Err("Error: inconsistent KMC2 suffix length".to_string());
+    }
     let cutoff_range = desc.cutoff_max.wrapping_sub(u64::from(desc.cutoff_min));
     let mut bins = Vec::with_capacity(header.no_of_bins as usize);
     let mut lut = Vec::with_capacity(lut_size + 1);
     let mut lut_bytes = [0; 8];
     prefix.read_exact(&mut lut_bytes).map_err(|_| lut_error)?;
+    let invalid_lut = "Error: inconsistent offsets in KMC2 prefix table";
+    if u64::from_le_bytes(lut_bytes) != 0 {
+        return Err(invalid_lut.to_string());
+    }
     for bin_id in 0..header.no_of_bins {
         lut.clear();
-        lut.push(u64::from_le_bytes(lut_bytes));
+        let mut previous = u64::from_le_bytes(lut_bytes);
+        lut.push(previous);
         for _ in 0..lut_size {
             prefix.read_exact(&mut lut_bytes).map_err(|_| lut_error)?;
-            lut.push(u64::from_le_bytes(lut_bytes));
+            let offset = u64::from_le_bytes(lut_bytes);
+            if offset < previous || offset > header.total_kmers {
+                return Err(invalid_lut.to_string());
+            }
+            lut.push(offset);
+            previous = offset;
         }
         let mut bin = cbin_a5ba23e0_cbin(bin_id, &lut, record_size);
-        if bin.kmer_number_start > bin.kmer_number_end {
-            return Err(lut_error.to_string());
-        }
-        bin.kmer_number_end
-            .checked_mul(u64::from(record_size))
-            .and_then(|bytes| bytes.checked_add(4))
-            .filter(|&end| end <= suffix_payload_end)
-            .ok_or("Error while reading suffix file")?;
         bin.lut_prefix_len = header.lut_prefix_len;
         bin.suffix_bytes = suffix_bytes;
         bin.counter_size = header.counter_size;
@@ -6095,10 +7061,51 @@ pub fn ckmc2_db_reader_sorted_e1db15ba_ckmc2_db_reader_sorted(
         bin.cutoff_range = cutoff_range;
         bins.push(bin);
     }
+    if u64::from_le_bytes(lut_bytes) != header.total_kmers {
+        return Err(invalid_lut.to_string());
+    }
     let mut source = cbin_data_source {
         buf_provider: cbin_buf_provider::default(),
         suf_reader: csuf_bin_reader_csuf_bin_reader(suffix),
     };
+    source.suf_reader.worker = Some(Arc::new(sorted_block_reader::new(Arc::clone(
+        source.suf_reader.file.as_ref().unwrap(),
+    ))?));
+    let (children, parent_threads) = sorted_reader_threads(desc.threads);
+    let groups = children.min(bins.len());
+    if groups > 1 {
+        let mut children = Vec::with_capacity(groups);
+        for mut group in sorted_reader_groups(bins, groups) {
+            for (id, value) in group.iter_mut().enumerate() {
+                value.bin_id = id as u32;
+            }
+            let mut child_source = cbin_data_source {
+                suf_reader: source.suf_reader.clone(),
+                ..Default::default()
+            };
+            cbin_buf_provider_init(&mut child_source.buf_provider, &mut group);
+            if !csuf_bin_reader_operator(
+                &mut child_source.suf_reader,
+                &mut child_source.buf_provider,
+            ) {
+                return Err("Error while reading suffix file".to_string());
+            }
+            children.push((
+                cmerger_child_cmerger_child(group, ccircular_queue::default()),
+                child_source,
+            ));
+        }
+        let merge = sorted_merge::new(children, parent_threads, |(child, source), queue| {
+            std::mem::swap(&mut child.output_queue, queue);
+            cmerger_child_operator(child, Some(source));
+            std::mem::swap(&mut child.output_queue, queue);
+        })?;
+        return Ok(ckmc2_db_reader_sorted_e1db15ba {
+            source,
+            merge: Some(merge),
+            ..Default::default()
+        });
+    }
     cbin_buf_provider_init(&mut source.buf_provider, &mut bins);
     if !csuf_bin_reader_operator(&mut source.suf_reader, &mut source.buf_provider) {
         return Err("Error while reading suffix file".to_string());
@@ -6110,6 +7117,7 @@ pub fn ckmc2_db_reader_sorted_e1db15ba_ckmc2_db_reader_sorted(
         child,
         source,
         finished: false,
+        merge: None,
     })
 }
 
@@ -6123,6 +7131,14 @@ pub fn ckmc2_db_reader_sorted_e1db15ba_next_bundle(
     if reader.finished {
         *finished = true;
         bundle.finished = true;
+        return;
+    }
+    if let Some(merge) = &mut reader.merge {
+        if !merge.next_bundle(&mut bundle.data) {
+            reader.finished = true;
+            *finished = true;
+            bundle.finished = true;
+        }
         return;
     }
     if !reader.child.output_queue.is_completed {
@@ -6140,6 +7156,7 @@ pub fn ckmc2_db_reader_sorted_e1db15ba_next_bundle(
 
 #[doc = "Original function: CKMC2DbReaderSorted::IgnoreRest (KMC/kmc_tools/kmc2_db_reader.h:1573)"]
 pub fn ckmc2_db_reader_sorted_e1db15ba_ignore_rest(reader: &mut ckmc2_db_reader_sorted_e1db15ba) {
+    reader.merge.take();
     ccircular_queue_force_finish(&mut reader.child.output_queue);
     cbin_buf_provider_force_to_finish(&mut reader.source.buf_provider);
     reader.finished = true;
@@ -6175,6 +7192,7 @@ pub struct ckcm2_db_reader_seq_counter_base {
     pub suffix_buff: Vec<u8>,
     pub suffix_file: Option<Arc<Mutex<File>>>,
     pub suffix_file_name: String,
+    error: Option<String>,
 }
 
 #[doc = "Original function: CKCM2DbReaderSeqCounter_Base::CKCM2DbReaderSeqCounter_Base (KMC/kmc_tools/kmc2_db_reader.h:1619)"]
@@ -6222,7 +7240,11 @@ pub fn ckcm2_db_reader_seq_counter_base_open_files(
     if payload_end < 4 || file.read_exact(&mut marker).is_err() || marker != *b"KMCS" {
         return Err(format!("Error: wrong end marker in file: {path}\n"));
     }
-    if base.suffix_left_to_read > payload_end - 4 {
+    let expected_bytes = base
+        .header
+        .total_kmers
+        .checked_mul(u64::from(base.record_size));
+    if base.record_size == 0 || expected_bytes != Some(payload_end - 4) {
         return Err(format!("Error: some error while reading {path}\n"));
     }
     base.suffix_file = Some(Arc::new(Mutex::new(file)));
@@ -6280,6 +7302,7 @@ pub struct ckmc2_db_reader_sequential {
     pub prefix_mask: u64,
     pub prefix_buff: Vec<u64>,
     pub prefix_file: Option<Arc<Mutex<BufReader<File>>>>,
+    last_prefix_offset: u64,
 }
 
 #[doc = "Original function: CKMC2DbReaderSequential::CKMC2DbReaderSequential (KMC/kmc_tools/kmc2_db_reader.h:1717)"]
@@ -6292,6 +7315,15 @@ pub fn ckmc2_db_reader_sequential_ckmc2_db_reader_sequential(
     let prefix_file_name = format!("{}.kmc_pre", desc.file_src);
     let prefix_file = File::open(&prefix_file_name)
         .map_err(|_| format!("Error: cannot open file: {prefix_file_name}\n"))?;
+    let mut prefix_file = BufReader::new(prefix_file);
+    let mut first_offset = [0; 8];
+    prefix_file
+        .seek(SeekFrom::Start(4))
+        .and_then(|_| prefix_file.read_exact(&mut first_offset))
+        .map_err(|_| format!("Error while reading {prefix_file_name}"))?;
+    if u64::from_le_bytes(first_offset) != 0 {
+        return Err("Error: inconsistent offsets in KMC2 prefix table".to_string());
+    }
     let mut reader = ckmc2_db_reader_sequential {
         base,
         pos: 0,
@@ -6310,7 +7342,8 @@ pub fn ckmc2_db_reader_sequential_ckmc2_db_reader_sequential(
             .wrapping_shl(header.lut_prefix_len.wrapping_mul(2))
             .wrapping_sub(1),
         prefix_buff: Vec::new(),
-        prefix_file: Some(Arc::new(Mutex::new(BufReader::new(prefix_file)))),
+        prefix_file: Some(Arc::new(Mutex::new(prefix_file))),
+        last_prefix_offset: 0,
     };
     reader.base.prefix_buff_size = KMC2_DB_READER_PREFIX_BUFF_BYTES / 8;
     reader.base.suffix_left_to_read = header
@@ -6348,10 +7381,11 @@ pub fn ckmc2_db_reader_sequential_next_kmer_sequential(
         {
             reader.current_prefix_index = reader.current_prefix_index.wrapping_add(1);
             reader.base.prefix_buff_pos = reader.base.prefix_buff_pos.wrapping_add(1);
-            if reader.base.prefix_buff_pos >= reader.base.prefix_buff_size
-                && ckmc2_db_reader_sequential_reload_pref_buff(reader).is_err()
-            {
-                return false;
+            if reader.base.prefix_buff_pos >= reader.base.prefix_buff_size {
+                if let Err(error) = ckmc2_db_reader_sequential_reload_pref_buff(reader) {
+                    reader.base.error = Some(error);
+                    return false;
+                }
             }
         }
         let record_pos = reader.base.suffix_buff_pos as usize;
@@ -6400,10 +7434,11 @@ pub fn ckmc2_db_reader_sequential_next_kmer_sequential(
             .base
             .suffix_buff_pos
             .wrapping_add(u64::from(reader.base.record_size));
-        if reader.base.suffix_buff_pos >= reader.base.suffix_buff_size
-            && ckcm2_db_reader_seq_counter_base_reload_suf_buff(&mut reader.base).is_err()
-        {
-            return false;
+        if reader.base.suffix_buff_pos >= reader.base.suffix_buff_size {
+            if let Err(error) = ckcm2_db_reader_seq_counter_base_reload_suf_buff(&mut reader.base) {
+                reader.base.error = Some(error);
+                return false;
+            }
         }
         if reader.base.header.counter_size == 0
             || (decoded_counter >= reader.base.desc.cutoff_min
@@ -6468,8 +7503,17 @@ pub fn ckmc2_db_reader_sequential_reload_pref_buff(
         for value in &mut reader.prefix_buff[..to_read as usize] {
             file.read_exact(&mut bytes).map_err(|_| error())?;
             *value = u64::from_le_bytes(bytes);
+            if *value < reader.last_prefix_offset || *value > reader.base.header.total_kmers {
+                return Err("Error: inconsistent offsets in KMC2 prefix table".to_string());
+            }
+            reader.last_prefix_offset = *value;
         }
         reader.base.prefix_left_to_read -= to_read;
+        if reader.base.prefix_left_to_read == 0
+            && reader.last_prefix_offset != reader.base.header.total_kmers
+        {
+            return Err("Error: inconsistent offsets in KMC2 prefix table".to_string());
+        }
     }
     if to_read < reader.base.prefix_buff_size {
         reader.prefix_buff[to_read as usize] = reader.base.header.total_kmers;
@@ -6523,10 +7567,11 @@ pub fn ckmc2_db_reader_counters_only_next_counter(
             .base
             .suffix_buff_pos
             .wrapping_add(u64::from(reader.base.record_size));
-        if reader.base.suffix_buff_pos >= reader.base.suffix_buff_size
-            && ckcm2_db_reader_seq_counter_base_reload_suf_buff(&mut reader.base).is_err()
-        {
-            return false;
+        if reader.base.suffix_buff_pos >= reader.base.suffix_buff_size {
+            if let Err(error) = ckcm2_db_reader_seq_counter_base_reload_suf_buff(&mut reader.base) {
+                reader.base.error = Some(error);
+                return false;
+            }
         }
         if reader.base.header.counter_size == 0
             || (decoded_counter >= reader.base.desc.cutoff_min
@@ -6566,8 +7611,8 @@ pub fn ckmc2_db_reader_ckmc2_db_reader(
     percent_progress: &mut cpercent_progress,
     open_mode: KmerDBOpenMode,
 ) -> Result<ckmc2_db_reader, String> {
-    let progress_id =
-        cpercent_progress_register_item(percent_progress, "in1".to_string(), header.total_kmers);
+    let (progress_id, _) =
+        cpercent_progress_register_item_06a9e63d(percent_progress, header.total_kmers);
     let mut reader = ckmc2_db_reader {
         progress_id,
         open_mode,
@@ -7299,6 +8344,18 @@ pub fn csimple_operation_process_impl(
     writers: &mut [cdb_writer_0a2b36d3],
     progress: &mut cpercent_progress,
 ) -> Result<(), String> {
+    csimple_operation_process_with_notifiers::<true, true, true>(operation, writers, progress)
+}
+
+fn csimple_operation_process_with_notifiers<
+    const EQ: bool,
+    const FIRST: bool,
+    const SECOND: bool,
+>(
+    operation: &mut csimple_operation_e3c67154,
+    writers: &mut [cdb_writer_0a2b36d3],
+    progress: &mut cpercent_progress,
+) -> Result<(), String> {
     use std::cmp::Ordering::*;
     while !cbundle_finished(&mut operation.input1, progress)
         && !cbundle_finished(&mut operation.input2, progress)
@@ -7309,19 +8366,25 @@ pub fn csimple_operation_process_impl(
         let counter2 = cbundle_top_counter(&operation.input2).unwrap();
         match kmer1.cmp(kmer2) {
             Equal => {
-                let kmer = kmer1.to_owned();
-                ceq_notifier_notify(operation, writers, &kmer, counter1, counter2)?;
+                if EQ {
+                    let kmer = kmer1.to_owned();
+                    ceq_notifier_notify(operation, writers, &kmer, counter1, counter2)?;
+                }
                 cbundle_pop(&mut operation.input1);
                 cbundle_pop(&mut operation.input2);
             }
             Less => {
-                let kmer = kmer1.to_owned();
-                c1st_lower_notifier_notify(operation, writers, &kmer, counter1)?;
+                if FIRST {
+                    let kmer = kmer1.to_owned();
+                    c1st_lower_notifier_notify(operation, writers, &kmer, counter1)?;
+                }
                 cbundle_pop(&mut operation.input1);
             }
             Greater => {
-                let kmer = kmer2.to_owned();
-                c2nd_lower_notifier_notify(operation, writers, &kmer, counter2)?;
+                if SECOND {
+                    let kmer = kmer2.to_owned();
+                    c2nd_lower_notifier_notify(operation, writers, &kmer, counter2)?;
+                }
                 cbundle_pop(&mut operation.input2);
             }
         }
@@ -7335,7 +8398,22 @@ pub fn csimple_operation_process(
     writers: &mut [cdb_writer_0a2b36d3],
     progress: &mut cpercent_progress,
 ) -> Result<(), String> {
-    csimple_operation_process_impl(operation, writers, progress)?;
+    let active = (
+        !operation.outputs_for_equals.is_empty(),
+        !operation.outputs_for_1st_lower.is_empty(),
+        !operation.outputs_for_2nd_lower.is_empty(),
+    );
+    let dispatch = match active {
+        (false, false, false) => csimple_operation_process_with_notifiers::<false, false, false>,
+        (false, false, true) => csimple_operation_process_with_notifiers::<false, false, true>,
+        (false, true, false) => csimple_operation_process_with_notifiers::<false, true, false>,
+        (false, true, true) => csimple_operation_process_with_notifiers::<false, true, true>,
+        (true, false, false) => csimple_operation_process_with_notifiers::<true, false, false>,
+        (true, false, true) => csimple_operation_process_with_notifiers::<true, false, true>,
+        (true, true, false) => csimple_operation_process_with_notifiers::<true, true, false>,
+        (true, true, true) => csimple_operation_process_with_notifiers::<true, true, true>,
+    };
+    dispatch(operation, writers, progress)?;
     if operation.outputs_for_1st_lower.is_empty() {
         cbundle_ignore_rest(&mut operation.input1);
     } else {
@@ -7355,6 +8433,11 @@ pub fn csimple_operation_process(
             c2nd_lower_notifier_notify(operation, writers, &kmer, counter)?;
             cbundle_pop(&mut operation.input2);
         }
+    }
+    if let Some(error) =
+        cbundle_read_error(&operation.input1).or_else(|| cbundle_read_error(&operation.input2))
+    {
+        return Err(error);
     }
     for (output, writer) in operation.outputs.iter_mut().zip(writers) {
         coutput_bundle_notify_finish(output, Some(writer))?;
@@ -7400,6 +8483,7 @@ pub struct cpercent_progress {
     pub ignore_rest: bool,
     pub hide_progress: bool,
     pub items: Vec<cdisplay_item>,
+    emit_stderr: bool,
 }
 
 #[doc = "Original struct: CDisplayItem (KMC/kmc_tools/percent_progress.h:24)"]
@@ -7976,10 +9060,17 @@ pub fn cfastq_reader_is_eof(reader: &cfastq_reader) -> bool {
 
 #[doc = "Original function: CWFastqReader::CWFastqReader (KMC/kmc_tools/fastq_reader.cpp:292)"]
 pub fn cwfastq_reader_cwfastq_reader(params: &cfiltering_params) -> cwfastq_reader {
+    cwfastq_reader_with_input_files(params, params.input_srcs.clone())
+}
+
+fn cwfastq_reader_with_input_files(
+    params: &cfiltering_params,
+    input_files: Vec<String>,
+) -> cwfastq_reader {
     cwfastq_reader {
         file_name: String::new(),
         part_size: params.fastq_buffer_size as u64,
-        input_files: params.input_srcs.clone(),
+        input_files,
         file_type: params.input_file_type,
         gzip_buffer_size: params.gzip_buffer_size,
         kmer_len: params.kmer_len as i32,
@@ -7995,19 +9086,25 @@ pub fn cwfastq_reader_destructor_cwfastq_reader(_reader: cwfastq_reader) {}
 #[doc = "Original function: CWFastqReader::operator() (KMC/kmc_tools/fastq_reader.cpp:313)"]
 pub fn cwfastq_reader_operator(reader: &mut cwfastq_reader) -> Result<(), String> {
     let mut parts = std::mem::take(&mut reader.parts);
-    let result = cwfastq_reader_consume_parts(reader, |part| {
-        parts.push(part);
-        Ok(())
-    });
+    let mut files = cinput_files_queue_cinput_files_queue(&reader.input_files);
+    let result = cwfastq_reader_consume_parts(
+        reader,
+        || cinput_files_queue_pop(&mut files),
+        |part| {
+            parts.push(part);
+            Ok(())
+        },
+    );
     reader.parts = parts;
     result
 }
 
 fn cwfastq_reader_consume_parts(
     reader: &mut cwfastq_reader,
+    mut next_file: impl FnMut() -> Option<String>,
     mut consume: impl FnMut(Vec<u8>) -> Result<(), String>,
 ) -> Result<(), String> {
-    for file_name in reader.input_files.clone() {
+    while let Some(file_name) = next_file() {
         reader.file_name = file_name.clone();
         let mut fqr =
             cfastq_reader_cfastq_reader(reader.file_type, reader.gzip_buffer_size, reader.kmer_len);
@@ -8128,11 +9225,11 @@ pub fn cfastq_writer_process(writer: &mut cfastq_writer) -> Result<(), String> {
 
 fn cfastq_writer_write_parts(
     out: &mut impl Write,
-    parts: &[Vec<u8>],
+    parts: impl IntoIterator<Item = impl AsRef<[u8]>>,
     path: &str,
 ) -> Result<(), String> {
     for part in parts {
-        out.write_all(part)
+        out.write_all(part.as_ref())
             .map_err(|_| format!("Error while writing to {path}\n"))?;
     }
     Ok(())
@@ -8250,19 +9347,31 @@ pub fn ckmer_file_header_ckmer_file_header(file_name: &str) -> Result<ckmer_file
 
     let mut no_of_bins = 0;
     if kmer_file_type == KmerFileType::Kmc2 {
-        let single_lut_size = 1u64
-            .wrapping_shl(lut_prefix_len.wrapping_mul(2))
-            .wrapping_mul(8);
-        let map_size = 1u64
-            .wrapping_shl(signature_len.wrapping_mul(2))
-            .wrapping_add(1)
-            .wrapping_mul(4);
-        no_of_bins = (file_size
-            .wrapping_sub(8)
-            .wrapping_sub(12)
-            .wrapping_sub(u64::from(header_offset))
-            .wrapping_sub(map_size)
-            / single_lut_size) as u32;
+        let invalid_layout = || format!("Error: invalid KMC2 prefix layout in {pre_name}");
+        let suffix_len = kmer_len
+            .checked_sub(lut_prefix_len)
+            .ok_or_else(invalid_layout)?;
+        if !(1..=256).contains(&kmer_len)
+            || counter_size > 4
+            || suffix_len % 4 != 0
+            || lut_prefix_len > 15
+            || signature_len > kmer_len
+            || signature_len > 15
+        {
+            return Err(invalid_layout());
+        }
+        let single_lut_size = (1u64 << (lut_prefix_len * 2)) * 8;
+        let map_size = ((1u64 << (signature_len * 2)) + 1) * 4;
+        let lut_bytes = header_start
+            .checked_sub(12 + map_size)
+            .ok_or_else(invalid_layout)?;
+        if lut_bytes % single_lut_size != 0 {
+            return Err(invalid_layout());
+        }
+        no_of_bins = u32::try_from(lut_bytes / single_lut_size).map_err(|_| invalid_layout())?;
+        if no_of_bins == 0 {
+            return Err(invalid_layout());
+        }
     }
 
     Ok(ckmer_file_header {
@@ -8335,6 +9444,12 @@ pub fn ckmer_file_header_read_from_kff_file(
             .any(|section| section.type_ != KFFDataSectionType::RAW)
         {
             return Err("Error: currently kmc_tools supports only raw KFF sections\n".to_string());
+        }
+        if scope.max_in_block != 1 || !(1..=256).contains(&scope.kmer_size) || scope.data_size > 4 {
+            return Err(
+                "Error: kmc_tools requires one k-mer per KFF block, k in 1..=256, and up to four counter bytes\n"
+                    .to_string(),
+            );
         }
         header.counter_size = header.counter_size.max(scope.data_size as u32);
     }
@@ -9894,20 +11009,28 @@ pub fn cwfastq_filter_cwfastq_filter(filter: cfastq_filter) -> cwfastq_filter {
 
 #[doc = "Original function: CFastqFilter::Process (KMC/kmc_tools/fastq_filter.cpp:52)"]
 pub fn cfastq_filter_process(filter: &mut cfastq_filter) -> Result<(), String> {
+    cfastq_filter_dispatch(filter, cfastq_filter_process_impl)
+}
+
+#[doc = "Original function: CFastqFilter::Process (KMC/kmc_tools/fastq_filter.cpp:52)"]
+fn cfastq_filter_dispatch(
+    filter: &mut cfastq_filter,
+    process: impl FnOnce(&mut cfastq_filter) -> Result<(), String>,
+) -> Result<(), String> {
     if filter.mode == FilterMode::Trim {
         if filter.input_file_type == FilteringFileType::Fasta
             && filter.output_file_type == FilteringFileType::Fastq
         {
             return Err("Error: this file type is not supported by filter operation\n".to_string());
         }
-        cfastq_filter_process_impl(filter)
+        process(filter)
     } else if filter.mode == FilterMode::HardMask {
         if filter.input_file_type == FilteringFileType::Fasta
             && filter.output_file_type == FilteringFileType::Fastq
         {
             return Ok(());
         }
-        cfastq_filter_process_impl(filter)
+        process(filter)
     } else if (filter.input_file_type == FilteringFileType::Fastq
         && filter.output_file_type == FilteringFileType::Fastq)
         || (filter.input_file_type == FilteringFileType::Fastq
@@ -9915,7 +11038,7 @@ pub fn cfastq_filter_process(filter: &mut cfastq_filter) -> Result<(), String> {
         || (filter.input_file_type == FilteringFileType::Fasta
             && filter.output_file_type == FilteringFileType::Fasta)
     {
-        cfastq_filter_process_impl(filter)
+        process(filter)
     } else {
         Err("Error: this file type is not supported by filter operation\n".to_string())
     }
@@ -9923,8 +11046,22 @@ pub fn cfastq_filter_process(filter: &mut cfastq_filter) -> Result<(), String> {
 
 #[doc = "Original function: CFastqFilter::ProcessImpl (KMC/kmc_tools/fastq_filter.cpp:343)"]
 pub fn cfastq_filter_process_impl(filter: &mut cfastq_filter) -> Result<(), String> {
-    filter.filtered_parts.clear();
     let parts = std::mem::take(&mut filter.input_parts);
+    let mut filtered_parts = Vec::new();
+    let result = cfastq_filter_process_impl_stream(filter, parts, |part| {
+        filtered_parts.push(part);
+        Ok(())
+    });
+    filter.filtered_parts = filtered_parts;
+    result
+}
+
+#[doc = "Original function: CFastqFilter::ProcessImpl (KMC/kmc_tools/fastq_filter.cpp:343)"]
+fn cfastq_filter_process_impl_stream(
+    filter: &mut cfastq_filter,
+    parts: impl IntoIterator<Item = Vec<u8>>,
+    mut send: impl FnMut(Vec<u8>) -> Result<(), String>,
+) -> Result<(), String> {
     filter.output_part.clear();
     filter.output_part_pos = 0;
 
@@ -10010,9 +11147,7 @@ pub fn cfastq_filter_process_impl(filter: &mut cfastq_filter) -> Result<(), Stri
 
             if passes {
                 if filter.output_part_pos + required_size > filter.output_part_size {
-                    filter
-                        .filtered_parts
-                        .push(std::mem::take(&mut filter.output_part));
+                    send(std::mem::take(&mut filter.output_part))?;
                     filter.output_part_pos = 0;
                 }
                 match (filter.mode, filter.input_file_type, filter.output_file_type) {
@@ -10054,9 +11189,7 @@ pub fn cfastq_filter_process_impl(filter: &mut cfastq_filter) -> Result<(), Stri
         }
     }
     filter.output_part_pos = filter.output_part.len() as u64;
-    filter
-        .filtered_parts
-        .push(std::mem::take(&mut filter.output_part));
+    send(std::mem::take(&mut filter.output_part))?;
     filter.completed = true;
     Ok(())
 }
@@ -10745,11 +11878,15 @@ pub fn ckffinfo_reader_ckffinfo_reader(path: &str) -> Result<ckffinfo_reader, St
     }
 
     let mut first_index = u64::MAX;
+    let mut footer_start = file_size - 3;
     if file_size >= 23 {
         reader.seek_to(file_size - 23)?;
         if reader.read_fixed::<12>()? == *b"footer_size\0" {
             let footer_size = u64::from_be_bytes(reader.read_fixed()?);
-            reader.seek_to(file_size.saturating_sub(footer_size.saturating_add(3)))?;
+            footer_start = footer_start
+                .checked_sub(footer_size)
+                .ok_or("unexpected EOF")?;
+            reader.seek_to(footer_start)?;
             if reader.read_fixed::<1>()? != [b'v'] {
                 return Err(format!(
                     "Error: footer should start as 'v' section, file {path}"
@@ -10830,12 +11967,34 @@ pub fn ckffinfo_reader_ckffinfo_reader(path: &str) -> Result<ckffinfo_reader, St
         }
     }
 
+    let mut boundaries: Vec<_> = seen_index_offsets.into_iter().collect();
+    boundaries.extend(reader.index.iter().map(|entry| entry.section_pos));
+    boundaries.push(footer_start);
+    boundaries.sort_unstable();
     for entry in reader.index.clone() {
         reader.seek_to(entry.section_pos + 1)?;
         match entry.section_type {
             b'i' => {}
             b'v' => ckffinfo_reader_read_variable_section(&mut reader)?,
-            b'r' => ckffinfo_reader_read_raw_section(&mut reader)?,
+            b'r' => {
+                ckffinfo_reader_read_raw_section(&mut reader)?;
+                let scope = reader.kff_file_struct.scopes.last().unwrap();
+                if scope.max_in_block == 1 {
+                    let section = scope.data_sections.last().unwrap();
+                    let boundary = boundaries
+                        .get(boundaries.partition_point(|&pos| pos <= entry.section_pos))
+                        .copied()
+                        .ok_or("unexpected EOF")?;
+                    scope
+                        .kmer_size
+                        .div_ceil(4)
+                        .checked_add(scope.data_size)
+                        .and_then(|record_size| record_size.checked_mul(section.nb_blocks))
+                        .and_then(|bytes| section.data_start_pos.checked_add(bytes))
+                        .filter(|&end| end <= boundary)
+                        .ok_or("Error: truncated KFF raw section")?;
+                }
+            }
             b'm' => ckffinfo_reader_read_minimizer_section(&mut reader)?,
             kind => {
                 return Err(format!(
@@ -10964,7 +12123,7 @@ pub fn ckffinfo_reader_read_minimizer_section(reader: &mut ckffinfo_reader) -> R
         .unwrap()
         .data_sections
         .push(ckffdata_section {
-            type_: KFFDataSectionType::RAW,
+            type_: KFFDataSectionType::MINIMIZER,
             nb_blocks,
             minimizer,
             data_start_pos: reader.pos,
@@ -11132,6 +12291,9 @@ pub fn process_transform_oper(config: &cconfig, open_mode: KmerDBOpenMode) -> Re
         }
     }
 
+    if let Some(error) = database_read_error(&db) {
+        return Err(error);
+    }
     for mut writer in dump_writers {
         cdump_writer_for_transform_finish(&mut writer)?;
     }
@@ -11300,10 +12462,6 @@ pub fn filter(config: &mut cconfig) -> Result<bool, String> {
     ckff_and_kmcrandom_access_set_min_count(&mut kmc_api, input_desc.cutoff_min);
     ckff_and_kmcrandom_access_set_max_count(&mut kmc_api, input_desc.cutoff_max as u32);
 
-    let mut reader = cwfastq_reader_cwfastq_reader(&filtering_params_snapshot);
-    let mut filter =
-        cfastq_filter_cfastq_filter(&filtering_params_snapshot, Vec::new(), HashMap::new());
-    filter.kmc_api = Some(Box::new(kmc_api));
     let output_path = &filtering_params_snapshot.output_src;
     let destination = std::path::Path::new(output_path);
     // Keep an input readable when the caller uses its path for the output.
@@ -11323,22 +12481,7 @@ pub fn filter(config: &mut cconfig) -> Result<bool, String> {
             }
         }
     };
-    let mut output = std::io::BufWriter::new(file);
-    let result = cwfastq_reader_consume_parts(&mut reader, |part| {
-        filter.input_parts.push(part);
-        cfastq_filter_process(&mut filter)?;
-        cfastq_writer_write_parts(&mut output, &filter.filtered_parts, output_path)
-    })
-    .and_then(|_| {
-        if reader.errors.is_empty() {
-            output
-                .flush()
-                .map_err(|_| format!("Error while writing to {output_path}\n"))
-        } else {
-            Err(reader.errors.join(""))
-        }
-    });
-    drop(output);
+    let result = filter_run_workers(&filtering_params_snapshot, kmc_api, file);
     let result = result.and_then(|_| {
         std::fs::rename(&temporary, destination)
             .map_err(|_| format!("cannot open file :{output_path}"))
@@ -11349,6 +12492,167 @@ pub fn filter(config: &mut cconfig) -> Result<bool, String> {
     result?;
 
     Ok(true)
+}
+
+fn filter_run_workers(
+    params: &cfiltering_params,
+    kmc_api: ckff_and_kmcrandom_access,
+    file: File,
+) -> Result<(), String> {
+    use std::sync::mpsc::sync_channel;
+
+    let files = Mutex::new(cinput_files_queue_cinput_files_queue(&params.input_srcs));
+    let error = Mutex::new(None);
+    let kmc_api = Arc::new(kmc_api);
+    // Senders release a part to a waiting consumer before producing another.
+    // Dropping the last sender is CPartQueue::mark_completed for the channel.
+    let (input_parts, part_reader) = sync_channel(0);
+    let part_reader = Arc::new(Mutex::new(part_reader));
+    let (filtered_parts, part_writer) = sync_channel(0);
+    std::thread::scope(|scope| -> Result<(), String> {
+        let error = &error;
+        std::thread::Builder::new()
+            .spawn_scoped(scope, move || {
+                let result = cwfastq_writer_operator_stream(file, &part_writer, &params.output_src);
+                filter_record_worker_error(error, result);
+            })
+            .map_err(|error| format!("Error: cannot start filter writer: {error}"))?;
+
+        for _ in 0..params.n_filters {
+            let input = Arc::clone(&part_reader);
+            let output = filtered_parts.clone();
+            let api = Arc::clone(&kmc_api);
+            std::thread::Builder::new()
+                .spawn_scoped(scope, move || {
+                    let result = cwfastq_filter_operator_stream(params, api, &input, &output, error);
+                    filter_record_worker_error(error, result);
+                })
+                .map_err(|error| format!("Error: cannot start filter worker: {error}"))?;
+        }
+        drop(part_reader);
+        drop(filtered_parts);
+
+        // A set of empty compressed files has zero qualifying files in the
+        // sizing heuristic. Read it once so format and I/O checks still run.
+        for _ in 0..params.n_readers.max(1) {
+            let files = &files;
+            let output = input_parts.clone();
+            std::thread::Builder::new()
+                .spawn_scoped(scope, move || {
+                    let result = cwfastq_reader_operator_stream(params, files, &output, error);
+                    filter_record_worker_error(error, result);
+                })
+                .map_err(|error| format!("Error: cannot start filter reader: {error}"))?;
+        }
+        drop(input_parts);
+        Ok(())
+    })?;
+    match error.into_inner().unwrap() {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+fn filter_record_worker_error(error: &Mutex<Option<String>>, result: Result<(), String>) {
+    if let Err(message) = result {
+        error.lock().unwrap().get_or_insert(message);
+    }
+}
+
+#[doc = "Original function: CWFastqReader::operator() (KMC/kmc_tools/fastq_reader.cpp:313)"]
+fn cwfastq_reader_operator_stream(
+    params: &cfiltering_params,
+    files: &Mutex<cinput_files_queue>,
+    output: &std::sync::mpsc::SyncSender<Vec<u8>>,
+    error: &Mutex<Option<String>>,
+) -> Result<(), String> {
+    let mut reader = cwfastq_reader_with_input_files(params, Vec::new());
+    cwfastq_reader_consume_parts(
+        &mut reader,
+        || {
+            if error.lock().unwrap().is_some() {
+                return None;
+            }
+            cinput_files_queue_pop(&mut files.lock().unwrap())
+        },
+        |part| {
+            if error.lock().unwrap().is_some() {
+                return Err("Filter stopped".to_string());
+            }
+            cpart_queue_push_stream(output, part)
+        },
+    )?;
+    if reader.errors.is_empty() {
+        Ok(())
+    } else {
+        Err(reader.errors.join(""))
+    }
+}
+
+#[doc = "Original function: CWFastqFilter::operator() (KMC/kmc_tools/fastq_filter.cpp:96)"]
+fn cwfastq_filter_operator_stream(
+    params: &cfiltering_params,
+    api: Arc<ckff_and_kmcrandom_access>,
+    input: &Mutex<std::sync::mpsc::Receiver<Vec<u8>>>,
+    output: &std::sync::mpsc::SyncSender<Vec<u8>>,
+    error: &Mutex<Option<String>>,
+) -> Result<(), String> {
+    let mut filter = cfastq_filter_cfastq_filter(params, Vec::new(), HashMap::new());
+    filter.kmc_api = Some(api);
+    let mut parts = std::iter::from_fn(|| {
+        if error.lock().unwrap().is_some() {
+            return None;
+        }
+        cpart_queue_pop_stream(&input.lock().unwrap())
+    })
+    .peekable();
+    if parts.peek().is_none() {
+        return Ok(());
+    }
+    cfastq_filter_dispatch(&mut filter, |filter| {
+        cfastq_filter_process_impl_stream(filter, &mut parts, |part| {
+            cpart_queue_push_stream(output, part)
+        })
+    })?;
+    // The HardMask FASTA-to-FASTQ dispatch is a no-op for direct callers.
+    parts.for_each(drop);
+    Ok(())
+}
+
+#[doc = "Original function: CWFastqWriter::operator() (KMC/kmc_tools/fastq_writer.cpp:63)"]
+fn cwfastq_writer_operator_stream(
+    file: File,
+    input: &std::sync::mpsc::Receiver<Vec<u8>>,
+    path: &str,
+) -> Result<(), String> {
+    cfastq_writer_process_stream(file, input, path)
+}
+
+#[doc = "Original function: CFastqWriter::Process (KMC/kmc_tools/fastq_writer.cpp:29)"]
+fn cfastq_writer_process_stream(
+    file: File,
+    input: &std::sync::mpsc::Receiver<Vec<u8>>,
+    path: &str,
+) -> Result<(), String> {
+    let mut output = BufWriter::new(file);
+    let parts = std::iter::from_fn(|| cpart_queue_pop_stream(input));
+    cfastq_writer_write_parts(&mut output, parts, path)?;
+    output
+        .flush()
+        .map_err(|_| format!("Error while writing to {path}\n"))
+}
+
+#[doc = "Original function: CPartQueue::push (KMC/kmc_tools/queues.h:375)"]
+fn cpart_queue_push_stream(
+    queue: &std::sync::mpsc::SyncSender<Vec<u8>>,
+    part: Vec<u8>,
+) -> Result<(), String> {
+    queue.send(part).map_err(|_| "Filter stopped".to_string())
+}
+
+#[doc = "Original function: CPartQueue::pop (KMC/kmc_tools/queues.h:384)"]
+fn cpart_queue_pop_stream(queue: &std::sync::mpsc::Receiver<Vec<u8>>) -> Option<Vec<u8>> {
+    queue.recv().ok()
 }
 
 #[doc = "Original function: simple_set (KMC/kmc_tools/kmc_tools.cpp:345)"]
@@ -11402,15 +12706,27 @@ pub fn simple_set(config: &cconfig) -> Result<bool, String> {
 
 #[doc = "Original function: complex (KMC/kmc_tools/kmc_tools.cpp:380)"]
 pub fn complex(config: &cconfig) -> Result<bool, String> {
-    let mut parser =
-        coutput_parser_coutput_parser(config.complex_tokens.clone(), config.complex_input.clone());
-    let expression_root = coutput_parser_parse(&mut parser)?;
+    let expression_root = cparameters_parser_get_expression_root(config)?;
     let mut progress = config.percent_progress.clone();
     let mut bundle = cexpression_node_get_execution_root(&expression_root, config, &mut progress)?;
     cexpression_node_destructor_cexpression_node(expression_root);
     let mut writer = db_writer_factory(&config.output_desc, &config.headers)?;
     cdb_writer_0a2b36d3_process(&mut writer, &mut bundle, &mut progress)?;
     Ok(true)
+}
+
+#[doc = "Original function: CParametersParser::GetExpressionRoot (KMC/kmc_tools/parameters_parser.h:54)"]
+fn cparameters_parser_get_expression_root(config: &cconfig) -> Result<cexpression_node, String> {
+    cparser_get_expression_root(&config.complex_tokens, &config.complex_input)
+}
+
+#[doc = "Original function: CParser::GetExpressionRoot (KMC/kmc_tools/parser.h:57)"]
+fn cparser_get_expression_root(
+    tokens: &[Token],
+    input: &HashMap<String, u32>,
+) -> Result<cexpression_node, String> {
+    let mut parser = coutput_parser_coutput_parser(tokens.to_vec(), input.clone());
+    coutput_parser_parse(&mut parser)
 }
 
 #[doc = "Original function: check (KMC/kmc_tools/kmc_tools.cpp:392)"]
@@ -11470,6 +12786,11 @@ pub fn compare(config: &cconfig) -> Result<bool, String> {
     }
     let mut comparer = ccomparer_ccomparer(input1, input2);
     let res = ccomparer_equals(&mut comparer, &mut progress);
+    if let Some(error) =
+        cbundle_read_error(&comparer.input1).or_else(|| cbundle_read_error(&comparer.input2))
+    {
+        return Err(error);
+    }
     if res {
         println!("DB Equals");
     } else {
@@ -11577,6 +12898,9 @@ pub fn destructor_capplication(_app: capplication) {}
 
 #[doc = "Original function: Process (KMC/kmc_tools/kmc_tools.cpp:587)"]
 pub fn process_1004c22d(app: &mut capplication) -> Result<bool, String> {
+    if app.app_1.is_none() {
+        return process_a3798a96(app);
+    }
     if app.is_selected {
         process(&mut app.config)
     } else if let Some(child) = app.app_1.as_deref_mut() {
@@ -11661,6 +12985,7 @@ pub fn main(argv: &[String]) -> i32 {
     };
     if valid {
         cparameters_parser_set_threads(&mut parser);
+        parser.config.percent_progress.emit_stderr = true;
         let mode = parser.config.mode;
         const KMER_WORDS: u32 = 256 / 32;
         let mut app = capplication_e0bab320(ctools_fe61baa0(&parser), KMER_WORDS);
@@ -11772,6 +13097,12 @@ pub fn cpercent_progress_display(progress: &mut cpercent_progress) -> String {
     if finished {
         out.push('\n');
         progress.ignore_rest = true;
+    }
+    if progress.emit_stderr {
+        let mut stderr = std::io::stderr().lock();
+        let _ = stderr
+            .write_all(out.as_bytes())
+            .and_then(|_| stderr.flush());
     }
     out
 }
@@ -13066,11 +14397,11 @@ mod tests {
         data.extend_from_slice(b"KMCP");
         std::fs::write(prefix.with_extension("kmc_pre"), &data).unwrap();
 
-        let header = ckmer_file_header_ckmer_file_header(prefix.to_str().unwrap()).unwrap();
-        assert_eq!(header.kmer_file_type, KmerFileType::Kmc2);
-        assert_eq!(header.lut_prefix_len, 32);
-        assert_eq!(header.signature_len, 32);
-        assert_eq!(header.no_of_bins, 4_294_967_294);
+        assert!(
+            ckmer_file_header_ckmer_file_header(prefix.to_str().unwrap())
+                .unwrap_err()
+                .contains("invalid KMC2 prefix layout")
+        );
         std::fs::remove_file(prefix.with_extension("kmc_pre")).unwrap();
 
         let kff = std::env::temp_dir().join(format!("kmc_header_{}.kff", std::process::id()));
@@ -13144,7 +14475,7 @@ mod tests {
         data.extend_from_slice(b"k\0");
         push_be_u64(&mut data, 5);
         data.extend_from_slice(b"max\0");
-        push_be_u64(&mut data, 8);
+        push_be_u64(&mut data, 1);
         data.extend_from_slice(b"data_size\0");
         push_be_u64(&mut data, 2);
         data.extend_from_slice(b"ordered\0");
@@ -13152,15 +14483,16 @@ mod tests {
 
         data.push(b'r');
         push_be_u64(&mut data, 7);
+        data.extend_from_slice(&[0; 7 * 4]);
         data.extend_from_slice(b"KFF");
-        std::fs::write(&path, data).unwrap();
+        std::fs::write(&path, &data).unwrap();
 
         let reader = ckffinfo_reader_ckffinfo_reader(path.to_str().unwrap()).unwrap();
         assert_eq!(reader.index.len(), 2);
         assert_eq!(reader.kff_file_struct.scopes.len(), 1);
         let scope = &reader.kff_file_struct.scopes[0];
         assert_eq!(scope.kmer_size, 5);
-        assert_eq!(scope.max_in_block, 8);
+        assert_eq!(scope.max_in_block, 1);
         assert_eq!(scope.data_size, 2);
         assert!(scope.ordered);
         assert_eq!(scope.data_sections.len(), 1);
@@ -13173,6 +14505,14 @@ mod tests {
         assert_eq!(header.counter_size, 2);
         assert_eq!(header.min_count, 1);
         assert_eq!(header.max_count, u32::MAX as u64);
+
+        let payload = scope.data_sections[0].data_start_pos as usize;
+        data.remove(payload);
+        std::fs::write(&path, &data).unwrap();
+        assert_eq!(
+            ckmer_file_header_ckmer_file_header(path.to_str().unwrap()).unwrap_err(),
+            "Error: truncated KFF raw section"
+        );
 
         let short_path = path.with_file_name(format!("kmc_info_short_{}.kff", std::process::id()));
         std::fs::write(&short_path, b"KFFx").unwrap();
@@ -13206,7 +14546,7 @@ mod tests {
         };
         ckffinfo_reader_read_minimizer_section(&mut minimizer_reader).unwrap();
         let section = &minimizer_reader.kff_file_struct.scopes[0].data_sections[0];
-        assert_eq!(section.type_, KFFDataSectionType::RAW);
+        assert_eq!(section.type_, KFFDataSectionType::MINIMIZER);
         assert_eq!(section.minimizer, vec![0xab, 0x02]);
         assert_eq!(section.nb_blocks, 3);
         drop(minimizer_reader);
@@ -14273,6 +15613,12 @@ mod tests {
             chistogram_writer_for_transform_chistogram_writer_for_transform(&wrap_hist_desc);
         chistogram_writer_for_transform_init(&mut wrap_hist);
         assert!(wrap_hist.base.counters.is_empty());
+        chistogram_writer_for_transform_put_counter(&mut wrap_hist, u32::MAX);
+        chistogram_writer_for_transform_finish(&mut wrap_hist).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&hist_path).unwrap(),
+            "4294967295\t1\n"
+        );
 
         std::fs::remove_file(dump_path).unwrap();
         std::fs::remove_file(hist_path).unwrap();
@@ -15588,6 +16934,74 @@ mod tests {
             std::fs::remove_file(path).unwrap();
         }
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn filter_workers_share_queries_and_preserve_input_on_reader_failure() {
+        let dir =
+            std::env::temp_dir().join(format!("kmc_tools_filter_workers_{}", std::process::id()));
+        let db = dir.join("tiny");
+        write_small_kmc1_fixture(&db);
+        let reads: Vec<_> = (0..2)
+            .map(|id| {
+                let path = dir.join(format!("reads{id}.fq.gz"));
+                let mut gzip = flate2::write::GzEncoder::new(
+                    File::create(&path).unwrap(),
+                    flate2::Compression::fast(),
+                );
+                write!(
+                    gzip,
+                    "@keep{id}\nACGTA\n+\n!!!!!\n@drop{id}\nTTTTT\n+\n#####\n"
+                )
+                .unwrap();
+                gzip.finish().unwrap();
+                path.to_string_lossy().into_owned()
+            })
+            .collect();
+        let output = dir.join("filtered.fa");
+        let db_path = db.to_string_lossy().into_owned();
+        let mut config = cconfig {
+            avaiable_threads: 4,
+            headers: vec![ckmer_file_header_ckmer_file_header(&db_path).unwrap()],
+            input_desc: vec![cinput_desc {
+                file_src: db_path,
+                cutoff_min: 1,
+                cutoff_max: 255,
+                ..cinput_desc::default()
+            }],
+            filtering_params: cfiltering_params {
+                input_srcs: reads.clone(),
+                output_src: output.to_string_lossy().into_owned(),
+                input_file_type: FilteringFileType::Fastq,
+                output_file_type: FilteringFileType::Fasta,
+                n_min_kmers: 1,
+                n_max_kmers: 1,
+                ..cfiltering_params::default()
+            },
+            ..cconfig::default()
+        };
+        assert!(filter(&mut config).unwrap());
+        assert_eq!(config.filtering_params.n_readers, 2);
+        assert_eq!(config.filtering_params.n_filters, 2);
+        let output = std::fs::read_to_string(output).unwrap();
+        let mut records: Vec<_> = output.split_terminator('>').skip(1).collect();
+        records.sort_unstable();
+        assert_eq!(records, ["keep0\nACGTA\n", "keep1\nACGTA\n"]);
+
+        let original = std::fs::read(&reads[0]).unwrap();
+        std::fs::write(&reads[1], b"not a gzip stream").unwrap();
+        config.filtering_params.output_src = reads[0].clone();
+        let error = filter(&mut config).unwrap_err();
+        assert!(error.contains("Cannot read file"), "{error}");
+        assert_eq!(std::fs::read(&reads[0]).unwrap(), original);
+        assert!(std::fs::read_dir(&dir).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".kmc-filter-")
+        }));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

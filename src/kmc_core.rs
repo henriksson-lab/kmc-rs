@@ -542,6 +542,7 @@ pub struct cfastq_reader {
     pub bam_binary_parts_processed: u64,
     pub bam_splitter_parts_prepared: u64,
     pub bam_current_file_no: Option<u32>,
+    bam_header: bam_header_reader,
     pub bam_prev_part_data: Vec<u8>,
     pub bam_prev_part_size: u64,
 }
@@ -6610,6 +6611,7 @@ pub struct ssplitter_prepare_state {
     pub prev_part_data: Option<Vec<u8>>,
     pub prev_part_size: u64,
     prev_part_slot: Option<u32>,
+    header: bam_header_reader,
 }
 
 impl Default for gunzipped_queue {
@@ -6630,6 +6632,7 @@ impl Default for ssplitter_prepare_state {
             prev_part_data: None,
             prev_part_size: 0,
             prev_part_slot: None,
+            header: bam_header_reader::default(),
         }
     }
 }
@@ -7160,7 +7163,7 @@ pub fn cfastq_reader_process_bam_binary_part(
 ) -> Result<(), String> {
     let mut last_part = Vec::new();
     cfastq_reader_process_bam_binary_part_with_sink(reader, data, |reader, part, _| {
-        cfastq_reader_prepare_part_for_splitter(reader, &part, id, file_no);
+        cfastq_reader_prepare_part_for_splitter(reader, &part, id, file_no)?;
         last_part = part;
         Ok(true)
     })?;
@@ -7232,14 +7235,98 @@ fn cfastq_reader_process_bam_binary_part_with_sink(
     Ok(true)
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+enum bam_header_field {
+    #[default]
+    Magic,
+    TextLength,
+    Text(usize),
+    ReferenceCount,
+    ReferenceNameLength(u32),
+    Reference(usize, u32),
+    Done,
+}
+
+#[derive(Clone, Debug, Default)]
+struct bam_header_reader {
+    field: bam_header_field,
+    pending: [u8; 4],
+    filled: usize,
+}
+
+impl bam_header_reader {
+    fn finished(&self) -> bool {
+        matches!(self.field, bam_header_field::Done)
+    }
+
+    fn consume<'a>(&mut self, mut data: &'a [u8]) -> Result<&'a [u8], String> {
+        use bam_header_field::*;
+
+        while !data.is_empty() && !self.finished() {
+            match self.field {
+                Text(remaining) | Reference(remaining, _) => {
+                    let consumed = remaining.min(data.len());
+                    data = &data[consumed..];
+                    self.field = match self.field {
+                        Text(_) if consumed == remaining => ReferenceCount,
+                        Text(_) => Text(remaining - consumed),
+                        Reference(_, n) if consumed < remaining => {
+                            Reference(remaining - consumed, n)
+                        }
+                        Reference(_, 1) => Done,
+                        Reference(_, n) => ReferenceNameLength(n - 1),
+                        _ => unreachable!(),
+                    };
+                }
+                field => {
+                    let read = (4 - self.filled).min(data.len());
+                    let end = self.filled + read;
+                    self.pending[self.filled..end].copy_from_slice(&data[..read]);
+                    self.filled = end;
+                    data = &data[read..];
+                    if self.filled != 4 {
+                        break;
+                    }
+                    self.filled = 0;
+                    if matches!(field, Magic) {
+                        if self.pending != *b"BAM\x01" {
+                            return Err("Error: BAM magic string missing".to_string());
+                        }
+                        self.field = TextLength;
+                        continue;
+                    }
+                    let value = i32::from_le_bytes(self.pending);
+                    if value < 0 {
+                        return Err(
+                            "Error: invalid BAM header length or reference count".to_string()
+                        );
+                    }
+                    self.field = match field {
+                        TextLength if value == 0 => ReferenceCount,
+                        TextLength => Text(value as usize),
+                        ReferenceCount if value == 0 => Done,
+                        ReferenceCount => ReferenceNameLength(value as u32),
+                        ReferenceNameLength(n) if value != 0 => Reference(value as usize + 4, n),
+                        ReferenceNameLength(_) => {
+                            return Err("Error: invalid BAM reference name length".to_string())
+                        }
+                        _ => unreachable!(),
+                    };
+                }
+            }
+        }
+        Ok(data)
+    }
+}
+
 #[doc = "Original function: CFastqReader::PreparePartForSplitter (KMC/kmc_core/fastq_reader.cpp:191)"]
 pub fn cfastq_reader_prepare_part_for_splitter(
     reader: &mut cfastq_reader,
     data: &[u8],
     _id: u32,
     file_no: u32,
-) {
-    cfastq_reader_prepare_part_for_splitter_with_carry(reader, data, file_no, || Some(Vec::new()));
+) -> Result<(), String> {
+    cfastq_reader_prepare_part_for_splitter_with_carry(reader, data, file_no, || Some(Vec::new()))
 }
 
 fn cfastq_reader_prepare_part_for_splitter_with_carry(
@@ -7247,56 +7334,32 @@ fn cfastq_reader_prepare_part_for_splitter_with_carry(
     data: &[u8],
     file_no: u32,
     reserve_carry: impl FnOnce() -> Option<Vec<u8>>,
-) {
+) -> Result<(), String> {
     reader.bam_splitter_parts_prepared += 1;
+    if reader.bam_current_file_no != Some(file_no) {
+        if reader.bam_current_file_no.is_some() && !reader.bam_header.finished() {
+            return Err("Error: truncated BAM header".to_string());
+        }
+        if reader.bam_prev_part_size != 0 {
+            return Err("Error: truncated BAM record".to_string());
+        }
+        reader.bam_current_file_no = Some(file_no);
+        reader.bam_header = bam_header_reader::default();
+    }
+    let data = reader.bam_header.consume(data)?;
+    if data.is_empty() {
+        return Ok(());
+    }
     let mut data = data.to_vec();
     let mut size = data.len();
     let mut bpos = 0usize;
-    if reader.bam_current_file_no != Some(file_no) {
-        reader.bam_current_file_no = Some(file_no);
-        if data.get(0..4) != Some(b"BAM\x01") {
-            return;
-        }
-        bpos = 4;
-        let Some(l_text) = read_int32_t(&data, &mut bpos) else {
-            return;
-        };
-        let Some(text_end) = bpos.checked_add(l_text.max(0) as usize) else {
-            return;
-        };
-        if text_end > size {
-            return;
-        }
-        bpos = text_end;
-        let Some(n_ref) = read_int32_t(&data, &mut bpos) else {
-            return;
-        };
-        for _ in 0..n_ref.max(0) {
-            let Some(l_name) = read_int32_t(&data, &mut bpos) else {
-                return;
-            };
-            let Some(after_ref) = bpos
-                .checked_add(l_name.max(0) as usize)
-                .and_then(|p| p.checked_add(4))
-            else {
-                return;
-            };
-            if after_ref > size {
-                return;
-            }
-            bpos = after_ref;
-        }
-        data.drain(0..bpos);
-        size = data.len();
-        bpos = 0;
-    }
     if reader.bam_prev_part_size != 0 {
         if reader.bam_prev_part_size < 4 {
             let missing_block_bytes = 4usize.saturating_sub(reader.bam_prev_part_size as usize);
             if missing_block_bytes > size {
                 reader.bam_prev_part_data.extend_from_slice(&data);
                 reader.bam_prev_part_size = reader.bam_prev_part_data.len() as u64;
-                return;
+                return Ok(());
             }
             reader
                 .bam_prev_part_data
@@ -7306,7 +7369,7 @@ fn cfastq_reader_prepare_part_for_splitter_with_carry(
         }
         let mut prev_bpos = 0usize;
         let Some(prev_block_size) = read_int32_t(&reader.bam_prev_part_data, &mut prev_bpos) else {
-            return;
+            return Ok(());
         };
         let wanted = (prev_block_size.max(0) as usize).saturating_sub(
             reader
@@ -7322,7 +7385,7 @@ fn cfastq_reader_prepare_part_for_splitter_with_carry(
         reader.bam_prev_part_size = reader.bam_prev_part_data.len() as u64;
         bpos += to_copy;
         if to_copy != wanted {
-            return;
+            return Ok(());
         }
         reader
             .pushed_parts
@@ -7344,7 +7407,7 @@ fn cfastq_reader_prepare_part_for_splitter_with_carry(
             span_multiple_bgzf_blocks = true;
         } else {
             let Some(block_size) = read_int32_t(&data, &mut bpos) else {
-                return;
+                return Ok(());
             };
             if bpos + block_size.max(0) as usize > size {
                 span_multiple_bgzf_blocks = true;
@@ -7357,7 +7420,7 @@ fn cfastq_reader_prepare_part_for_splitter_with_carry(
         if span_multiple_bgzf_blocks {
             if reader.bam_prev_part_data.capacity() == 0 {
                 let Some(buffer) = reserve_carry() else {
-                    return;
+                    return Ok(());
                 };
                 reader.bam_prev_part_data = buffer;
             }
@@ -7371,6 +7434,7 @@ fn cfastq_reader_prepare_part_for_splitter_with_carry(
             break;
         }
     }
+    Ok(())
 }
 
 #[doc = "Original function: CFastqReader::ProcessBam (KMC/kmc_core/fastq_reader.cpp:366)"]
@@ -7390,6 +7454,12 @@ pub fn cfastq_reader_process_bam(reader: &mut cfastq_reader) -> Result<(), Strin
             break;
         }
         cfastq_reader_process_bam_binary_part(reader, &buff[..read as usize], 0, 0)?;
+    }
+    if reader.bam_current_file_no.is_some() && !reader.bam_header.finished() {
+        return Err("Error: truncated BAM header".to_string());
+    }
+    if reader.bam_prev_part_size != 0 {
+        return Err("Error: truncated BAM record".to_string());
     }
     Ok(())
 }
@@ -7416,10 +7486,11 @@ fn cfastq_reader_prepare_bam_task(
     }
     reader.bam_current_file_no =
         (previous.current_file_no != u32::MAX).then_some(previous.current_file_no);
+    reader.bam_header = previous.header;
     reader.bam_prev_part_data = previous.prev_part_data.take().unwrap_or_default();
     reader.bam_prev_part_size = previous.prev_part_size;
     let mut carry_slot = previous.prev_part_slot;
-    cfastq_reader_prepare_part_for_splitter_with_carry(
+    let prepared = cfastq_reader_prepare_part_for_splitter_with_carry(
         reader,
         &data[..size as usize],
         file_no,
@@ -7430,6 +7501,12 @@ fn cfastq_reader_prepare_bam_task(
         },
     );
     tasks.free_gunzip_part(slot, data);
+    if let Err(error) = prepared {
+        if let Some(slot) = carry_slot {
+            tasks.free_gunzip_part(slot, std::mem::take(&mut reader.bam_prev_part_data));
+        }
+        return Err(error);
+    }
     if reader.bam_prev_part_size == 0 {
         if let Some(slot) = carry_slot.take() {
             tasks.free_gunzip_part(slot, std::mem::take(&mut reader.bam_prev_part_data));
@@ -7452,6 +7529,7 @@ fn cfastq_reader_prepare_bam_task(
         prev_part_data: Some(std::mem::take(&mut reader.bam_prev_part_data)),
         prev_part_size: reader.bam_prev_part_size,
         prev_part_slot: carry_slot,
+        header: std::mem::take(&mut reader.bam_header),
     });
     result
 }
@@ -7525,8 +7603,14 @@ fn cfastq_reader_process_bam_from_tasks(
         }
     }
     let state = tasks.state.lock().unwrap();
-    if !state.manager.ignore_rest && state.manager.splitter_prepare_state.prev_part_size != 0 {
-        return Err("Error: truncated BAM record".to_string());
+    if !state.manager.ignore_rest {
+        let prepare = &state.manager.splitter_prepare_state;
+        if prepare.current_file_no != u32::MAX && !prepare.header.finished() {
+            return Err("Error: truncated BAM header".to_string());
+        }
+        if prepare.prev_part_size != 0 {
+            return Err("Error: truncated BAM record".to_string());
+        }
     }
     Ok(())
 }
@@ -7688,34 +7772,76 @@ pub fn cfastq_reader_clean_up_after_long_fasta_read(
 #[doc = "Original function: CFastqReader::CleanUpAfterLongFastqRead (KMC/kmc_core/fastq_reader.cpp:530)"]
 pub fn cfastq_reader_clean_up_after_long_fastq_read(
     reader: &mut cfastq_reader,
-    mut number_of_lines_to_skip: u32,
+    number_of_lines_to_skip: u32,
 ) -> Result<(), String> {
-    let mut in_part = 0i64;
-    let mut skip_pos = 0i64;
-    let mut state = 0u32;
-    while let Some(symb) =
-        cfastq_reader_get_next_symb_of_long_read_record(reader, &mut skip_pos, &mut in_part)?
-    {
-        if state == 0 {
-            if symb != b'\n' && symb != b'\r' {
-                if number_of_lines_to_skip != 0 {
-                    state = 1;
-                } else {
-                    if symb != b'@' {
-                        return Err("Wrong input file".to_string());
-                    }
-                    reader.part = reader.part[skip_pos as usize - 1..in_part as usize].to_vec();
-                    reader.part_filled = reader.part.len() as u64;
-                    return Ok(());
+    cfastq_reader_clean_up_after_long_fastq_read_from_part(
+        reader,
+        &[],
+        false,
+        number_of_lines_to_skip,
+    )
+}
+
+fn cfastq_reader_clean_up_after_long_fastq_read_from_part(
+    reader: &mut cfastq_reader,
+    part: &[u8],
+    mut last_in_file: bool,
+    mut lines_to_skip: u32,
+) -> Result<(), String> {
+    let mut in_line = false;
+    let mut scan = |part: &[u8]| {
+        for (pos, &symbol) in part.iter().enumerate() {
+            if symbol == b'\n' || symbol == b'\r' {
+                if in_line {
+                    lines_to_skip -= 1;
+                    in_line = false;
                 }
+            } else if lines_to_skip != 0 {
+                in_line = true;
+            } else if symbol == b'@' {
+                return Ok(Some(pos));
+            } else {
+                return Err("Wrong input file".to_string());
             }
-        } else if symb == b'\n' || symb == b'\r' {
-            number_of_lines_to_skip = number_of_lines_to_skip.saturating_sub(1);
-            state = 0;
+        }
+        Ok(None)
+    };
+
+    reader.part.clear();
+    if let Some(pos) = scan(part)? {
+        reader.part.extend_from_slice(&part[pos..]);
+    } else if !last_in_file {
+        let mut buffer = vec![0; reader.part_size as usize];
+        while !last_in_file {
+            let mut size = cfastq_reader_data_src_read(
+                &mut reader.data_src,
+                &mut buffer,
+                reader.part_size - 1,
+                &mut last_in_file,
+            )?;
+            if size == 0 {
+                break;
+            }
+            if last_in_file {
+                cfastq_reader_fix_eolif_needed(reader, &mut buffer, &mut size);
+            }
+            let part = &buffer[..size as usize];
+            if let Some(pos) = scan(part)? {
+                reader.part.extend_from_slice(&part[pos..]);
+                break;
+            }
         }
     }
-    reader.part_filled = 0;
-    reader.part.clear();
+    reader.part_filled = reader.part.len() as u64;
+    if lines_to_skip == 1 && in_line {
+        // A full final buffer may report EOF on the next read, after the
+        // quality line was scanned without a trailing line ending.
+        reader.missing_eol_at_eof = reader.missing_eol_at_eof.wrapping_add(1);
+        return Ok(());
+    }
+    if lines_to_skip != 0 {
+        return Err("Truncated FASTQ record".to_string());
+    }
     Ok(())
 }
 
@@ -7869,20 +7995,12 @@ pub fn cfastq_reader_get_part_new(
 
             if !reader.long_read_in_progress {
                 let emitted = pos;
-                let mut no_lines = 2u32;
-                let mut state = 0u32;
-                while pos < total {
-                    if state == 0 {
-                        if buff[pos] == b'\n' || buff[pos] == b'\r' {
-                            state = 1;
-                        }
-                    } else if buff[pos] == b'\n' || buff[pos] == b'\r' {
-                        no_lines = no_lines.saturating_sub(1);
-                        state = 0;
-                    }
-                    pos += 1;
-                }
-                cfastq_reader_clean_up_after_long_fastq_read(reader, no_lines)?;
+                cfastq_reader_clean_up_after_long_fastq_read_from_part(
+                    reader,
+                    &buff[pos..total],
+                    last_in_file,
+                    2,
+                )?;
                 buff.truncate(emitted);
                 return Ok(Some((buff, ReadType::LongRead)));
             }
@@ -7965,16 +8083,17 @@ pub fn cfastq_reader_get_part_new(
 
             reader.long_read_in_progress = false;
             let size = line_end[k + 1] as usize;
-            let number_of_lines_to_skip = if readed_lines == 2 {
-                2
-            } else if readed_lines == 3 {
-                1
-            } else {
+            if !matches!(readed_lines, 2 | 3) {
                 return Err(
                     "some error while reading fastq file, please contact authors".to_string(),
                 );
-            };
-            cfastq_reader_clean_up_after_long_fastq_read(reader, number_of_lines_to_skip)?;
+            }
+            cfastq_reader_clean_up_after_long_fastq_read_from_part(
+                reader,
+                &buff[size..total],
+                last_in_file,
+                2,
+            )?;
             buff.truncate(size);
             return Ok(Some((buff, ReadType::LongRead)));
         }
@@ -18216,18 +18335,32 @@ mod tests {
         let mut files = Vec::new();
         let mut expected = Vec::new();
         let mut total_bytes = 0;
-        for marker in [0x11, 0x22] {
-            let path = dir.join(format!("{marker}.bam"));
+        for marker in [Some(0x11), None, Some(0x22)] {
+            let path = dir.join(format!("{marker:?}.bam"));
             let mut raw = b"BAM\x01".to_vec();
-            raw.extend_from_slice(&[0; 8]);
-            let mut record = 32u32.to_le_bytes().to_vec();
-            record.extend_from_slice(&[marker; 32]);
-            raw.extend_from_slice(&record);
-            let compressed: Vec<u8> = raw.chunks(16).flat_map(make_bgzf).collect();
+            if let Some(marker) = marker {
+                let text = b"@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:1000\n";
+                raw.extend_from_slice(&(text.len() as i32).to_le_bytes());
+                raw.extend_from_slice(text);
+                raw.extend_from_slice(&1i32.to_le_bytes());
+                raw.extend_from_slice(&5i32.to_le_bytes());
+                raw.extend_from_slice(b"chr1\0");
+                raw.extend_from_slice(&1000i32.to_le_bytes());
+                let mut record = 32u32.to_le_bytes().to_vec();
+                record.extend_from_slice(&[marker; 32]);
+                raw.extend_from_slice(&record);
+                expected.push(record);
+            } else {
+                raw.extend_from_slice(&[0; 8]);
+            }
+            let compressed: Vec<u8> = raw
+                .chunks(13)
+                .chain(std::iter::once(&[][..]))
+                .flat_map(make_bgzf)
+                .collect();
             total_bytes += compressed.len() as u64;
             std::fs::write(&path, compressed).unwrap();
             files.push(path.to_string_lossy().into_owned());
-            expected.push(record);
         }
 
         for stop in [false, true] {
@@ -18311,6 +18444,45 @@ mod tests {
             result.unwrap_err(),
             "Error: BGZF CRC check error. Input file may be corrupted"
         );
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn bam_invalid_headers_fail_the_active_reader() {
+        let path = std::env::temp_dir().join(format!("kmc_bam_header_{}.bam", std::process::id()));
+        for (payload, expected) in [
+            (
+                b"BAD!\0\0\0\0".as_slice(),
+                "Error: BAM magic string missing",
+            ),
+            (
+                b"BAM\x01\x08\0\0\0@HD".as_slice(),
+                "Error: truncated BAM header",
+            ),
+            (
+                b"BAM\x01\xff\xff\xff\xff".as_slice(),
+                "Error: invalid BAM header length or reference count",
+            ),
+        ] {
+            std::fs::write(&path, make_bgzf(payload)).unwrap();
+            let params = stage1_params {
+                input_file_type: InputFileType::Bam,
+                input_files: vec![path.to_string_lossy().into_owned()],
+                percent_progress_observer_set: true,
+                ..Default::default()
+            };
+            let (parts, _splitter) = std::sync::mpsc::sync_channel(1);
+            let result = cbinary_files_readers_process(
+                &params,
+                InputType::Bam,
+                1 << 20,
+                6 << 20,
+                2,
+                None,
+                &parts,
+            );
+            assert_eq!(result.unwrap_err(), expected);
+        }
         std::fs::remove_file(path).unwrap();
     }
 
@@ -19541,7 +19713,7 @@ mod tests {
         bam.extend_from_slice(&5i32.to_le_bytes());
         bam.extend_from_slice(b"xy");
 
-        cfastq_reader_prepare_part_for_splitter(&mut reader, &bam, 0, 11);
+        cfastq_reader_prepare_part_for_splitter(&mut reader, &bam, 0, 11).unwrap();
         assert_eq!(reader.bam_current_file_no, Some(11));
         assert_eq!(
             reader.pushed_parts,
@@ -19550,7 +19722,7 @@ mod tests {
         assert_eq!(reader.bam_prev_part_size, 6);
         assert_eq!(reader.bam_prev_part_data, b"\x05\0\0\0xy");
 
-        cfastq_reader_prepare_part_for_splitter(&mut reader, b"z12", 1, 11);
+        cfastq_reader_prepare_part_for_splitter(&mut reader, b"z12", 1, 11).unwrap();
         assert_eq!(
             reader.pushed_parts,
             vec![
@@ -20418,14 +20590,32 @@ mod tests {
                 InputType::Fasta,
                 format!(">long\n{sequence}\n"),
                 ">next\nAACCGGTT\n",
+                2,
             ),
             (
                 InputType::Fastq,
                 format!("@long\n{sequence}\n+\n{quality}\n"),
                 "@next\nAACCGGTT\n+\nIIIIIIII\n",
+                2,
+            ),
+            (
+                InputType::Fastq,
+                format!("@long\r\n{sequence}\r\n+\r\n{quality}\r\n"),
+                "@next\r\nAACCGGTT\r\n+\r\nIIIIIIII\r\n",
+                2,
+            ),
+            (
+                InputType::Fastq,
+                format!(
+                    "@long\r\n{}\r\n+\r\n{}\r\n",
+                    &sequence[..40],
+                    &quality[..40]
+                ),
+                "@next\r\nAACCGGTT\r\n+\r\nIIIIIIII\r\n",
+                1,
             ),
         ];
-        for (file_type, prefix, final_record) in cases {
+        for (file_type, prefix, final_record, long_parts) in cases {
             let data = prefix + final_record;
             let packs = data
                 .as_bytes()
@@ -20447,14 +20637,72 @@ mod tests {
                 .collect::<Vec<_>>();
             let mut reader = cfastq_reader_cfastq_reader(file_type, 5, packs);
             reader.part_size = 64;
-            for _ in 0..2 {
+            for _ in 0..long_parts {
                 let (_, read_type) = cfastq_reader_get_part_new(&mut reader).unwrap().unwrap();
                 assert_eq!(read_type, ReadType::LongRead);
             }
             let (last, read_type) = cfastq_reader_get_part_new(&mut reader).unwrap().unwrap();
             assert_eq!(read_type, ReadType::NormalRead);
             assert_eq!(last, final_record.as_bytes());
+            while let Some((part, _)) = cfastq_reader_get_part_new(&mut reader).unwrap() {
+                assert!(part.is_empty());
+            }
         }
+    }
+
+    #[test]
+    fn fastq_long_read_cleanup_rejects_truncation_at_the_file_boundary() {
+        let incomplete = format!("@long\r\n{}\r\n+\r\n", "A".repeat(74));
+        let final_record = b"@next\r\nAACCGGTT\r\n+\r\nIIIIIIII\r\n";
+        let packs = vec![
+            (
+                incomplete.into_bytes(),
+                FilePart::Begin,
+                CompressionType::Plain,
+            ),
+            (Vec::new(), FilePart::End, CompressionType::Plain),
+            (
+                final_record.to_vec(),
+                FilePart::Begin,
+                CompressionType::Plain,
+            ),
+            (Vec::new(), FilePart::End, CompressionType::Plain),
+        ];
+        let mut reader = cfastq_reader_cfastq_reader(InputType::Fastq, 5, packs);
+        reader.part_size = 64;
+        let (_, read_type) = cfastq_reader_get_part_new(&mut reader).unwrap().unwrap();
+        assert_eq!(read_type, ReadType::LongRead);
+        assert_eq!(
+            cfastq_reader_get_part_new(&mut reader).unwrap_err(),
+            "Truncated FASTQ record",
+        );
+        let (part, read_type) = cfastq_reader_get_part_new(&mut reader).unwrap().unwrap();
+        assert_eq!(
+            (part.as_slice(), read_type),
+            (final_record.as_slice(), ReadType::NormalRead)
+        );
+    }
+
+    #[test]
+    fn fastq_long_read_cleanup_accepts_a_full_final_part_without_line_ending() {
+        let sequence = "A".repeat(116);
+        let quality = "I".repeat(116);
+        let data = format!("@long\r\n{sequence}\r\n+\r\n{quality}");
+        let packs = vec![
+            (data.into_bytes(), FilePart::Begin, CompressionType::Plain),
+            (Vec::new(), FilePart::End, CompressionType::Plain),
+        ];
+        let mut reader = cfastq_reader_cfastq_reader(InputType::Fastq, 5, packs);
+        reader.part_size = 64;
+        let mut long_parts = 0;
+        while let Some((part, read_type)) = cfastq_reader_get_part_new(&mut reader).unwrap() {
+            if !part.is_empty() {
+                assert_eq!(read_type, ReadType::LongRead);
+                long_parts += 1;
+            }
+        }
+        assert_eq!(long_parts, 3);
+        assert_eq!(reader.missing_eol_at_eof, 1);
     }
 
     #[test]

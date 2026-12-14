@@ -6,12 +6,12 @@ Rust port of [KMC](https://github.com/refresh-bio/KMC), a disk-based k-mer count
 
 This is an experimental, LLM-assisted translation that targets the behavior of the pinned C++ release. That includes output-affecting quirks that matter for reproducing results. Use the upstream release as a reference when validating a workflow and report issues with the Rust port in this repository.
 
-The counter accepts FASTA, FASTQ, gzip-compressed text inputs, BAM, and KMC databases. It writes KMC and KFF and can estimate k-mer histograms. The companion tools list, transform, and compare databases. The CLI uses Clap and accepts upstream compact switches such as `-k31` and `-ci2`.
+The counter accepts FASTA, FASTQ, gzip-compressed text inputs, BAM, and KMC databases. It writes KMC and KFF and can estimate k-mer histograms. `kmc_tools` supports database inspection, transforms, comparison, set operations, expressions, and read filtering. The CLIs use Clap and accept upstream compact switches such as `-k31` and `-ci2`.
 
 ### Translation gaps
 
 - The [counting pipeline function map](analysis/ccc/counting-pipeline.md) tracks which translations the counter executes. It records the remaining differences in strict-mode worker lifetime and BAM input handling.
-- Sorted KMC2 and KFF readers use a direct merge. Some upstream worker scheduling remains open.
+- The [tools function map](analysis/ccc/tools-pipeline.md) records how the `kmc_tools` workers and operations map to KMC, including differences in bundle representation and queue scheduling.
 - KMC2 bin order can vary between implementations. Compare k-mers and their counts when verifying database equivalence.
 
 ## Building

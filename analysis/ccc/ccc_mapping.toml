@@ -1748,7 +1748,7 @@ other = "CWFastqReader::~CWFastqReader"
 other_path = "KMC/kmc_tools/fastq_reader.cpp"
 
 [[entries]]
-rust = "cwfastq_reader_operator"
+rust = "cwfastq_reader_operator_stream"
 rust_path = "src/kmc_tools.rs"
 other = "CWFastqReader::operator()"
 other_path = "KMC/kmc_tools/fastq_reader.cpp"
@@ -1856,7 +1856,7 @@ other = "CWFastqWriter::CWFastqWriter"
 other_path = "KMC/kmc_tools/fastq_writer.cpp"
 
 [[entries]]
-rust = "cwfastq_writer_operator"
+rust = "cwfastq_writer_operator_stream"
 rust_path = "src/kmc_tools.rs"
 other = "CWFastqWriter::operator()"
 other_path = "KMC/kmc_tools/fastq_writer.cpp"
@@ -2072,7 +2072,7 @@ other = "CFastqFilter::Process"
 other_path = "KMC/kmc_tools/fastq_filter.cpp"
 
 [[entries]]
-rust = "cwfastq_filter_operator"
+rust = "cwfastq_filter_operator_stream"
 rust_path = "src/kmc_tools.rs"
 other = "CWFastqFilter::operator()"
 other_path = "KMC/kmc_tools/fastq_filter.cpp"
@@ -2424,6 +2424,30 @@ rust = "process_transform_oper"
 rust_path = "src/kmc_tools.rs"
 other = "ProcessTransformOper"
 other_path = "KMC/kmc_tools/kmc_tools.cpp"
+
+[[entries]]
+rust = "ckffdb_writer_process_bundle_data"
+rust_path = "src/kmc_tools.rs"
+other = "ProcessBundleData"
+other_path = "KMC/kmc_tools/kff_db_writer.h"
+
+[[entries]]
+rust = "csimple_operation_process_with_notifiers"
+rust_path = "src/kmc_tools.rs"
+other = "process_impl"
+other_path = "KMC/kmc_tools/operations.h"
+
+[[entries]]
+rust = "cparameters_parser_get_expression_root"
+rust_path = "src/kmc_tools.rs"
+other = "CParametersParser::GetExpressionRoot"
+other_path = "KMC/kmc_tools/parameters_parser.h"
+
+[[entries]]
+rust = "cparser_get_expression_root"
+rust_path = "src/kmc_tools.rs"
+other = "CParser::GetExpressionRoot"
+other_path = "KMC/kmc_tools/parser.h"
 
 [[entries]]
 rust = "info"

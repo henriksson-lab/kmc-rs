@@ -163,3 +163,116 @@ fn tools_prints_operation_usage_for_an_incompatible_flag() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("kmc_tools transform <input>"));
 }
+
+#[test]
+fn tools_merges_sorted_kmc2_and_kff_inputs_across_workers() {
+    let directory = TestDirectory::new();
+    let mut random = 17u64;
+    let mut input = String::new();
+    for read in 0..1024 {
+        input.push_str(&format!(">read-{read}\n"));
+        for _ in 0..100 {
+            random ^= random << 13;
+            random ^= random >> 7;
+            random ^= random << 17;
+            input.push(char::from(b"ACGT"[(random & 3) as usize]));
+        }
+        input.push('\n');
+    }
+    fs::write(directory.0.join("reads.fa"), input).unwrap();
+    let counter = env!("CARGO_BIN_EXE_kmc");
+    let tools = env!("CARGO_BIN_EXE_kmc_tools");
+    run(
+        counter,
+        &["-k17", "-t2", "-ci1", "-hp", "-fa", "reads.fa", "kmc2", "."],
+        &directory.0,
+    );
+    run(
+        counter,
+        &[
+            "-k17", "-t2", "-ci1", "-hp", "-fa", "-okff", "reads.fa", "reads", ".",
+        ],
+        &directory.0,
+    );
+
+    for input in ["kmc2", "reads.kff"] {
+        run(
+            tools,
+            &["-t1", "-hp", "transform", input, "dump", "-s", "serial.tsv"],
+            &directory.0,
+        );
+        let serial = fs::read(directory.0.join("serial.tsv")).unwrap();
+        assert!(serial.iter().filter(|&&byte| byte == b'\n').count() > 65_536);
+        for threads in ["-t3", "-t6"] {
+            run(
+                tools,
+                &[
+                    threads,
+                    "-hp",
+                    "transform",
+                    input,
+                    "dump",
+                    "-s",
+                    "parallel.tsv",
+                ],
+                &directory.0,
+            );
+            assert_eq!(fs::read(directory.0.join("parallel.tsv")).unwrap(), serial);
+        }
+    }
+
+    assert_eq!(
+        run(
+            tools,
+            &["-t6", "-hp", "compare", "kmc2", "reads.kff"],
+            &directory.0
+        ),
+        "DB Equals\n"
+    );
+
+    fs::write(
+        directory.0.join("other.fa"),
+        format!(">other\n{}\n", "A".repeat(100)),
+    )
+    .unwrap();
+    run(
+        counter,
+        &[
+            "-k17", "-t2", "-ci1", "-hp", "-fa", "other.fa", "other", ".",
+        ],
+        &directory.0,
+    );
+    let compared = Command::new(tools)
+        .args(["-t8", "-hp", "compare", "kmc2", "other"])
+        .current_dir(&directory.0)
+        .output()
+        .unwrap();
+    assert_eq!(compared.status.code(), Some(1));
+    assert_eq!(compared.stdout, b"DB Differs\n");
+
+    let prefix = directory.0.join("kmc2.kmc_pre");
+    let mut bytes = fs::read(&prefix).unwrap();
+    let header_size =
+        u32::from_le_bytes(bytes[bytes.len() - 8..bytes.len() - 4].try_into().unwrap());
+    let header = bytes.len() - 8 - header_size as usize;
+    let signature = u32::from_le_bytes(bytes[header + 16..header + 20].try_into().unwrap());
+    let lut_end = header - ((1 << (signature * 2)) + 1) * 4;
+    let bad_offset = (12..lut_end - 8)
+        .step_by(8)
+        .find(|&offset| bytes[offset..offset + 8] == bytes[offset + 8..offset + 16])
+        .unwrap();
+    let offset = u64::from_le_bytes(bytes[bad_offset..bad_offset + 8].try_into().unwrap());
+    bytes[bad_offset..bad_offset + 8].copy_from_slice(&(offset + 1).to_le_bytes());
+    fs::write(prefix, bytes).unwrap();
+    for sorted in [None, Some("-s")] {
+        let malformed = Command::new(tools)
+            .args(["-t6", "-hp", "transform", "kmc2", "dump"])
+            .args(sorted)
+            .arg("malformed.tsv")
+            .current_dir(&directory.0)
+            .output()
+            .unwrap();
+        assert_eq!(malformed.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&malformed.stderr).contains("inconsistent offsets"));
+    }
+}

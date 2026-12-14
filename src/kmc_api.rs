@@ -952,17 +952,11 @@ pub fn ckmcfile_open_for_ra(file: &mut ckmcfile, file_name: &str) -> bool {
     if file.file_pre.is_some() || file.file_suf.is_some() || !file.pre_data.is_empty() {
         return false;
     }
-    let pre_path = format!("{file_name}.kmc_pre");
-    let suf_path = format!("{file_name}.kmc_suf");
-    let Some((pre, size)) = ckmcfile_open_asingle_file(&pre_path, b"KMCP") else {
+    let Some((mut opened, suf)) = ckmcfile_prepare_open(file_name, KmcFileOpenMode::OpenedForRa)
+    else {
         return false;
     };
-    file.pre_path = pre_path;
-    file.file_pre = Some(Arc::new(Mutex::new(pre)));
-    let _ = ckmcfile_read_params_from_prefix_file_buf(file, size, KmcFileOpenMode::OpenedForRa);
-    let Some((suf, suf_size)) = ckmcfile_open_asingle_file(&suf_path, b"KMCS") else {
-        return false;
-    };
+    let suf_size = opened.suffix_file_total_to_read;
     let Ok(suf_len) = usize::try_from(suf_size) else {
         return false;
     };
@@ -973,15 +967,9 @@ pub fn ckmcfile_open_for_ra(file: &mut ckmcfile, file_name: &str) -> bool {
     if suf.take(suf_size).read_to_end(&mut suffix).is_err() || suffix.len() != suf_len {
         return false;
     }
-    file.suf_path = suf_path;
-    file.sufix_file_buf = suffix;
-    file.suffix_file_total_to_read = suf_size;
-    file.suf_file_left_to_read = 0;
-    file.is_opened = KmcFileOpenMode::OpenedForRa;
-    file.end_of_file = false;
-    file.index_in_partial_buf = 0;
-    file.sufix_number = 0;
-    file.prefix_listing_pos = 1;
+    opened.sufix_file_buf = suffix;
+    opened.is_opened = KmcFileOpenMode::OpenedForRa;
+    *file = opened;
     true
 }
 
@@ -995,32 +983,44 @@ pub fn ckmcfile_open_for_listing(file: &mut ckmcfile, file_name: &str) -> bool {
     {
         return false;
     }
-    let pre_path = format!("{file_name}.kmc_pre");
-    let suf_path = format!("{file_name}.kmc_suf");
-    let Some((pre, size)) = ckmcfile_open_asingle_file(&pre_path, b"KMCP") else {
+    let Some((mut opened, suf)) =
+        ckmcfile_prepare_open(file_name, KmcFileOpenMode::OpenedForListing)
+    else {
         return false;
     };
-    file.pre_path = pre_path;
-    file.file_pre = Some(Arc::new(Mutex::new(pre)));
-    let _ =
-        ckmcfile_read_params_from_prefix_file_buf(file, size, KmcFileOpenMode::OpenedForListing);
-    let Some((suf, suf_size)) = ckmcfile_open_asingle_file(&suf_path, b"KMCS") else {
-        return false;
-    };
-    file.suf_path = suf_path;
-    file.file_suf = Some(Arc::new(Mutex::new(suf)));
-    file.suffix_file_total_to_read = suf_size;
-    file.suf_file_left_to_read = suf_size;
-    if !ckmcfile_reload_sufix_file_buf(file) {
-        ckmcfile_destructor_ckmcfile(file);
+    opened.file_suf = Some(Arc::new(Mutex::new(suf)));
+    opened.suf_file_left_to_read = opened.suffix_file_total_to_read;
+    if !ckmcfile_reload_sufix_file_buf(&mut opened) {
         return false;
     }
-    file.is_opened = KmcFileOpenMode::OpenedForListing;
-    file.end_of_file = file.total_kmers == 0;
-    file.index_in_partial_buf = 0;
-    file.sufix_number = 0;
-    file.prefix_listing_pos = 1;
+    opened.is_opened = KmcFileOpenMode::OpenedForListing;
+    opened.end_of_file = opened.total_kmers == 0;
+    *file = opened;
     true
+}
+
+fn ckmcfile_prepare_open(file_name: &str, open_mode: KmcFileOpenMode) -> Option<(ckmcfile, File)> {
+    let pre_path = format!("{file_name}.kmc_pre");
+    let suf_path = format!("{file_name}.kmc_suf");
+    let (pre, size) = ckmcfile_open_asingle_file(&pre_path, b"KMCP")?;
+    let mut opened = ckmcfile {
+        pre_path,
+        suf_path,
+        file_pre: Some(Arc::new(Mutex::new(pre))),
+        ..ckmcfile::default()
+    };
+    if !ckmcfile_read_params_from_prefix_file_buf(&mut opened, size, open_mode) {
+        return None;
+    }
+    let (suf, suf_size) = ckmcfile_open_asingle_file(&opened.suf_path, b"KMCS")?;
+    let expected_size = opened
+        .total_kmers
+        .checked_mul(u64::from(opened.sufix_rec_size))?;
+    if suf_size != expected_size {
+        return None;
+    }
+    opened.suffix_file_total_to_read = suf_size;
+    Some((opened, suf))
 }
 
 #[doc = "Original function: CKMCFile::CKMCFile (KMC/kmc_api/kmc_file.cpp:102)"]
@@ -1075,7 +1075,8 @@ pub fn ckmcfile_read_params_from_prefix_file_buf(
     mut size: u64,
     open_mode: KmcFileOpenMode,
 ) -> bool {
-    let file_len = if file.file_pre.is_some() {
+    let on_disk = file.file_pre.is_some();
+    let file_len = if on_disk {
         size.saturating_add(8)
     } else {
         file.pre_data.len() as u64
@@ -1128,28 +1129,68 @@ pub fn ckmcfile_read_params_from_prefix_file_buf(
         return false;
     }
 
-    let Some(header_offset) = read_byte(file_len - 8).map(u64::from) else {
+    let header_offset = if on_disk {
+        read_u32(file_len - 8).map(u64::from)
+    } else {
+        read_byte(file_len - 8).map(u64::from)
+    };
+    let Some(header_offset) = header_offset else {
         return false;
     };
     size = size.saturating_sub(4);
-    let header_start = file_len.saturating_sub(header_offset + 8);
+    let Some(header_start) = file_len.checked_sub(header_offset + 8) else {
+        return false;
+    };
+    if on_disk && (header_start < 4 || header_offset < if kmc_version == 0x200 { 40 } else { 36 }) {
+        return false;
+    }
 
-    file.kmer_length = read_u32(header_start).unwrap_or(0);
-    file.mode = read_u32(header_start + 4).unwrap_or(0);
+    let (Some(kmer_length), Some(mode), Some(counter_size), Some(lut_prefix_length)) = (
+        read_u32(header_start),
+        read_u32(header_start + 4),
+        read_u32(header_start + 8),
+        read_u32(header_start + 12),
+    ) else {
+        return false;
+    };
+    file.kmer_length = kmer_length;
+    file.mode = mode;
     if file.mode != 0 {
         eprint!("Error: Quake quake compatible counters are not supported anymore\n");
         return false;
     }
-    file.counter_size = read_u32(header_start + 8).unwrap_or(0);
-    file.lut_prefix_length = read_u32(header_start + 12).unwrap_or(0);
+    file.counter_size = counter_size;
+    file.lut_prefix_length = lut_prefix_length;
+    if on_disk
+        && (kmer_length == 0
+            || counter_size > 8
+            || lut_prefix_length > 31
+            || !kmer_length
+                .checked_sub(lut_prefix_length)
+                .is_some_and(|len| len % 4 == 0))
+    {
+        return false;
+    }
 
     if kmc_version == 0x200 {
-        file.signature_len = read_u32(header_start + 16).unwrap_or(0);
-        file.min_count = read_u32(header_start + 20).unwrap_or(0);
+        let (Some(signature_len), Some(min_count), Some(max_count), Some(total_kmers)) = (
+            read_u32(header_start + 16),
+            read_u32(header_start + 20),
+            read_u32(header_start + 24),
+            read_u64(header_start + 28),
+        ) else {
+            return false;
+        };
+        if on_disk && (signature_len > kmer_length || signature_len > 15 || lut_prefix_length > 15)
+        {
+            return false;
+        }
+        file.signature_len = signature_len;
+        file.min_count = min_count;
         file.original_min_count = file.min_count;
-        file.max_count = read_u32(header_start + 24).unwrap_or(0) as u64;
+        file.max_count = u64::from(max_count);
         file.original_max_count = file.max_count;
-        file.total_kmers = read_u64(header_start + 28).unwrap_or(0);
+        file.total_kmers = total_kmers;
         file.both_strands = read_byte(header_start + 36).unwrap_or(1) == 0;
 
         let signature_map_size = 1usize
@@ -1161,11 +1202,30 @@ pub fn ckmcfile_read_params_from_prefix_file_buf(
         if signature_map_bytes as u64 > file_len {
             return false;
         }
-        let lut_area_size = size.saturating_sub(signature_map_bytes as u64 + header_offset + 8);
         file.single_lut_size = 1u32.wrapping_shl(file.lut_prefix_length.wrapping_mul(2));
+        let lut_area_size = if on_disk {
+            let Some(bytes) = header_start
+                .checked_sub(signature_map_bytes as u64)
+                .and_then(|start| start.checked_sub(12))
+            else {
+                return false;
+            };
+            if bytes % (8 * u64::from(file.single_lut_size)) != 0
+                || (bytes == 0 && total_kmers != 0)
+            {
+                return false;
+            }
+            bytes
+        } else {
+            size.saturating_sub(signature_map_bytes as u64 + header_offset + 8)
+        };
         let sig_start = 4 + lut_area_size + 8;
-        let mut signature_bytes = vec![0; signature_map_bytes];
-        read(sig_start, &mut signature_bytes);
+        let Some(mut signature_bytes) = ckmcfile_allocate_bytes(signature_map_bytes) else {
+            return false;
+        };
+        if !read(sig_start, &mut signature_bytes) {
+            return false;
+        }
         file.signature_map = signature_bytes
             .chunks_exact(4)
             .map(|chunk| u32::from_le_bytes(chunk.try_into().unwrap()))
@@ -1195,7 +1255,12 @@ pub fn ckmcfile_read_params_from_prefix_file_buf(
             file.prefix_file_buffer_for_listing_mode = Some(buffer);
             file.prefix_file_buf.clear();
         } else {
-            let mut lut_bytes = vec![0; lut_area_size as usize + 8];
+            let Ok(length) = usize::try_from(lut_area_size + 8) else {
+                return false;
+            };
+            let Some(mut lut_bytes) = ckmcfile_allocate_bytes(length) else {
+                return false;
+            };
             if !read(4, &mut lut_bytes) {
                 return false;
             }
@@ -1206,19 +1271,37 @@ pub fn ckmcfile_read_params_from_prefix_file_buf(
             file.prefix_file_buf[last_data_index as usize] = file.total_kmers.wrapping_add(1);
         }
     } else {
+        let (Some(min_count), Some(max_count_lo), Some(total_kmers)) = (
+            read_u32(header_start + 16),
+            read_u32(header_start + 20),
+            read_u64(header_start + 24),
+        ) else {
+            return false;
+        };
         file.signature_len = 0;
-        file.min_count = read_u32(header_start + 16).unwrap_or(0);
+        file.min_count = min_count;
         file.original_min_count = file.min_count;
-        let max_count_lo = read_u32(header_start + 20).unwrap_or(0);
-        file.total_kmers = read_u64(header_start + 24).unwrap_or(0);
+        file.total_kmers = total_kmers;
         file.both_strands = read_byte(header_start + 32).unwrap_or(1) == 0;
         let max_count_hi = read_u32(header_start + 33).unwrap_or(0);
         file.max_count = max_count_lo as u64 + ((max_count_hi as u64) << 32);
         file.original_max_count = file.max_count;
-        let prefix_file_buf_size = 1usize
-            .wrapping_shl(file.lut_prefix_length.wrapping_mul(2))
-            .wrapping_add(1);
+        let prefix_shift = file.lut_prefix_length.wrapping_mul(2);
+        let prefix_file_buf_size = if on_disk {
+            let Some(entries) = 1usize
+                .checked_shl(prefix_shift)
+                .and_then(|n| n.checked_add(1))
+            else {
+                return false;
+            };
+            entries
+        } else {
+            1usize.wrapping_shl(prefix_shift).wrapping_add(1)
+        };
         let last_data_index = prefix_file_buf_size.wrapping_sub(1);
+        if on_disk && (last_data_index as u64 > (header_start - 4) / 8) {
+            return false;
+        }
         if open_mode == KmcFileOpenMode::OpenedForListing {
             let mut in_memory = Vec::new();
             if file.file_pre.is_none() && last_data_index as u64 <= file_len / 8 {
@@ -1245,7 +1328,12 @@ pub fn ckmcfile_read_params_from_prefix_file_buf(
             if prefix_file_buf_size as u64 > file_len / 8 {
                 return false;
             }
-            let mut lut_bytes = vec![0; prefix_file_buf_size * 8];
+            let Some(length) = prefix_file_buf_size.checked_mul(8) else {
+                return false;
+            };
+            let Some(mut lut_bytes) = ckmcfile_allocate_bytes(length) else {
+                return false;
+            };
             if !read(4, &mut lut_bytes) {
                 return false;
             }
@@ -1268,6 +1356,13 @@ pub fn ckmcfile_read_params_from_prefix_file_buf(
         file.pre_data.clear();
     }
     true
+}
+
+fn ckmcfile_allocate_bytes(length: usize) -> Option<Vec<u8>> {
+    let mut buffer = Vec::new();
+    buffer.try_reserve_exact(length).ok()?;
+    buffer.resize(length, 0);
+    Some(buffer)
 }
 
 #[doc = "Original function: CKMCFile::CheckKmer (KMC/kmc_api/kmc_file.cpp:333)"]
@@ -2598,6 +2693,19 @@ pub fn ckmcfile_binary_search(
 mod tests {
     use super::*;
 
+    fn create_fixture_dir(name: &str) -> std::path::PathBuf {
+        let parent = std::env::temp_dir();
+        for id in 0u64.. {
+            let dir = parent.join(format!("{name}_{}_{id}", std::process::id()));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => return dir,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("{}: {error}", dir.display()),
+            }
+        }
+        unreachable!("fixture directory IDs exhausted")
+    }
+
     #[test]
     fn kmc_file_accessors_and_min_max_lifecycle_match_cpp_shell() {
         let mut file = ckmcfile_ckmcfile();
@@ -2954,25 +3062,26 @@ mod tests {
         ));
         assert_eq!(file.mode, 1);
 
-        let dir = std::env::temp_dir().join(format!("kmc_api_bad_mode_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = create_fixture_dir("kmc_api_bad_mode");
         let prefix = dir.join("db");
         std::fs::write(prefix.with_extension("kmc_pre"), &kmc1_mode_error).unwrap();
         std::fs::write(prefix.with_extension("kmc_suf"), b"KMCSKMCS").unwrap();
         let mut opened = ckmcfile_ckmcfile();
-        assert!(ckmcfile_open_for_listing(
+        assert!(!ckmcfile_open_for_listing(
             &mut opened,
             prefix.to_str().unwrap()
         ));
-        assert_eq!(opened.mode, 1);
-        assert_eq!(opened.is_opened, KmcFileOpenMode::OpenedForListing);
+        assert_eq!(opened.mode, 0);
+        assert_eq!(opened.is_opened, KmcFileOpenMode::Closed);
+        assert!(opened.file_pre.is_none());
         let mut opened_ra = ckmcfile_ckmcfile();
-        assert!(ckmcfile_open_for_ra(
+        assert!(!ckmcfile_open_for_ra(
             &mut opened_ra,
             prefix.to_str().unwrap()
         ));
-        assert_eq!(opened_ra.mode, 1);
-        assert_eq!(opened_ra.is_opened, KmcFileOpenMode::OpenedForRa);
+        assert_eq!(opened_ra.mode, 0);
+        assert_eq!(opened_ra.is_opened, KmcFileOpenMode::Closed);
+        assert!(opened_ra.file_pre.is_none());
         std::fs::remove_file(prefix.with_extension("kmc_pre")).unwrap();
         std::fs::remove_file(prefix.with_extension("kmc_suf")).unwrap();
 
@@ -2983,12 +3092,12 @@ mod tests {
         std::fs::write(invalid_prefix.with_extension("kmc_pre"), &invalid_version).unwrap();
         std::fs::write(invalid_prefix.with_extension("kmc_suf"), b"KMCSKMCS").unwrap();
         let mut invalid_opened = ckmcfile_ckmcfile();
-        assert!(ckmcfile_open_for_ra(
+        assert!(!ckmcfile_open_for_ra(
             &mut invalid_opened,
             invalid_prefix.to_str().unwrap()
         ));
-        assert_eq!(invalid_opened.kmc_version, 123);
-        assert_eq!(invalid_opened.is_opened, KmcFileOpenMode::OpenedForRa);
+        assert_eq!(invalid_opened.kmc_version, 0);
+        assert_eq!(invalid_opened.is_opened, KmcFileOpenMode::Closed);
         std::fs::remove_file(invalid_prefix.with_extension("kmc_pre")).unwrap();
         std::fs::remove_file(invalid_prefix.with_extension("kmc_suf")).unwrap();
         std::fs::remove_dir(dir).unwrap();
@@ -3125,9 +3234,74 @@ mod tests {
     }
 
     #[test]
+    fn kmc2_file_rejects_bad_geometry_and_preserves_a_previous_ra_open() {
+        let dir = create_fixture_dir("kmc_api_kmc2");
+        let db = dir.join("db");
+        let mut pre = b"KMCP".to_vec();
+        for value in [0u64, 1, 1, 1, 1] {
+            pre.extend_from_slice(&value.to_le_bytes());
+        }
+        pre.extend_from_slice(&[0; 20]);
+        let header_start = pre.len();
+        for value in [5u32, 0, 1, 1, 1, 1, 255] {
+            pre.extend_from_slice(&value.to_le_bytes());
+        }
+        pre.extend_from_slice(&1u64.to_le_bytes());
+        pre.push(0);
+        pre.extend_from_slice(&0x200u32.to_le_bytes());
+        let header_size = (pre.len() - header_start) as u32;
+        pre.extend_from_slice(&header_size.to_le_bytes());
+        pre.extend_from_slice(b"KMCP");
+        std::fs::write(db.with_extension("kmc_pre"), &pre).unwrap();
+        std::fs::write(db.with_extension("kmc_suf"), b"KMCSlKMCS").unwrap();
+
+        let mut file = ckmcfile_ckmcfile();
+        assert!(ckmcfile_open_for_ra(&mut file, db.to_str().unwrap()));
+        let mut kmer = ckmer_api_ckmer_api(5);
+        assert!(ckmer_api_from_string(&mut kmer, "ACGTA"));
+        let mut count = 0;
+        assert!(ckmcfile_check_kmer(&file, &kmer, &mut count));
+        assert_eq!(count, 7);
+        let mut listing = ckmcfile_ckmcfile();
+        assert!(ckmcfile_open_for_listing(
+            &mut listing,
+            db.to_str().unwrap()
+        ));
+        assert!(ckmcfile_read_next_kmer(&mut listing, &mut kmer, &mut count));
+        assert_eq!(ckmer_api_to_string(&kmer), "ACGTA");
+        assert!(ckmcfile_close(&mut listing));
+
+        for (field, invalid) in [(12, 6u32), (16, 6), (8, 9)] {
+            let mut corrupted = pre.clone();
+            let start = header_start + field;
+            corrupted[start..start + 4].copy_from_slice(&invalid.to_le_bytes());
+            std::fs::write(db.with_extension("kmc_pre"), corrupted).unwrap();
+            assert!(!ckmcfile_open_for_listing(
+                &mut listing,
+                db.to_str().unwrap()
+            ));
+            assert!(!ckmcfile_open_for_ra(&mut file, db.to_str().unwrap()));
+            assert!(ckmcfile_check_kmer(&file, &kmer, &mut count));
+            assert_eq!(count, 7);
+        }
+
+        pre[header_start + 8..header_start + 12].fill(0);
+        std::fs::write(db.with_extension("kmc_pre"), pre).unwrap();
+        std::fs::write(db.with_extension("kmc_suf"), b"KMCSlKMCS").unwrap();
+        assert!(ckmcfile_open_for_listing(
+            &mut listing,
+            db.to_str().unwrap()
+        ));
+        assert!(ckmcfile_read_next_kmer(&mut listing, &mut kmer, &mut count));
+        assert_eq!(count, 1);
+        assert!(ckmcfile_close(&mut listing));
+        assert!(ckmcfile_close(&mut file));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn kmc_file_reads_small_kmc1_fixture_for_listing_and_ra() {
-        let dir = std::env::temp_dir().join(format!("kmc_api_fixture_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = create_fixture_dir("kmc_api_fixture");
         let prefix = dir.join("tiny");
 
         let mut pre = Vec::new();
@@ -3166,16 +3340,11 @@ mod tests {
             missing_listing_prefix.to_str().unwrap()
         ));
         std::fs::write(missing_listing_prefix.with_extension("kmc_suf"), &suf).unwrap();
-        assert!(!ckmcfile_open_for_listing(
+        assert!(ckmcfile_open_for_listing(
             &mut missing_listing,
             missing_listing_prefix.to_str().unwrap()
         ));
-        let mut fresh_listing = ckmcfile_ckmcfile();
-        assert!(ckmcfile_open_for_listing(
-            &mut fresh_listing,
-            missing_listing_prefix.to_str().unwrap()
-        ));
-        assert!(ckmcfile_close(&mut fresh_listing));
+        assert!(ckmcfile_close(&mut missing_listing));
 
         let missing_ra_prefix = dir.join("missing_ra_suffix");
         std::fs::write(missing_ra_prefix.with_extension("kmc_pre"), &pre).unwrap();
@@ -3191,7 +3360,23 @@ mod tests {
         ));
         assert!(ckmcfile_close(&mut missing_ra));
 
+        let truncated = [&suf[..5], &suf[6..]].concat();
+        std::fs::write(prefix.with_extension("kmc_suf"), truncated).unwrap();
+        let mut retry = ckmcfile_ckmcfile();
+        assert!(!ckmcfile_open_for_listing(
+            &mut retry,
+            prefix.to_str().unwrap()
+        ));
+        assert!(!ckmcfile_open_for_ra(&mut retry, prefix.to_str().unwrap()));
+        assert!(retry.file_pre.is_none());
+        assert!(retry.file_suf.is_none());
+        assert_eq!(retry.is_opened, KmcFileOpenMode::Closed);
         std::fs::write(prefix.with_extension("kmc_suf"), &suf).unwrap();
+        assert!(ckmcfile_open_for_listing(
+            &mut retry,
+            prefix.to_str().unwrap()
+        ));
+        assert!(ckmcfile_close(&mut retry));
 
         let mut listing = ckmcfile_ckmcfile();
         assert!(ckmcfile_open_for_listing(

@@ -44,4 +44,8 @@ Strict mode uses the configured uncompactor and merger counts. The sorter derive
 
 BAM uses the mapped decoded-part and split-record memory-pool calls. Raw Stage 1 progress counts bytes for text, gzip, and BAM inputs, and records for KMC input. Rust continues to accept BAM streams without the conventional empty BGZF EOF marker. The pinned C++ reader requires that marker. Compressed BAM input uses the bounded Rust recycler.
 
+The Rust reader handles BAM headers across decoded chunks and reports malformed or truncated headers. Long FASTQ cleanup handles CRLF across refill boundaries and checks for truncated quality within the same file.
+
+The experimental `-hc` mode can miss k-mers when a homopolymer spans a reader chunk. A single FASTA read consisting of `AC`, 20 million `A` bases, and `CGT` produced no k-mers in either implementation with `-k5 -hc -b -ci1 -t2 -fa`. The same read with four `A` bases produced `ACACG` and `CACGT`, once each. The splitter compresses each chunk independently, and its raw-base overlap can become shorter than `k-1` after compression.
+
 To regenerate the structural inventory from the pinned checkout, run `python3 scripts/ccc_inventory.py --ccc /path/to/ccc-rs --out /tmp/kmc-ccc kmc_core`. Treat `order.annotated.csv` as a symbol and dependency map. A fixture comparison or a CCC symbol match alone leaves function behavior unverified.
