@@ -26,6 +26,7 @@ use crate::kmc_core::{
 const KMC2_DB_READER_PREFIX_BUFF_BYTES: u64 = 1 << 24;
 const KMC2_DB_READER_SUFFIX_BUFF_BYTES: u64 = 1 << 24;
 const KMC2_BIN_BUFFER_BYTES: u32 = 1 << 21;
+const KMC2_LARGE_DATABASE_KMERS: u64 = 1 << 24;
 const KMC1_DB_READER_PREFIX_BUFF_BYTES: u64 = 1 << 24;
 const KMC1_DB_READER_SUFFIX_BUFF_BYTES: u64 = 1 << 24;
 const KMC1_DB_WRITER_PREFIX_BUFF_BYTES: u32 = 1 << 24;
@@ -3401,6 +3402,40 @@ fn sorted_reader_groups<T>(records: Vec<T>, groups: usize) -> impl Iterator<Item
         };
         records.by_ref().take(count).collect()
     })
+}
+
+fn sorted_kmc2_reader_groups(bins: Vec<cbin_a5ba23e0>, groups: usize) -> Vec<Vec<cbin_a5ba23e0>> {
+    let mut group_ends = Vec::with_capacity(groups);
+    let total = bins.last().map_or(0, |bin| bin.kmer_number_end);
+    let mut start = 0;
+    for group in 1..groups {
+        let target = (u128::from(total) * group as u128 / groups as u128) as u64;
+        // Leave at least one bin per later group, even when one bin holds
+        // more than a group's share of the records.
+        let last = bins.len() - (groups - group) - 1;
+        let before_target = bins[start..=last].partition_point(|bin| bin.kmer_number_end < target);
+        let mut end = (start + before_target).min(last);
+        if end > start
+            && target.abs_diff(bins[end - 1].kmer_number_end)
+                <= target.abs_diff(bins[end].kmer_number_end)
+        {
+            end -= 1;
+        }
+        start = end + 1;
+        group_ends.push(start);
+    }
+    group_ends.push(bins.len());
+
+    let mut bins = bins.into_iter();
+    let mut taken = 0;
+    group_ends
+        .into_iter()
+        .map(|end| {
+            let size = end - taken;
+            taken = end;
+            bins.by_ref().take(size).collect()
+        })
+        .collect()
 }
 
 #[derive(Debug)]
@@ -7219,7 +7254,7 @@ impl<const WORDS: usize> kmc2_packed_merge<WORDS> {
                 }
             })
             .collect();
-        let bundle_size = match (total_kmers >= 1 << 24, parent_threads > 1) {
+        let bundle_size = match (total_kmers >= KMC2_LARGE_DATABASE_KMERS, parent_threads > 1) {
             (true, true) => 1 << 19,
             (true, false) | (false, true) => 1 << 17,
             (false, false) => 1 << 14,
@@ -7375,7 +7410,12 @@ pub fn ckmc2_db_reader_sorted_e1db15ba_ckmc2_db_reader_sorted(
     let groups = children.min(bins.len());
     if groups > 1 {
         let mut children = Vec::with_capacity(groups);
-        for mut group in sorted_reader_groups(bins, groups) {
+        let bin_groups = if header.total_kmers >= KMC2_LARGE_DATABASE_KMERS {
+            sorted_kmc2_reader_groups(bins, groups)
+        } else {
+            sorted_reader_groups(bins, groups).collect()
+        };
+        for mut group in bin_groups {
             for (id, value) in group.iter_mut().enumerate() {
                 value.bin_id = id as u32;
             }
@@ -8097,14 +8137,21 @@ impl<const WORDS: usize> ckmer<WORDS> {
 
     fn append(&self, len: usize, kmer: &mut String) {
         if WORDS == 1 && len <= 32 {
-            let mut bases = [b'A'; 32];
+            let packed_bytes = len.div_ceil(4);
             let bytes = self.words[0].to_be_bytes();
-            for (dest, &byte) in bases.chunks_exact_mut(4).zip(&bytes[..len.div_ceil(4)]) {
-                let offset = usize::from(byte) * 4;
-                dest.copy_from_slice(&PACKED_DNA_BYTES[offset..offset + 4]);
+            kmer.reserve(packed_bytes * 4);
+            // Write directly to spare capacity, as in kmerToStr. Each table
+            // entry is four ASCII bases, including the last partial group.
+            unsafe {
+                let buffer = kmer.as_mut_vec();
+                let start = buffer.len();
+                let spare = buffer.as_mut_ptr().add(start);
+                for (index, &byte) in bytes[..packed_bytes].iter().enumerate() {
+                    let bases = PACKED_DNA_BYTES.as_ptr().add(usize::from(byte) * 4);
+                    std::ptr::copy_nonoverlapping(bases, spare.add(index * 4), 4);
+                }
+                buffer.set_len(start + len);
             }
-            // The lookup table and padding contain only ASCII DNA bases.
-            kmer.push_str(unsafe { std::str::from_utf8_unchecked(&bases[..len]) });
             return;
         }
         let end = kmer.len() + len;
@@ -16745,6 +16792,30 @@ mod tests {
 
         remove_small_kmc2_fixture(&prefix);
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn kmc2_reader_groups_balance_records_with_empty_bins_at_the_end() {
+        let offsets = [0, 28, 53, 76, 100, 100, 100, 100, 100];
+        let bins = offsets
+            .windows(2)
+            .enumerate()
+            .map(|(index, bounds)| cbin_a5ba23e0_cbin(index as u32, bounds, 8))
+            .collect();
+        let groups = sorted_kmc2_reader_groups(bins, 4);
+        let weights: Vec<u64> = groups
+            .iter()
+            .map(|group| group.iter().map(|bin| bin.kmers_left).sum())
+            .collect();
+        assert_eq!(weights, [28, 25, 23, 24]);
+        assert_eq!(
+            groups
+                .iter()
+                .flatten()
+                .map(|bin| bin.bin_id)
+                .collect::<Vec<_>>(),
+            (0..8).collect::<Vec<_>>()
+        );
     }
 
     #[test]
