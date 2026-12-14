@@ -14,6 +14,10 @@ The counter accepts FASTA, FASTQ, gzip-compressed text inputs, BAM, and KMC data
 - The [tools function map](analysis/ccc/tools-pipeline.md) records how the `kmc_tools` workers and operations map to KMC, including differences in bundle representation and queue scheduling.
 - KMC2 bin order can vary between implementations. Compare k-mers and their counts when verifying database equivalence.
 
+### Known upstream bug
+
+The experimental homopolymer compression mode (`-hc`) can miss k-mers when a homopolymer spans a reader chunk. We reproduced the bug in both the Rust port and pinned C++ KMC 3.2.4. The [counting pipeline notes](analysis/ccc/counting-pipeline.md) describe the input and flags.
+
 ## Building
 
 ```sh
