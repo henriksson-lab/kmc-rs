@@ -166,8 +166,8 @@ pub struct csection_merger_parent {}
 
 #[doc = "Original class: CBundleData (KMC/kmc_tools/bundle.h:58)"]
 #[derive(Clone, Debug, Default)]
-pub struct cbundle_data {
-    pub kmers_with_counters: Vec<ckmer_with_counter>,
+pub struct cbundle_data<K = String> {
+    pub kmers_with_counters: Vec<ckmer_with_counter<K>>,
     pub insert_pos: usize,
     pub get_pos: usize,
     pub size: usize,
@@ -175,8 +175,8 @@ pub struct cbundle_data {
 
 #[doc = "Original struct: CKmerWithCounter (KMC/kmc_tools/bundle.h:60)"]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ckmer_with_counter {
-    pub kmer: String,
+pub struct ckmer_with_counter<K = String> {
+    pub kmer: K,
     pub counter: u32,
 }
 
@@ -207,6 +207,10 @@ pub struct coutput_bundle {
 
 #[doc = "Original function: CBundleData::CBundleData (KMC/kmc_tools/bundle.h:67)"]
 pub fn cbundle_data_cbundle_data(size: u32) -> cbundle_data {
+    cbundle_data_with_capacity(size)
+}
+
+fn cbundle_data_with_capacity<K>(size: u32) -> cbundle_data<K> {
     cbundle_data {
         kmers_with_counters: Vec::with_capacity(size as usize),
         insert_pos: 0,
@@ -242,12 +246,12 @@ pub fn cbundle_data_top_counter(data: &cbundle_data) -> Option<u32> {
 }
 
 #[doc = "Original function: CBundleData::Full (KMC/kmc_tools/bundle.h:125)"]
-pub fn cbundle_data_full(data: &cbundle_data) -> bool {
+pub fn cbundle_data_full<K>(data: &cbundle_data<K>) -> bool {
     data.insert_pos >= data.size
 }
 
 #[doc = "Original function: CBundleData::Empty (KMC/kmc_tools/bundle.h:130)"]
-pub fn cbundle_data_empty(data: &cbundle_data) -> bool {
+pub fn cbundle_data_empty<K>(data: &cbundle_data<K>) -> bool {
     data.get_pos >= data.insert_pos
 }
 
@@ -259,7 +263,7 @@ pub fn cbundle_data_insert(data: &mut cbundle_data, kmer: String, counter: u32) 
     *cbundle_data_insert_slot(data) = ckmer_with_counter { kmer, counter };
 }
 
-fn cbundle_data_insert_slot(data: &mut cbundle_data) -> &mut ckmer_with_counter {
+fn cbundle_data_insert_slot<K: Default>(data: &mut cbundle_data<K>) -> &mut ckmer_with_counter<K> {
     if data.insert_pos == data.kmers_with_counters.len() {
         data.kmers_with_counters.push(ckmer_with_counter::default());
     }
@@ -269,12 +273,12 @@ fn cbundle_data_insert_slot(data: &mut cbundle_data) -> &mut ckmer_with_counter 
 }
 
 #[doc = "Original function: CBundleData::Pop (KMC/kmc_tools/bundle.h:140)"]
-pub fn cbundle_data_pop(data: &mut cbundle_data) {
+pub fn cbundle_data_pop<K>(data: &mut cbundle_data<K>) {
     data.get_pos = data.get_pos.wrapping_add(1);
 }
 
 #[doc = "Original function: CBundleData::Clear (KMC/kmc_tools/bundle.h:134)"]
-pub fn cbundle_data_clear(data: &mut cbundle_data) {
+pub fn cbundle_data_clear<K>(data: &mut cbundle_data<K>) {
     data.insert_pos = 0;
     data.get_pos = 0;
 }
@@ -1905,9 +1909,7 @@ pub fn cdump_writer_base_process_kmer(
     counter: u32,
     counter_size: u32,
 ) -> Result<(), String> {
-    const OVERHEAD_SIZE: usize = 1000;
-    if counter_size == 0 || (counter >= writer.cutoff_min && counter as u64 <= writer.cutoff_max) {
-        let counter = counter.min(writer.counter_max);
+    cdump_writer_base_process_record(writer, counter, counter_size, |writer| {
         if writer.opt.encoding == 0b0001_1011 {
             writer.buf.push_str(kmer);
         } else {
@@ -1921,10 +1923,30 @@ pub fn cdump_writer_base_process_kmer(
                 writer.opt.opt_acgt[4 * code + 3]
             }));
         }
-        let mut count_buf = [0; 20];
-        let count_len = cnumeric_conversions::int2_pchar_into(u64::from(counter), &mut count_buf);
+    })
+}
+
+fn cdump_writer_base_process_record(
+    writer: &mut cdump_writer_base,
+    counter: u32,
+    counter_size: u32,
+    append_kmer: impl FnOnce(&mut cdump_writer_base),
+) -> Result<(), String> {
+    const OVERHEAD_SIZE: usize = 1000;
+    if counter_size == 0 || (counter >= writer.cutoff_min && counter as u64 <= writer.cutoff_max) {
+        let counter = counter.min(writer.counter_max);
+        append_kmer(writer);
         writer.buf.push('\t');
-        writer.buf.push_str(std::str::from_utf8(&count_buf[..count_len]).unwrap());
+        if counter < 10 {
+            writer.buf.push(char::from(b'0' + counter as u8));
+        } else {
+            let mut count_buf = [0; 20];
+            let count_len =
+                cnumeric_conversions::int2_pchar_into(u64::from(counter), &mut count_buf);
+            writer
+                .buf
+                .push_str(std::str::from_utf8(&count_buf[..count_len]).unwrap());
+        }
         writer.buf.push('\n');
         if writer.buf.len() + OVERHEAD_SIZE > DUMP_BUF_SIZE {
             writer
@@ -3382,22 +3404,21 @@ fn sorted_reader_groups<T>(records: Vec<T>, groups: usize) -> impl Iterator<Item
 }
 
 #[derive(Debug)]
-struct sorted_merge_work<C> {
-    index: usize,
+struct sorted_merge_work<C, K> {
     child: C,
-    queue: ccircular_queue,
-    completed: std::sync::mpsc::Sender<(usize, C, ccircular_queue)>,
+    queue: ccircular_queue<K>,
+    completed: std::sync::mpsc::Sender<(C, ccircular_queue<K>)>,
 }
 
 #[derive(Debug)]
-struct sorted_merge_workers<C> {
-    jobs: Option<std::sync::mpsc::Sender<sorted_merge_work<C>>>,
+struct sorted_merge_workers<C, K> {
+    jobs: Option<std::sync::mpsc::Sender<sorted_merge_work<C, K>>>,
     workers: Vec<std::thread::JoinHandle<()>>,
 }
 
-impl<C: Send + 'static> sorted_merge_workers<C> {
-    fn new(count: usize, run: fn(&mut C, &mut ccircular_queue)) -> Result<Self, String> {
-        let (jobs, input) = std::sync::mpsc::channel::<sorted_merge_work<C>>();
+impl<C: Send + 'static, K: Send + 'static> sorted_merge_workers<C, K> {
+    fn new(count: usize, run: fn(&mut C, &mut ccircular_queue<K>)) -> Result<Self, String> {
+        let (jobs, input) = std::sync::mpsc::channel::<sorted_merge_work<C, K>>();
         let mut pool = Self {
             jobs: Some(jobs),
             workers: Vec::with_capacity(count),
@@ -3410,7 +3431,6 @@ impl<C: Send + 'static> sorted_merge_workers<C> {
                     .spawn(move || loop {
                         let work = input.lock().unwrap().recv();
                         let Ok(sorted_merge_work {
-                            index,
                             mut child,
                             mut queue,
                             completed,
@@ -3419,7 +3439,7 @@ impl<C: Send + 'static> sorted_merge_workers<C> {
                             break;
                         };
                         run(&mut child, &mut queue);
-                        let _ = completed.send((index, child, queue));
+                        let _ = completed.send((child, queue));
                     })
                     .map_err(|error| {
                         format!("Error: cannot start database merge worker: {error}")
@@ -3430,7 +3450,7 @@ impl<C: Send + 'static> sorted_merge_workers<C> {
     }
 }
 
-impl<C> Drop for sorted_merge_workers<C> {
+impl<C, K> Drop for sorted_merge_workers<C, K> {
     fn drop(&mut self) {
         self.jobs.take();
         for worker in self.workers.drain(..) {
@@ -3439,88 +3459,154 @@ impl<C> Drop for sorted_merge_workers<C> {
     }
 }
 
-#[derive(Clone, Debug)]
-struct sorted_merge<C> {
-    workers: Arc<sorted_merge_workers<C>>,
-    children: Vec<Option<C>>,
-    parent: cmerger_parent_2a3a2c06,
+#[derive(Debug)]
+enum sorted_merge_refill<C, K> {
+    Running(std::sync::mpsc::Receiver<(C, ccircular_queue<K>)>),
+    Finished(Option<(C, ccircular_queue<K>)>),
 }
 
-impl<C: Send + 'static> sorted_merge<C> {
+impl<C, K> sorted_merge_refill<C, K> {
+    fn finish(&mut self, wait: bool) {
+        let Self::Running(result) = self else { return };
+        let completed = if wait {
+            result.recv().ok()
+        } else {
+            match result.try_recv() {
+                Ok(completed) => Some(completed),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            }
+        };
+        *self = Self::Finished(completed);
+    }
+}
+
+#[derive(Debug)]
+struct sorted_merge<C, K = String> {
+    workers: Arc<sorted_merge_workers<C, K>>,
+    children: Vec<Option<C>>,
+    parent: cmerger_parent_2a3a2c06<K>,
+    spare: Vec<Option<ccircular_queue<K>>>,
+    pending: Vec<Option<Mutex<sorted_merge_refill<C, K>>>>,
+}
+
+impl<C: Clone, K: Clone> Clone for sorted_merge<C, K> {
+    fn clone(&self) -> Self {
+        let pending = self
+            .pending
+            .iter()
+            .map(|pending| {
+                let mut pending = pending.as_ref()?.lock().unwrap();
+                pending.finish(true);
+                match &*pending {
+                    sorted_merge_refill::Finished(result) => {
+                        Some(Mutex::new(sorted_merge_refill::Finished(result.clone())))
+                    }
+                    sorted_merge_refill::Running(_) => unreachable!(),
+                }
+            })
+            .collect();
+        Self {
+            workers: Arc::clone(&self.workers),
+            children: self.children.clone(),
+            parent: self.parent.clone(),
+            spare: self.spare.clone(),
+            pending,
+        }
+    }
+}
+
+impl<C: Send + 'static, K: Default + Clone + Ord + Send + Sync + 'static> sorted_merge<C, K> {
     fn new(
         children: Vec<C>,
         threads: u32,
-        run: fn(&mut C, &mut ccircular_queue),
+        bundle_size: u32,
+        run: fn(&mut C, &mut ccircular_queue<K>),
     ) -> Result<Self, String> {
         let count = children.len();
         let workers = Arc::new(sorted_merge_workers::new(count, run)?);
-        // Larger bundles amortize parallel merge setup. Limit the number of
-        // queued bundles because they currently hold individual strings.
-        let bundle_size = if threads > 1 {
-            PARALLEL_MERGE_BUNDLE_CAPACITY
-        } else {
-            BUNDLE_CAPACITY
-        };
         let queues = (0..count)
-            .map(|_| ccircular_queue_ccircular_queue(2, bundle_size))
+            .map(|_| ccircular_queue_with_capacity(2, bundle_size))
             .collect();
         let parent = cmerger_parent_2a3a2c06_cmerger_parent(
             queues,
-            ccircular_queue_ccircular_queue(2, bundle_size),
+            ccircular_queue_with_capacity(2, bundle_size),
             threads,
         );
         Ok(Self {
             workers,
             children: children.into_iter().map(Some).collect(),
             parent,
+            spare: (0..count)
+                .map(|_| Some(ccircular_queue_with_capacity(2, bundle_size)))
+                .collect(),
+            pending: (0..count).map(|_| None).collect(),
         })
     }
 
-    fn next_bundle(&mut self, data: &mut cbundle_data) -> bool {
+    fn next_bundle(&mut self, data: &mut cbundle_data<K>) -> bool {
+        self.collect_refills(false);
+        self.start_refills();
         loop {
             if ccircular_queue_pop(&mut self.parent.output_queue, data) {
                 return true;
             }
             cmerger_parent_2a3a2c06_operator(&mut self.parent);
+            self.start_refills();
             if ccircular_queue_pop(&mut self.parent.output_queue, data) {
                 return true;
             }
-            if self.parent.output_queue.is_completed {
+            if self.parent.output_queue.is_completed || !self.collect_refills(true) {
                 return false;
             }
+            self.start_refills();
+        }
+    }
 
-            // Refill each exhausted input in its child. A child owns its
-            // queue until it returns, so a cloned reader has its own cursor.
-            let (completed, results) = std::sync::mpsc::channel();
-            let mut scheduled = 0;
-            for (index, queue) in self.parent.input_queues.iter_mut().enumerate() {
-                if queue.is_completed || queue.full || queue.start != queue.end {
-                    continue;
-                }
-                let work = sorted_merge_work {
-                    index,
-                    child: self.children[index].take().unwrap(),
-                    queue: std::mem::take(queue),
-                    completed: completed.clone(),
-                };
-                if self.workers.jobs.as_ref().unwrap().send(work).is_err() {
-                    return false;
-                }
-                scheduled += 1;
+    fn start_refills(&mut self) {
+        for (index, queue) in self.parent.input_queues.iter().enumerate() {
+            if queue.is_completed {
+                continue;
             }
-            if scheduled == 0 {
-                return false;
-            }
-            drop(completed);
-            for (index, child, queue) in results {
-                self.children[index] = Some(child);
-                self.parent.input_queues[index] = queue;
-                scheduled -= 1;
-            }
-            if scheduled != 0 {
-                return false;
+            let Some(child) = self.children[index].take() else {
+                continue;
+            };
+            let (completed, result) = std::sync::mpsc::channel();
+            let work = sorted_merge_work {
+                child,
+                queue: self.spare[index].take().unwrap(),
+                completed,
+            };
+            if self.workers.jobs.as_ref().unwrap().send(work).is_ok() {
+                self.pending[index] = Some(Mutex::new(sorted_merge_refill::Running(result)));
             }
         }
+    }
+
+    fn collect_refills(&mut self, wait_for_input: bool) -> bool {
+        let mut collected = false;
+        for (index, pending) in self.pending.iter_mut().enumerate() {
+            let queue = &mut self.parent.input_queues[index];
+            if queue.full || queue.start != queue.end {
+                continue;
+            }
+            let Some(result) = pending else { continue };
+            let result = result.get_mut().unwrap();
+            let needed = cbundle_data_empty(&self.parent.input_bundles[index]);
+            result.finish(wait_for_input && needed);
+            if let sorted_merge_refill::Finished(completed) = result {
+                if let Some((child, queue)) = completed.take() {
+                    self.children[index] = Some(child);
+                    self.spare[index] = Some(std::mem::replace(
+                        &mut self.parent.input_queues[index],
+                        queue,
+                    ));
+                    collected = true;
+                }
+                *pending = None;
+            }
+        }
+        collected
     }
 }
 
@@ -3607,11 +3693,21 @@ pub fn ckffdb_reader_sorted_1bce5562_ckffdb_reader_sorted(
                 child_source,
             ));
         }
-        let merge = sorted_merge::new(children, parent_threads, |(child, source), queue| {
-            std::mem::swap(&mut child.output_queue, queue);
-            csection_merger_child_operator(child, Some(source));
-            std::mem::swap(&mut child.output_queue, queue);
-        })?;
+        let bundle_size = if parent_threads > 1 {
+            PARALLEL_MERGE_BUNDLE_CAPACITY
+        } else {
+            BUNDLE_CAPACITY
+        };
+        let merge = sorted_merge::new(
+            children,
+            parent_threads,
+            bundle_size,
+            |(child, source), queue| {
+                std::mem::swap(&mut child.output_queue, queue);
+                csection_merger_child_operator(child, Some(source));
+                std::mem::swap(&mut child.output_queue, queue);
+            },
+        )?;
         return Ok(ckffdb_reader_sorted_1bce5562 {
             source,
             merge: Some(merge),
@@ -6429,8 +6525,16 @@ pub fn cbin_a5ba23e0_cbin(bin_id: u32, lut: &[u64], record_size: u32) -> cbin_a5
     }
 }
 
-#[doc = "Original function: CBin::NextKmer (KMC/kmc_tools/kmc2_db_reader.h:586)"]
 pub fn cbin_a5ba23e0_next_kmer<const WORDS: usize>(
+    bin: &mut cbin_a5ba23e0,
+    source: Option<&mut cbin_data_source>,
+) -> Option<(ckmer<WORDS>, u32)> {
+    cbin_next_kmer::<WORDS, false>(bin, source)
+}
+
+#[doc = "Original function: CBin::NextKmer (KMC/kmc_tools/kmc2_db_reader.h:586)"]
+#[inline(always)]
+fn cbin_next_kmer<const WORDS: usize, const WORD_RECORD: bool>(
     bin: &mut cbin_a5ba23e0,
     mut source: Option<&mut cbin_data_source>,
 ) -> Option<(ckmer<WORDS>, u32)> {
@@ -6445,17 +6549,27 @@ pub fn cbin_a5ba23e0_next_kmer<const WORDS: usize>(
         }
         while bin.kmers_left_for_current_prefix == 0 {
             bin.prefix_pos = bin.prefix_pos.wrapping_add(1);
-            bin.kmers_left_for_current_prefix = bin
-                .lut
-                .get(bin.prefix_pos as usize + 1)
-                .copied()
-                .unwrap_or(bin.kmer_number_end)
-                .wrapping_sub(
-                    bin.lut
-                        .get(bin.prefix_pos as usize)
-                        .copied()
-                        .unwrap_or(bin.kmer_number_end),
-                );
+            let prefix = bin.prefix_pos as usize;
+            let entries = bin.lut.get(prefix..prefix + 2)?;
+            bin.kmers_left_for_current_prefix = entries[1].wrapping_sub(entries[0]);
+        }
+        if WORD_RECORD {
+            // This layout always has seven suffix bytes and a one-byte
+            // counter. The reader chooses it once for the whole database.
+            let bytes = bin
+                .bin_buff
+                .buf
+                .get(bin.pos as usize..bin.pos as usize + 8)?;
+            let word = u64::from_be_bytes(bytes.try_into().unwrap());
+            let counter = u32::from(word as u8);
+            bin.pos += 8;
+            bin.kmers_left -= 1;
+            bin.kmers_left_for_current_prefix -= 1;
+            if counter.wrapping_sub(bin.cutoff_min) as u64 <= bin.cutoff_range {
+                let kmer = ckmer::from_kmc2_word(bin.prefix_pos, bin.lut_prefix_len, word, 7);
+                return Some((kmer, counter));
+            }
+            continue;
         }
         let record_pos = bin.pos as usize;
         let record_size = bin.record_size as usize;
@@ -6464,25 +6578,41 @@ pub fn cbin_a5ba23e0_next_kmer<const WORDS: usize>(
         if record_size == 0 || record_pos + record_size > bin.bin_buff.buf.len() {
             return None;
         }
-        let mut counter = 1u32;
-        if counter_bytes != 0 {
-            counter = 0;
-            let counter_start = record_pos + suffix_bytes;
-            for i in (0..counter_bytes).rev() {
-                counter <<= 8;
-                counter = counter.wrapping_add(bin.bin_buff.buf[counter_start + i] as u32);
+        let record = &bin.bin_buff.buf[record_pos..];
+        let word = if WORDS == 1 && suffix_bytes < 8 && counter_bytes == 1 && record.len() >= 8 {
+            Some(u64::from_be_bytes(record[..8].try_into().unwrap()))
+        } else {
+            None
+        };
+        let counter = if let Some(word) = word {
+            u32::from((word >> (56 - suffix_bytes * 8)) as u8)
+        } else {
+            match &record[suffix_bytes..suffix_bytes + counter_bytes] {
+                [] => 1,
+                &[a] => u32::from(a),
+                &[a, b] => u32::from(u16::from_le_bytes([a, b])),
+                &[a, b, c] => u32::from_le_bytes([a, b, c, 0]),
+                &[a, b, c, d] => u32::from_le_bytes([a, b, c, d]),
+                bytes => {
+                    let mut counter = 0u32;
+                    for &byte in bytes.iter().rev() {
+                        counter = (counter << 8) | u32::from(byte);
+                    }
+                    counter
+                }
             }
-        }
+        };
         bin.pos = bin.pos.wrapping_add(bin.record_size);
         bin.kmers_left = bin.kmers_left.wrapping_sub(1);
         bin.kmers_left_for_current_prefix = bin.kmers_left_for_current_prefix.wrapping_sub(1);
         if bin.counter_size == 0 || counter.wrapping_sub(bin.cutoff_min) as u64 <= bin.cutoff_range
         {
-            let suffix = &bin.bin_buff.buf[record_pos..record_pos + suffix_bytes];
-            return Some((
-                ckmer::from_prefix_and_suffix(bin.prefix_pos, bin.lut_prefix_len, suffix),
-                counter,
-            ));
+            let kmer = if let Some(word) = word {
+                ckmer::from_kmc2_word(bin.prefix_pos, bin.lut_prefix_len, word, suffix_bytes)
+            } else {
+                ckmer::from_kmc2_record(bin.prefix_pos, bin.lut_prefix_len, record, suffix_bytes)
+            };
+            return Some((kmer, counter));
         }
     }
     None
@@ -6528,13 +6658,19 @@ pub fn cbin_a5ba23e0_reload_suf_buf(
 
 #[doc = "Original class: CKmerPQ (KMC/kmc_tools/kmc2_db_reader.h:340)"]
 #[derive(Clone, Debug, Default)]
-pub struct ckmer_pq_154a011b<const WORDS: usize = 8> {
-    pub elems: BinaryHeap<Reverse<(ckmer<WORDS>, usize, u32)>>,
-    bundle: cbundle_data,
+pub struct ckmer_pq_154a011b<const WORDS: usize = 8, K = String> {
+    pub elems: BinaryHeap<Reverse<(ckmer<WORDS>, u32, u32)>>,
+    bundle: cbundle_data<K>,
 }
 
 #[doc = "Original function: CKmerPQ::CKmerPQ (KMC/kmc_tools/kmc2_db_reader.h:640)"]
 pub fn ckmer_pq_154a011b_ckmer_pq<const WORDS: usize>(no_of_bins: u32) -> ckmer_pq_154a011b<WORDS> {
+    ckmer_pq_with_capacity(no_of_bins)
+}
+
+fn ckmer_pq_with_capacity<const WORDS: usize, K: Default>(
+    no_of_bins: u32,
+) -> ckmer_pq_154a011b<WORDS, K> {
     ckmer_pq_154a011b {
         elems: BinaryHeap::with_capacity(no_of_bins as usize),
         bundle: cbundle_data::default(),
@@ -6547,23 +6683,35 @@ pub fn ckmer_pq_154a011b_reset<const WORDS: usize>(pq: &mut ckmer_pq_154a011b<WO
 }
 
 #[doc = "Original function: CKmerPQ::init_add (KMC/kmc_tools/kmc2_db_reader.h:767)"]
-pub fn ckmer_pq_154a011b_init_add<const WORDS: usize>(
-    pq: &mut ckmer_pq_154a011b<WORDS>,
+pub fn ckmer_pq_154a011b_init_add<const WORDS: usize, K>(
+    pq: &mut ckmer_pq_154a011b<WORDS, K>,
     index: usize,
     bin: &mut cbin_a5ba23e0,
     source: Option<&mut cbin_data_source>,
 ) {
     if let Some((kmer, counter)) = cbin_a5ba23e0_next_kmer(bin, source) {
-        pq.elems.push(Reverse((kmer, index, counter)));
+        pq.elems.push(Reverse((kmer, index as u32, counter)));
     }
 }
 
-#[doc = "Original function: CKmerPQ::Process (KMC/kmc_tools/kmc2_db_reader.h:662)"]
 pub fn ckmer_pq_154a011b_process<const WORDS: usize>(
     pq: &mut ckmer_pq_154a011b<WORDS>,
     bins: &mut [cbin_a5ba23e0],
     output_queue: &mut ccircular_queue,
+    source: Option<&mut cbin_data_source>,
+) {
+    ckmer_pq_process::<WORDS, _, false>(pq, bins, output_queue, source, |kmer, bin, output| {
+        kmer.decode((bin.lut_prefix_len + bin.suffix_bytes * 4) as usize, output);
+    });
+}
+
+#[doc = "Original function: CKmerPQ::Process (KMC/kmc_tools/kmc2_db_reader.h:657)"]
+fn ckmer_pq_process<const WORDS: usize, K: Default, const WORD_RECORD: bool>(
+    pq: &mut ckmer_pq_154a011b<WORDS, K>,
+    bins: &mut [cbin_a5ba23e0],
+    output_queue: &mut ccircular_queue<K>,
     mut source: Option<&mut cbin_data_source>,
+    store: impl Fn(ckmer<WORDS>, &cbin_a5ba23e0, &mut K),
 ) {
     if output_queue.forced_to_finish || output_queue.buff.is_empty() {
         return;
@@ -6571,51 +6719,73 @@ pub fn ckmer_pq_154a011b_process<const WORDS: usize>(
     let capacity = output_queue.buff[output_queue.end].size.max(1) as u32;
     let bundle = &mut pq.bundle;
     if bundle.size == 0 {
-        *bundle = cbundle_data_cbundle_data(capacity);
+        *bundle = cbundle_data_with_capacity(capacity);
     }
-    while !output_queue.full && !pq.elems.is_empty() {
+    let mut heap = std::mem::take(&mut pq.elems).into_vec();
+    while !output_queue.full && !heap.is_empty() {
         while !cbundle_data_full(bundle) {
-            let Some(mut top) = pq.elems.peek_mut() else {
+            let Some(&Reverse((kmer, index, counter))) = heap.first() else {
                 break;
             };
-            let Reverse((kmer, index, counter)) = *top;
-            let bin = &mut bins[index];
-            let len = (bin.lut_prefix_len + bin.suffix_bytes * 4) as usize;
+            let bin = &mut bins[index as usize];
             let item = cbundle_data_insert_slot(bundle);
-            kmer.decode(len, &mut item.kmer);
+            store(kmer, bin, &mut item.kmer);
             item.counter = counter;
-            if let Some((next, counter)) = cbin_a5ba23e0_next_kmer(bin, source.as_deref_mut()) {
-                *top = Reverse((next, index, counter));
+            let next = if let Some((next, counter)) =
+                cbin_next_kmer::<WORDS, WORD_RECORD>(bin, source.as_deref_mut())
+            {
+                Reverse((next, index, counter))
             } else {
-                std::collections::binary_heap::PeekMut::pop(top);
+                let last = heap.pop().unwrap();
+                if heap.is_empty() {
+                    break;
+                }
+                last
+            };
+            let mut parent = 0;
+            while 2 * parent + 1 < heap.len() {
+                let left = 2 * parent + 1;
+                let right = left + 1;
+                let lower = if right < heap.len() && heap[right] > heap[left] {
+                    right
+                } else {
+                    left
+                };
+                if heap[lower] <= next {
+                    break;
+                }
+                heap[parent] = heap[lower];
+                parent = lower;
             }
+            heap[parent] = next;
         }
         ccircular_queue_push(output_queue, bundle);
         if bundle.size == 0 {
-            *bundle = cbundle_data_cbundle_data(capacity);
+            *bundle = cbundle_data_with_capacity(capacity);
         }
     }
-    if pq.elems.is_empty() {
+    if heap.is_empty() {
         ccircular_queue_mark_completed(output_queue);
     }
+    pq.elems = BinaryHeap::from(heap);
 }
 
 #[doc = "Original class: CMergerParent (KMC/kmc_tools/kmc2_db_reader.h:361)"]
 #[derive(Clone, Debug, Default)]
-pub struct cmerger_parent_2a3a2c06 {
-    pub input_queues: Vec<ccircular_queue>,
-    pub output_queue: ccircular_queue,
-    pub input_bundles: Vec<cbundle_data>,
-    pub output_bundle: cbundle_data,
+pub struct cmerger_parent_2a3a2c06<K = String> {
+    pub input_queues: Vec<ccircular_queue<K>>,
+    pub output_queue: ccircular_queue<K>,
+    pub input_bundles: Vec<cbundle_data<K>>,
+    pub output_bundle: cbundle_data<K>,
     pub n_subthreads: u32,
 }
 
 #[doc = "Original function: CMergerParent::CMergerParent (KMC/kmc_tools/kmc2_db_reader.h:794)"]
-pub fn cmerger_parent_2a3a2c06_cmerger_parent(
-    input_queues: Vec<ccircular_queue>,
-    output_queue: ccircular_queue,
+pub fn cmerger_parent_2a3a2c06_cmerger_parent<K: Default + Clone>(
+    input_queues: Vec<ccircular_queue<K>>,
+    output_queue: ccircular_queue<K>,
     n_subthreads: u32,
-) -> cmerger_parent_2a3a2c06 {
+) -> cmerger_parent_2a3a2c06<K> {
     let input_bundles = vec![cbundle_data::default(); input_queues.len()];
     let output_size = output_queue
         .buff
@@ -6625,13 +6795,15 @@ pub fn cmerger_parent_2a3a2c06_cmerger_parent(
         input_queues,
         output_queue,
         input_bundles,
-        output_bundle: cbundle_data_cbundle_data(output_size.max(1)),
+        output_bundle: cbundle_data_with_capacity(output_size.max(1)),
         n_subthreads,
     }
 }
 
 #[doc = "Original function: CMergerParent::operator() (KMC/kmc_tools/kmc2_db_reader.h:807)"]
-pub fn cmerger_parent_2a3a2c06_operator(parent: &mut cmerger_parent_2a3a2c06) {
+pub fn cmerger_parent_2a3a2c06_operator<K: Default + Ord + Send>(
+    parent: &mut cmerger_parent_2a3a2c06<K>,
+) {
     if parent.n_subthreads > 1 {
         cmerger_parent_2a3a2c06_process_with_subthreads(parent);
     } else if parent.input_queues.len() == 2 {
@@ -6642,44 +6814,52 @@ pub fn cmerger_parent_2a3a2c06_operator(parent: &mut cmerger_parent_2a3a2c06) {
 }
 
 #[doc = "Original function: CMergerParent::Process2Inputs (KMC/kmc_tools/kmc2_db_reader.h:923)"]
-pub fn cmerger_parent_2a3a2c06_process2_inputs(parent: &mut cmerger_parent_2a3a2c06) {
-    cmerger_parent_process(parent, |inputs| {
-        match (merger_input_top(&inputs[0]), merger_input_top(&inputs[1])) {
-            (Some(lhs), Some(rhs)) => Some(usize::from(lhs >= rhs)),
-            (Some(_), None) => Some(0),
-            (None, Some(_)) => Some(1),
-            (None, None) => None,
+pub fn cmerger_parent_2a3a2c06_process2_inputs<K: Default + Ord>(
+    parent: &mut cmerger_parent_2a3a2c06<K>,
+) {
+    cmerger_parent_process(parent, |inputs, active| {
+        if active.len() == 1 || merger_input_top(&inputs[0]) < merger_input_top(&inputs[1]) {
+            active[0]
+        } else {
+            active[1]
         }
     });
 }
 
 #[doc = "Original function: CMergerParent::ProcessMoreInputs (KMC/kmc_tools/kmc2_db_reader.h:1090)"]
-pub fn cmerger_parent_2a3a2c06_process_more_inputs(parent: &mut cmerger_parent_2a3a2c06) {
-    cmerger_parent_process(parent, |inputs| {
-        inputs
-            .iter()
-            .enumerate()
-            .filter_map(|(id, input)| merger_input_top(input).map(|kmer| (kmer, id)))
-            .min()
-            .map(|(_, id)| id)
+pub fn cmerger_parent_2a3a2c06_process_more_inputs<K: Default + Ord>(
+    parent: &mut cmerger_parent_2a3a2c06<K>,
+) {
+    cmerger_parent_process(parent, |inputs, active| {
+        let lower = |left, right| {
+            if merger_input_top(&inputs[right]) < merger_input_top(&inputs[left]) {
+                right
+            } else {
+                left
+            }
+        };
+        match *active {
+            [first] => first,
+            [first, second] => lower(first, second),
+            [first, second, third] => lower(lower(first, second), third),
+            [first, second, third, fourth] => lower(lower(first, second), lower(third, fourth)),
+            _ => active[1..].iter().copied().fold(active[0], lower),
+        }
     });
 }
 
-fn merger_input_top(input: &cbundle_data) -> Option<&str> {
-    if cbundle_data_empty(input) {
-        None
-    } else {
-        cbundle_data_top_kmer(input)
-    }
+fn merger_input_top<K>(input: &cbundle_data<K>) -> &K {
+    &input.kmers_with_counters[input.get_pos].kmer
 }
 
-fn cmerger_parent_process(
-    parent: &mut cmerger_parent_2a3a2c06,
-    first_input: impl Fn(&[cbundle_data]) -> Option<usize>,
+fn cmerger_parent_process<K: Default>(
+    parent: &mut cmerger_parent_2a3a2c06<K>,
+    first_input: impl Fn(&[cbundle_data<K>], &[usize]) -> usize,
 ) {
     if parent.output_queue.buff.is_empty() {
         return;
     }
+    let mut active = Vec::with_capacity(parent.input_bundles.len());
     while !parent.output_queue.full && !parent.output_queue.forced_to_finish {
         if cbundle_data_full(&parent.output_bundle) {
             ccircular_queue_push(&mut parent.output_queue, &mut parent.output_bundle);
@@ -6688,14 +6868,23 @@ fn cmerger_parent_process(
         if !merger_refill_inputs(parent) {
             return;
         }
+        active.clear();
+        active.extend(
+            parent
+                .input_bundles
+                .iter()
+                .enumerate()
+                .filter_map(|(index, input)| (!cbundle_data_empty(input)).then_some(index)),
+        );
+        if active.is_empty() {
+            if !cbundle_data_empty(&parent.output_bundle) {
+                ccircular_queue_push(&mut parent.output_queue, &mut parent.output_bundle);
+            }
+            ccircular_queue_mark_completed(&mut parent.output_queue);
+            return;
+        }
         while !cbundle_data_full(&parent.output_bundle) {
-            let Some(next) = first_input(&parent.input_bundles) else {
-                if !cbundle_data_empty(&parent.output_bundle) {
-                    ccircular_queue_push(&mut parent.output_queue, &mut parent.output_bundle);
-                }
-                ccircular_queue_mark_completed(&mut parent.output_queue);
-                return;
-            };
+            let next = first_input(&parent.input_bundles, &active);
             let input = &mut parent.input_bundles[next];
             std::mem::swap(
                 &mut input.kmers_with_counters[input.get_pos],
@@ -6709,8 +6898,12 @@ fn cmerger_parent_process(
     }
 }
 
-fn merger_refill_inputs(parent: &mut cmerger_parent_2a3a2c06) -> bool {
-    for (input, queue) in parent.input_bundles.iter_mut().zip(&mut parent.input_queues) {
+fn merger_refill_inputs<K>(parent: &mut cmerger_parent_2a3a2c06<K>) -> bool {
+    for (input, queue) in parent
+        .input_bundles
+        .iter_mut()
+        .zip(&mut parent.input_queues)
+    {
         while cbundle_data_empty(input) {
             if !ccircular_queue_pop(queue, input) {
                 if !queue.is_completed && !queue.forced_to_finish {
@@ -6724,7 +6917,9 @@ fn merger_refill_inputs(parent: &mut cmerger_parent_2a3a2c06) -> bool {
 }
 
 #[doc = "Original function: CMergerParent::ProcessWithSubthreads (KMC/kmc_tools/kmc2_db_reader.h:1210)"]
-pub fn cmerger_parent_2a3a2c06_process_with_subthreads(parent: &mut cmerger_parent_2a3a2c06) {
+pub fn cmerger_parent_2a3a2c06_process_with_subthreads<K: Default + Ord + Send>(
+    parent: &mut cmerger_parent_2a3a2c06<K>,
+) {
     if parent.output_queue.buff.is_empty() {
         return;
     }
@@ -6775,7 +6970,7 @@ pub fn cmerger_parent_2a3a2c06_process_with_subthreads(parent: &mut cmerger_pare
             let runs: Vec<_> = runs
                 .into_iter()
                 .map(|(id, range)| {
-                    let end = cmerger_parent_2a3a2c06_last_lower_plus1(
+                    let end = cmerger_parent_last_lower_plus1(
                         &inputs[id],
                         range.start as u32,
                         range.end as u32,
@@ -6795,7 +6990,8 @@ pub fn cmerger_parent_2a3a2c06_process_with_subthreads(parent: &mut cmerger_pare
         }
         let out = &mut parent.output_bundle;
         if out.kmers_with_counters.len() < total {
-            out.kmers_with_counters.resize_with(total, ckmer_with_counter::default);
+            out.kmers_with_counters
+                .resize_with(total, ckmer_with_counter::default);
         }
         let mut unassigned: Vec<_> = parent
             .input_bundles
@@ -6843,11 +7039,11 @@ pub fn cmerger_parent_2a3a2c06_process_with_subthreads(parent: &mut cmerger_pare
 }
 
 #[doc = "Original function: CMergerParentSubthread::operator() (KMC/kmc_tools/kmc2_db_reader.h:842)"]
-fn cmerger_parent_subthread_merge(
-    mut inputs: Vec<&mut [ckmer_with_counter]>,
-    output: &mut [ckmer_with_counter],
+fn cmerger_parent_subthread_merge<K: Ord>(
+    mut inputs: Vec<&mut [ckmer_with_counter<K>]>,
+    output: &mut [ckmer_with_counter<K>],
 ) {
-    let less = |inputs: &[&mut [ckmer_with_counter]], left: usize, right: usize| {
+    let less = |inputs: &[&mut [ckmer_with_counter<K>]], left: usize, right: usize| {
         (&inputs[left][0].kmer, left) < (&inputs[right][0].kmer, right)
     };
     let mut heap = Vec::with_capacity(inputs.len());
@@ -6891,12 +7087,21 @@ fn cmerger_parent_subthread_merge(
     }
 }
 
-#[doc = "Original function: CMergerParent::LastLowerPlus1 (KMC/kmc_tools/kmc2_db_reader.h:1364)"]
 pub fn cmerger_parent_2a3a2c06_last_lower_plus1(
     bundle: &cbundle_data,
     start: u32,
     end: u32,
     kmer: &str,
+) -> u32 {
+    cmerger_parent_last_lower_plus1(bundle, start, end, kmer)
+}
+
+#[doc = "Original function: CMergerParent::LastLowerPlus1 (KMC/kmc_tools/kmc2_db_reader.h:1364)"]
+fn cmerger_parent_last_lower_plus1<K: Ord + ?Sized, T: std::borrow::Borrow<K>>(
+    bundle: &cbundle_data<T>,
+    start: u32,
+    end: u32,
+    kmer: &K,
 ) -> u32 {
     let start = start as usize;
     let end = end.min(bundle.insert_pos as u32) as usize;
@@ -6904,7 +7109,7 @@ pub fn cmerger_parent_2a3a2c06_last_lower_plus1(
         return start as u32;
     }
     let offset =
-        bundle.kmers_with_counters[start..end].partition_point(|item| item.kmer.as_str() <= kmer);
+        bundle.kmers_with_counters[start..end].partition_point(|item| item.kmer.borrow() <= kmer);
     (start + offset) as u32
 }
 
@@ -6931,10 +7136,7 @@ pub fn cmerger_child_cmerger_child(
 }
 
 #[doc = "Original function: CMergerChild::operator() (KMC/kmc_tools/kmc2_db_reader.h:1392)"]
-pub fn cmerger_child_operator(
-    child: &mut cmerger_child,
-    source: Option<&mut cbin_data_source>,
-) {
+pub fn cmerger_child_operator(child: &mut cmerger_child, source: Option<&mut cbin_data_source>) {
     let short = child
         .bins
         .first()
@@ -6962,14 +7164,112 @@ fn cmerger_child_fill_output<const WORDS: usize>(
     output_queue: &mut ccircular_queue,
     mut source: Option<&mut cbin_data_source>,
 ) {
-    let kmers_pq = kmers_pq.get_or_insert_with(|| {
-        let mut pq = ckmer_pq_154a011b_ckmer_pq(bins.len() as u32);
+    let kmers_pq = cmerger_child_init_pq(kmers_pq, bins, source.as_deref_mut());
+    ckmer_pq_154a011b_process(kmers_pq, bins, output_queue, source);
+}
+
+fn cmerger_child_init_pq<'a, const WORDS: usize, K: Default>(
+    kmers_pq: &'a mut Option<ckmer_pq_154a011b<WORDS, K>>,
+    bins: &mut [cbin_a5ba23e0],
+    mut source: Option<&mut cbin_data_source>,
+) -> &'a mut ckmer_pq_154a011b<WORDS, K> {
+    kmers_pq.get_or_insert_with(|| {
+        let mut pq = ckmer_pq_with_capacity(bins.len() as u32);
         for (index, bin) in bins.iter_mut().enumerate() {
             ckmer_pq_154a011b_init_add(&mut pq, index, bin, source.as_deref_mut());
         }
         pq
-    });
-    ckmer_pq_154a011b_process(kmers_pq, bins, output_queue, source);
+    })
+}
+
+#[derive(Clone, Debug)]
+struct kmc2_packed_child<const WORDS: usize> {
+    bins: Vec<cbin_a5ba23e0>,
+    source: cbin_data_source,
+    pq: Option<ckmer_pq_154a011b<WORDS, ckmer<WORDS>>>,
+    word_record: bool,
+}
+
+#[derive(Clone, Debug)]
+struct kmc2_packed_merge<const WORDS: usize> {
+    merge: sorted_merge<kmc2_packed_child<WORDS>, ckmer<WORDS>>,
+    output: cbundle_data<ckmer<WORDS>>,
+    kmer_len: usize,
+}
+
+impl<const WORDS: usize> kmc2_packed_merge<WORDS> {
+    fn new(
+        groups: Vec<(Vec<cbin_a5ba23e0>, cbin_data_source)>,
+        parent_threads: u32,
+        kmer_len: u32,
+        total_kmers: u64,
+    ) -> Result<Self, String> {
+        let children = groups
+            .into_iter()
+            .map(|(bins, source)| {
+                let word_record = WORDS == 1
+                    && bins
+                        .first()
+                        .is_some_and(|bin| bin.suffix_bytes == 7 && bin.counter_size == 1);
+                kmc2_packed_child {
+                    bins,
+                    source,
+                    pq: None,
+                    word_record,
+                }
+            })
+            .collect();
+        let bundle_size = match (total_kmers >= 1 << 24, parent_threads > 1) {
+            (true, true) => 1 << 19,
+            (true, false) | (false, true) => 1 << 17,
+            (false, false) => 1 << 14,
+        };
+        let merge = sorted_merge::new(children, parent_threads, bundle_size, |child, queue| {
+            let pq = cmerger_child_init_pq(&mut child.pq, &mut child.bins, Some(&mut child.source));
+            let store = |kmer, _: &cbin_a5ba23e0, out: &mut ckmer<WORDS>| *out = kmer;
+            if child.word_record {
+                ckmer_pq_process::<WORDS, _, true>(
+                    pq,
+                    &mut child.bins,
+                    queue,
+                    Some(&mut child.source),
+                    store,
+                );
+            } else {
+                ckmer_pq_process::<WORDS, _, false>(
+                    pq,
+                    &mut child.bins,
+                    queue,
+                    Some(&mut child.source),
+                    store,
+                );
+            }
+        })?;
+        Ok(Self {
+            merge,
+            output: cbundle_data_with_capacity(bundle_size),
+            kmer_len: kmer_len as usize,
+        })
+    }
+
+    fn next_bundle(&mut self, data: &mut cbundle_data) -> bool {
+        if !self.merge.next_bundle(&mut self.output) {
+            return false;
+        }
+        data.size = data.size.max(self.output.insert_pos);
+        for item in &self.output.kmers_with_counters[..self.output.insert_pos] {
+            let dest = cbundle_data_insert_slot(data);
+            item.kmer.decode(self.kmer_len, &mut dest.kmer);
+            dest.counter = item.counter;
+        }
+        true
+    }
+}
+
+#[derive(Clone, Debug)]
+enum kmc2_sorted_merge {
+    Short(kmc2_packed_merge<1>),
+    Wide(kmc2_packed_merge<8>),
 }
 
 #[doc = "Original class: CKMC2DbReaderSorted (KMC/kmc_tools/kmc2_db_reader.h:400)"]
@@ -6978,7 +7278,7 @@ pub struct ckmc2_db_reader_sorted_e1db15ba {
     pub child: cmerger_child,
     pub source: cbin_data_source,
     pub finished: bool,
-    merge: Option<sorted_merge<(cmerger_child, cbin_data_source)>>,
+    merge: Option<kmc2_sorted_merge>,
 }
 
 #[doc = "Original function: CKMC2DbReaderSorted::CKMC2DbReaderSorted (KMC/kmc_tools/kmc2_db_reader.h:1410)"]
@@ -7084,22 +7384,23 @@ pub fn ckmc2_db_reader_sorted_e1db15ba_ckmc2_db_reader_sorted(
                 ..Default::default()
             };
             cbin_buf_provider_init(&mut child_source.buf_provider, &mut group);
-            if !csuf_bin_reader_operator(
-                &mut child_source.suf_reader,
-                &mut child_source.buf_provider,
-            ) {
-                return Err("Error while reading suffix file".to_string());
-            }
-            children.push((
-                cmerger_child_cmerger_child(group, ccircular_queue::default()),
-                child_source,
-            ));
+            children.push((group, child_source));
         }
-        let merge = sorted_merge::new(children, parent_threads, |(child, source), queue| {
-            std::mem::swap(&mut child.output_queue, queue);
-            cmerger_child_operator(child, Some(source));
-            std::mem::swap(&mut child.output_queue, queue);
-        })?;
+        let merge = if header.kmer_len <= 32 {
+            kmc2_sorted_merge::Short(kmc2_packed_merge::new(
+                children,
+                parent_threads,
+                header.kmer_len,
+                header.total_kmers,
+            )?)
+        } else {
+            kmc2_sorted_merge::Wide(kmc2_packed_merge::new(
+                children,
+                parent_threads,
+                header.kmer_len,
+                header.total_kmers,
+            )?)
+        };
         return Ok(ckmc2_db_reader_sorted_e1db15ba {
             source,
             merge: Some(merge),
@@ -7134,7 +7435,11 @@ pub fn ckmc2_db_reader_sorted_e1db15ba_next_bundle(
         return;
     }
     if let Some(merge) = &mut reader.merge {
-        if !merge.next_bundle(&mut bundle.data) {
+        let have_bundle = match merge {
+            kmc2_sorted_merge::Short(merge) => merge.next_bundle(&mut bundle.data),
+            kmc2_sorted_merge::Wide(merge) => merge.next_bundle(&mut bundle.data),
+        };
+        if !have_bundle {
             reader.finished = true;
             *finished = true;
             bundle.finished = true;
@@ -7740,6 +8045,29 @@ impl<const WORDS: usize> Default for ckmer<WORDS> {
 }
 
 impl<const WORDS: usize> ckmer<WORDS> {
+    #[inline]
+    fn from_kmc2_record(prefix: u64, prefix_len: u32, record: &[u8], suffix_len: usize) -> Self {
+        if WORDS == 1 && (1..=8).contains(&suffix_len) && record.len() >= 8 {
+            let word = u64::from_be_bytes(record[..8].try_into().unwrap());
+            return Self::from_kmc2_word(prefix, prefix_len, word, suffix_len);
+        }
+        Self::from_prefix_and_suffix(prefix, prefix_len, &record[..suffix_len])
+    }
+
+    #[inline]
+    fn from_kmc2_word(prefix: u64, prefix_len: u32, word: u64, suffix_len: usize) -> Self {
+        // Clear the counter and any bytes from the next record as in
+        // CKmer::load_fast, then insert the prefix before the suffix.
+        let prefix_bits = prefix_len * 2;
+        let prefix = prefix.checked_shl(64 - prefix_bits).unwrap_or(0);
+        let suffix_mask = u64::MAX
+            .checked_shl((64 - suffix_len * 8) as u32)
+            .unwrap_or(0);
+        let mut kmer = Self::default();
+        kmer.words[0] = prefix | ((word & suffix_mask) >> prefix_bits);
+        kmer
+    }
+
     fn from_prefix_and_suffix(prefix: u64, prefix_len: u32, suffix: &[u8]) -> Self {
         let mut kmer = Self::default();
         let prefix_bits = prefix_len * 2;
@@ -7763,6 +8091,23 @@ impl<const WORDS: usize> ckmer<WORDS> {
 
     fn decode(&self, len: usize, kmer: &mut String) {
         kmer.clear();
+        kmer.reserve(len);
+        self.append(len, kmer);
+    }
+
+    fn append(&self, len: usize, kmer: &mut String) {
+        if WORDS == 1 && len <= 32 {
+            let mut bases = [b'A'; 32];
+            let bytes = self.words[0].to_be_bytes();
+            for (dest, &byte) in bases.chunks_exact_mut(4).zip(&bytes[..len.div_ceil(4)]) {
+                let offset = usize::from(byte) * 4;
+                dest.copy_from_slice(&PACKED_DNA_BYTES[offset..offset + 4]);
+            }
+            // The lookup table and padding contain only ASCII DNA bases.
+            kmer.push_str(unsafe { std::str::from_utf8_unchecked(&bases[..len]) });
+            return;
+        }
+        let end = kmer.len() + len;
         let mut bytes_left = len.div_ceil(4);
         for word in self.words {
             let count = bytes_left.min(8);
@@ -7772,7 +8117,7 @@ impl<const WORDS: usize> ckmer<WORDS> {
                 break;
             }
         }
-        kmer.truncate(len);
+        kmer.truncate(end);
     }
 }
 
@@ -8508,8 +8853,8 @@ pub struct csuf_write_queue {
 
 #[doc = "Original class: CCircularQueue (KMC/kmc_tools/queues.h:88)"]
 #[derive(Clone, Debug, Default)]
-pub struct ccircular_queue {
-    pub buff: Vec<cbundle_data>,
+pub struct ccircular_queue<K = String> {
+    pub buff: Vec<cbundle_data<K>>,
     pub full: bool,
     pub is_completed: bool,
     pub start: usize,
@@ -8585,10 +8930,14 @@ pub fn csuf_write_queue_mark_completed(queue: &mut csuf_write_queue) {
 
 #[doc = "Original function: CCircularQueue::CCircularQueue (KMC/kmc_tools/queues.h:100)"]
 pub fn ccircular_queue_ccircular_queue(size: i32, bundle_size: u32) -> ccircular_queue {
+    ccircular_queue_with_capacity(size, bundle_size)
+}
+
+fn ccircular_queue_with_capacity<K>(size: i32, bundle_size: u32) -> ccircular_queue<K> {
     let size = size.max(0) as usize;
     let mut buff = Vec::with_capacity(size);
     for _ in 0..size {
-        buff.push(cbundle_data_cbundle_data(bundle_size));
+        buff.push(cbundle_data_with_capacity(bundle_size));
     }
     ccircular_queue {
         buff,
@@ -8614,11 +8963,16 @@ pub fn ccircular_queue_ccircular_queue_3ddc813b(size: i32) -> ccircular_queue {
 }
 
 #[doc = "Original function: CCircularQueue::push (KMC/kmc_tools/queues.h:114)"]
-pub fn ccircular_queue_push(queue: &mut ccircular_queue, bundle_data: &mut cbundle_data) -> bool {
+pub fn ccircular_queue_push<K>(
+    queue: &mut ccircular_queue<K>,
+    bundle_data: &mut cbundle_data<K>,
+) -> bool {
     if queue.forced_to_finish || queue.full || queue.buff.is_empty() {
         return false;
     }
+    let capacity = bundle_data.size;
     std::mem::swap(&mut queue.buff[queue.end], bundle_data);
+    bundle_data.size = capacity;
     cbundle_data_clear(bundle_data);
     queue.end = queue.end.wrapping_add(1) % queue.buff.len();
     if queue.end == queue.start {
@@ -8628,7 +8982,10 @@ pub fn ccircular_queue_push(queue: &mut ccircular_queue, bundle_data: &mut cbund
 }
 
 #[doc = "Original function: CCircularQueue::pop (KMC/kmc_tools/queues.h:137)"]
-pub fn ccircular_queue_pop(queue: &mut ccircular_queue, bundle_data: &mut cbundle_data) -> bool {
+pub fn ccircular_queue_pop<K>(
+    queue: &mut ccircular_queue<K>,
+    bundle_data: &mut cbundle_data<K>,
+) -> bool {
     if queue.forced_to_finish {
         return false;
     }
@@ -8639,6 +8996,7 @@ pub fn ccircular_queue_pop(queue: &mut ccircular_queue, bundle_data: &mut cbundl
         return false;
     }
     std::mem::swap(&mut queue.buff[queue.start], bundle_data);
+    queue.buff[queue.start].size = bundle_data.size;
     cbundle_data_clear(&mut queue.buff[queue.start]);
     queue.start = queue.start.wrapping_add(1) % queue.buff.len();
     queue.full = false;
@@ -8646,12 +9004,12 @@ pub fn ccircular_queue_pop(queue: &mut ccircular_queue, bundle_data: &mut cbundl
 }
 
 #[doc = "Original function: CCircularQueue::mark_completed (KMC/kmc_tools/queues.h:158)"]
-pub fn ccircular_queue_mark_completed(queue: &mut ccircular_queue) {
+pub fn ccircular_queue_mark_completed<K>(queue: &mut ccircular_queue<K>) {
     queue.is_completed = true;
 }
 
 #[doc = "Original function: CCircularQueue::force_finish (KMC/kmc_tools/queues.h:171)"]
-pub fn ccircular_queue_force_finish(queue: &mut ccircular_queue) {
+pub fn ccircular_queue_force_finish<K>(queue: &mut ccircular_queue<K>) {
     queue.forced_to_finish = true;
 }
 
@@ -12134,6 +12492,58 @@ pub fn ckffinfo_reader_read_minimizer_section(reader: &mut ckffinfo_reader) -> R
 #[doc = "Original function: CKFFInfoReader::~CKFFInfoReader (KMC/kmc_tools/kff_info_reader.cpp:300)"]
 pub fn ckffinfo_reader_destructor_ckffinfo_reader(_reader: ckffinfo_reader) {}
 
+fn dump_kmc2_packed_bundles<const WORDS: usize>(
+    reader: &mut kmc2_packed_merge<WORDS>,
+    dumps: &mut [cdump_writer_for_transform],
+    histograms: &mut [chistogram_writer_for_transform],
+    counter_size: u32,
+    progress: &mut cpercent_progress,
+    progress_id: u32,
+) -> Result<(), String> {
+    let kmer_len = reader.kmer_len;
+    let bundle_size = reader.output.size as u32;
+    let mut output = std::mem::take(&mut reader.output);
+    let merge = &mut reader.merge;
+    let (send_bundle, bundles) = std::sync::mpsc::sync_channel(2);
+    let (recycle_bundle, recycled) = std::sync::mpsc::sync_channel(2);
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .spawn_scoped(scope, move || {
+                while merge.next_bundle(&mut output) {
+                    if send_bundle.send(output).is_err() {
+                        return;
+                    }
+                    output = recycled
+                        .try_recv()
+                        .unwrap_or_else(|_| cbundle_data_with_capacity(bundle_size));
+                }
+            })
+            .map_err(|error| format!("Error: cannot start database merge parent: {error}"))?;
+
+        for bundle in bundles {
+            cpercent_progress_update_item_d6753dff(progress, progress_id, bundle.insert_pos as u32);
+            for item in &bundle.kmers_with_counters[..bundle.insert_pos] {
+                for histogram in &mut *histograms {
+                    chistogram_writer_for_transform_put_counter(histogram, item.counter);
+                }
+                for dump in &mut *dumps {
+                    cdump_writer_base_process_record(
+                        &mut dump.base,
+                        item.counter,
+                        counter_size,
+                        |writer| {
+                            item.kmer.append(kmer_len, &mut writer.buf);
+                        },
+                    )?;
+                }
+            }
+            let _ = recycle_bundle.try_send(bundle);
+        }
+        cpercent_progress_complete(progress, progress_id);
+        Ok(())
+    })
+}
+
 #[doc = "Original function: ProcessTransformOper (KMC/kmc_tools/kmc_tools.cpp:41)"]
 pub fn process_transform_oper(config: &cconfig, open_mode: KmerDBOpenMode) -> Result<(), String> {
     let input = config
@@ -12245,48 +12655,77 @@ pub fn process_transform_oper(config: &cconfig, open_mode: KmerDBOpenMode) -> Re
             }
         }
     } else {
-        let mut tmp_bundle = cbundle_cbundle(4096);
-        loop {
-            match &mut db {
-                db_reader_factory_result::Kmc1(reader) => ckmc1_db_reader_cbf37d2f_next_bundle(
-                    reader,
-                    &mut tmp_bundle,
+        let packed = match &mut db {
+            db_reader_factory_result::Kmc2(reader) if db_writers.is_empty() => reader
+                .sorted
+                .as_mut()
+                .and_then(|sorted| sorted.merge.as_mut())
+                .map(|merge| (merge, reader.progress_id)),
+            _ => None,
+        };
+        if let Some((merge, progress_id)) = packed {
+            match merge {
+                kmc2_sorted_merge::Short(merge) => dump_kmc2_packed_bundles(
+                    merge,
+                    &mut dump_writers,
+                    &mut histogram_writers,
+                    header.counter_size,
                     &mut percent_progress,
+                    progress_id,
                 ),
-                db_reader_factory_result::Kmc2(reader) => {
-                    ckmc2_db_reader_next_bundle(reader, &mut tmp_bundle, &mut percent_progress)
-                }
-                db_reader_factory_result::Kff(reader) => {
-                    ckffdb_reader_next_bundle(reader, &mut tmp_bundle, &mut percent_progress)
-                }
-            }
-            if cbundle_empty(&tmp_bundle) {
-                break;
-            }
-            while !cbundle_empty(&tmp_bundle) {
-                let kmer = cbundle_top_kmer(&tmp_bundle).unwrap_or_default();
-                let counter = cbundle_top_counter(&tmp_bundle).unwrap_or_default();
-                for writer in &mut histogram_writers {
-                    chistogram_writer_for_transform_put_counter(writer, counter);
-                }
-                for writer in &mut dump_writers {
-                    cdump_writer_for_transform_put_kmer(
-                        writer,
-                        kmer,
-                        counter,
-                        header.counter_size,
-                    )?;
-                }
-                for i in 0..db_bundles.len() {
-                    cbundle_insert(&mut db_bundles[i], kmer.to_owned(), counter);
-                    if cbundle_full(&db_bundles[i]) {
-                        cdb_writer_0a2b36d3_multi_optput_add_result_part_bundle(
-                            &mut db_writers[i],
-                            &mut db_bundles[i],
-                        )?;
+                kmc2_sorted_merge::Wide(merge) => dump_kmc2_packed_bundles(
+                    merge,
+                    &mut dump_writers,
+                    &mut histogram_writers,
+                    header.counter_size,
+                    &mut percent_progress,
+                    progress_id,
+                ),
+            }?;
+        } else {
+            let mut tmp_bundle = cbundle_cbundle(4096);
+            loop {
+                match &mut db {
+                    db_reader_factory_result::Kmc1(reader) => ckmc1_db_reader_cbf37d2f_next_bundle(
+                        reader,
+                        &mut tmp_bundle,
+                        &mut percent_progress,
+                    ),
+                    db_reader_factory_result::Kmc2(reader) => {
+                        ckmc2_db_reader_next_bundle(reader, &mut tmp_bundle, &mut percent_progress)
+                    }
+                    db_reader_factory_result::Kff(reader) => {
+                        ckffdb_reader_next_bundle(reader, &mut tmp_bundle, &mut percent_progress)
                     }
                 }
-                cbundle_pop(&mut tmp_bundle);
+                if cbundle_empty(&tmp_bundle) {
+                    break;
+                }
+                while !cbundle_empty(&tmp_bundle) {
+                    let kmer = cbundle_top_kmer(&tmp_bundle).unwrap_or_default();
+                    let counter = cbundle_top_counter(&tmp_bundle).unwrap_or_default();
+                    for writer in &mut histogram_writers {
+                        chistogram_writer_for_transform_put_counter(writer, counter);
+                    }
+                    for writer in &mut dump_writers {
+                        cdump_writer_for_transform_put_kmer(
+                            writer,
+                            kmer,
+                            counter,
+                            header.counter_size,
+                        )?;
+                    }
+                    for i in 0..db_bundles.len() {
+                        cbundle_insert(&mut db_bundles[i], kmer.to_owned(), counter);
+                        if cbundle_full(&db_bundles[i]) {
+                            cdb_writer_0a2b36d3_multi_optput_add_result_part_bundle(
+                                &mut db_writers[i],
+                                &mut db_bundles[i],
+                            )?;
+                        }
+                    }
+                    cbundle_pop(&mut tmp_bundle);
+                }
             }
         }
     }
@@ -15226,15 +15665,21 @@ mod tests {
         cbundle_data_insert(&mut two, "CCC".to_string(), 2);
         assert!(ccircular_queue_push(&mut circ, &mut two));
         assert!(circ.full);
-        let mut out = cbundle_data_cbundle_data(2);
+        let mut out = cbundle_data::default();
         assert!(ccircular_queue_pop(&mut circ, &mut out));
         assert_eq!(cbundle_data_top_kmer(&out), Some("AAA"));
         assert!(!circ.full);
         out.get_pos = usize::MAX;
         cbundle_data_pop(&mut out);
         assert_eq!(out.get_pos, 0);
+        cbundle_data_insert(&mut one, "GGG".to_string(), 3);
+        assert!(ccircular_queue_push(&mut circ, &mut one));
+        assert_eq!(one.size, 2);
         ccircular_queue_mark_completed(&mut circ);
         assert!(ccircular_queue_pop(&mut circ, &mut out));
+        assert_eq!(cbundle_data_top_kmer(&out), Some("CCC"));
+        assert!(ccircular_queue_pop(&mut circ, &mut out));
+        assert_eq!(cbundle_data_top_kmer(&out), Some("GGG"));
         assert!(!ccircular_queue_pop(&mut circ, &mut out));
         ccircular_queue_force_finish(&mut circ);
         assert!(!ccircular_queue_push(&mut circ, &mut out));
@@ -16303,6 +16748,63 @@ mod tests {
     }
 
     #[test]
+    fn sorted_merge_clones_while_children_refill() {
+        fn refill(
+            input: &mut std::iter::StepBy<std::ops::Range<u32>>,
+            queue: &mut ccircular_queue<u32>,
+        ) {
+            let mut bundle = cbundle_data_with_capacity(8);
+            while !queue.full {
+                while !cbundle_data_full(&bundle) {
+                    if let Some(kmer) = input.next() {
+                        cbundle_data_insert_slot(&mut bundle).kmer = kmer;
+                    } else {
+                        if !cbundle_data_empty(&bundle) {
+                            ccircular_queue_push(queue, &mut bundle);
+                        }
+                        ccircular_queue_mark_completed(queue);
+                        return;
+                    }
+                }
+                ccircular_queue_push(queue, &mut bundle);
+            }
+        }
+
+        fn drain(
+            mut merge: sorted_merge<std::iter::StepBy<std::ops::Range<u32>>, u32>,
+        ) -> Vec<u32> {
+            let mut bundle = cbundle_data::default();
+            let mut values = Vec::new();
+            while merge.next_bundle(&mut bundle) {
+                values.extend(
+                    bundle.kmers_with_counters[..bundle.insert_pos]
+                        .iter()
+                        .map(|item| item.kmer),
+                );
+            }
+            values
+        }
+
+        let mut merge =
+            sorted_merge::new(vec![(0..128).step_by(2), (1..128).step_by(2)], 1, 8, refill)
+                .unwrap();
+        let mut bundle = cbundle_data::default();
+        let mut prefix = Vec::new();
+        while !merge.pending.iter().any(Option::is_some) {
+            assert!(merge.next_bundle(&mut bundle));
+            prefix.extend(
+                bundle.kmers_with_counters[..bundle.insert_pos]
+                    .iter()
+                    .map(|item| item.kmer),
+            );
+        }
+        let cloned = merge.clone();
+        let remaining: Vec<_> = (prefix.len() as u32..128).collect();
+        assert_eq!(drain(merge), remaining);
+        assert_eq!(drain(cloned), remaining);
+    }
+
+    #[test]
     fn kmc2_bin_provider_and_priority_queue_preserve_move_and_order_contracts() {
         let mut buff = cbin_buff_cbin_buff_0e3dfc89(vec![1, 2, 3], 3);
         let mut moved = cbin_buff_cbin_buff();
@@ -16373,6 +16875,23 @@ mod tests {
         packed.decode(4, &mut decoded);
         assert_eq!((decoded.as_str(), counter), ("CCCC", 1));
         assert_eq!(raw_bin.kmers_left, 0);
+
+        let mut offsets = vec![1; 65];
+        offsets[..7].fill(0);
+        let mut word_bin = cbin_a5ba23e0_cbin(0, &offsets, 8);
+        word_bin.lut_prefix_len = 3;
+        word_bin.suffix_bytes = 7;
+        word_bin.counter_size = 1;
+        word_bin.cutoff_min = 2;
+        word_bin.cutoff_range = 5;
+        word_bin.bin_buff = cbin_buff {
+            buf: vec![0x1b, 0x55, 0x00, 0xff, 0x63, 0x3c, 0xf0, 7],
+            size: 8,
+        };
+        let expected = cbin_a5ba23e0_next_kmer::<1>(&mut word_bin.clone(), None);
+        assert_eq!(expected.as_ref().map(|(_, count)| *count), Some(7));
+        assert_eq!(cbin_next_kmer::<1, true>(&mut word_bin, None), expected);
+        assert_eq!(word_bin.kmers_left, 0);
 
         let mut raw_bins = vec![
             cbin_a5ba23e0_cbin(0, &[0, 1], 2),

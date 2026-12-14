@@ -2432,6 +2432,12 @@ other = "ProcessBundleData"
 other_path = "KMC/kmc_tools/kff_db_writer.h"
 
 [[entries]]
+rust = "ckmer_pq_process"
+rust_path = "src/kmc_tools.rs"
+other = "CKmerPQ<SIZE>::Process"
+other_path = "KMC/kmc_tools/kmc2_db_reader.h"
+
+[[entries]]
 rust = "csimple_operation_process_with_notifiers"
 rust_path = "src/kmc_tools.rs"
 other = "process_impl"
