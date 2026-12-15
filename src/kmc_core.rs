@@ -19558,14 +19558,14 @@ mod tests {
         writer.bin_id = 7;
         writer.sub_bin_id = 3;
         assert_eq!(
-            cbig_kmer_bin_writer_get_name(&mut writer),
-            writer_file_7.to_string_lossy()
+            std::path::Path::new(&cbig_kmer_bin_writer_get_name(&mut writer)),
+            writer_file_7
         );
         writer.bin_id = -1;
         writer.sub_bin_id = -2;
         assert_eq!(
-            cbig_kmer_bin_writer_get_name(&mut writer),
-            writer_dir.join("kmc_000-1_0-2_0-2.bin").to_string_lossy()
+            std::path::Path::new(&cbig_kmer_bin_writer_get_name(&mut writer)),
+            writer_dir.join("kmc_000-1_0-2_0-2.bin")
         );
         writer.bin_id = 7;
         writer.sub_bin_id = 3;
@@ -19582,10 +19582,10 @@ mod tests {
         assert!(wrapper.bkb_writer.processed);
         assert!(wrapper.bkb_writer.completed);
         assert_eq!(wrapper.bkb_writer.disk_written, 19);
-        assert_eq!(
-            wrapper.bkb_writer.written_files,
-            vec![(7, 3, writer_file_7.to_string_lossy().into_owned(), 19)]
-        );
+        assert_eq!(wrapper.bkb_writer.written_files.len(), 1);
+        let (bin, sub_bin, name, size) = &wrapper.bkb_writer.written_files[0];
+        assert_eq!((*bin, *sub_bin, *size), (7, 3, 19));
+        assert_eq!(std::path::Path::new(name), writer_file_7);
         assert_eq!(wrapper.bkb_writer.completed_bins, vec![7]);
         assert_eq!(
             std::fs::read(&writer_file_7).unwrap(),
@@ -19598,10 +19598,9 @@ mod tests {
             .push((8, 1, b"x".to_vec(), Vec::new(), true));
         cbig_kmer_bin_writer_process(&mut wrapper.bkb_writer);
         assert_eq!(wrapper.bkb_writer.disk_written, 0);
-        assert_eq!(
-            wrapper.bkb_writer.written_files.last(),
-            Some(&(8, 1, writer_file_8.to_string_lossy().into_owned(), 1))
-        );
+        let (bin, sub_bin, name, size) = wrapper.bkb_writer.written_files.last().unwrap();
+        assert_eq!((*bin, *sub_bin, *size), (8, 1, 1));
+        assert_eq!(std::path::Path::new(name), writer_file_8);
         assert_eq!(std::fs::read(&writer_file_8).unwrap(), b"x");
 
         let storer_dir =
@@ -19613,15 +19612,16 @@ mod tests {
         let storer_file0 = storer_dir.join("kmc_00000.bin");
         let storer_file1 = storer_dir.join("kmc_00001.bin");
         assert_eq!(
-            storer.opened_files,
-            [
-                storer_file0.to_string_lossy().into_owned(),
-                storer_file1.to_string_lossy().into_owned()
-            ]
+            storer
+                .opened_files
+                .iter()
+                .map(std::path::Path::new)
+                .collect::<Vec<_>>(),
+            [storer_file0.as_path(), storer_file1.as_path()]
         );
         assert_eq!(
-            ckmer_bin_storer_get_name(&mut storer, -1),
-            storer_dir.join("kmc_000-1.bin").to_string_lossy()
+            std::path::Path::new(&ckmer_bin_storer_get_name(&mut storer, -1)),
+            storer_dir.join("kmc_000-1.bin")
         );
         assert_eq!(std::fs::read(&storer_file0).unwrap(), b"");
         assert_eq!(std::fs::read(&storer_file1).unwrap(), b"");
