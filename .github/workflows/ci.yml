@@ -20,5 +20,10 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup update stable --no-self-update
-      - run: cargo +stable build --release --locked --features cli
-      - run: cargo +stable test --release --locked --features cli
+      - name: Build and test Rust targets
+        shell: bash
+        run: |
+          cli_feature=$(cargo +stable metadata --locked --no-deps --format-version 1 |
+            python -c 'import json, sys; print("cli" if "cli" in json.load(sys.stdin)["packages"][0]["features"] else "")')
+          cargo +stable build --release --locked --features "$cli_feature"
+          cargo +stable test --release --locked --features "$cli_feature"
