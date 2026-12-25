@@ -81,6 +81,7 @@ macro_rules! c_atoi_i32 {
     }};
 }
 
+#[cfg(feature = "cli")]
 macro_rules! c_atof_f32 {
     ($value:expr) => {{
         let value = $value;
@@ -10332,6 +10333,7 @@ pub fn cparameters_parser_replace_zero(
 }
 
 #[doc = "Original function: CParametersParser::parse_int_or_float (KMC/kmc_tools/parameters_parser.cpp:27)"]
+#[cfg(feature = "cli")]
 pub fn cparameters_parser_parse_int_or_float(
     parser: &mut cparameters_parser,
     force_float: &mut bool,
@@ -10384,6 +10386,7 @@ pub fn cparameters_parser_parse_int_or_float(
 }
 
 // Database and file operands carry their own compact option groups.
+#[cfg(feature = "cli")]
 fn cparameters_parser_compact_option(
     argv: &[String],
     position: usize,
@@ -10399,6 +10402,7 @@ fn cparameters_parser_compact_option(
 }
 
 #[doc = "Original function: CParametersParser::parse_global_params (KMC/kmc_tools/parameters_parser.cpp:58)"]
+#[cfg(feature = "cli")]
 pub fn cparameters_parser_parse_global_params(
     parser: &mut cparameters_parser,
 ) -> Result<(), String> {
@@ -10435,6 +10439,7 @@ pub fn cparameters_parser_parse_global_params(
 }
 
 #[doc = "Original function: CParametersParser::read_input_fastq_desc (KMC/kmc_tools/parameters_parser.cpp:94)"]
+#[cfg(feature = "cli")]
 pub fn cparameters_parser_read_input_fastq_desc(
     parser: &mut cparameters_parser,
 ) -> Result<(), String> {
@@ -10532,6 +10537,7 @@ pub fn cparameters_parser_read_input_fastq_desc(
 }
 
 #[doc = "Original function: CParametersParser::read_output_fastq_desc (KMC/kmc_tools/parameters_parser.cpp:162)"]
+#[cfg(feature = "cli")]
 pub fn cparameters_parser_read_output_fastq_desc(
     parser: &mut cparameters_parser,
 ) -> Result<(), String> {
@@ -10575,6 +10581,7 @@ pub fn cparameters_parser_read_output_fastq_desc(
 }
 
 #[doc = "Original function: CParametersParser::read_filter_params (KMC/kmc_tools/parameters_parser.cpp:208)"]
+#[cfg(feature = "cli")]
 pub fn cparameters_parser_read_filter_params(parser: &mut cparameters_parser) -> Vec<String> {
     let mut warnings = Vec::new();
     while parser.pos < parser.argc && parser.argv[parser.pos].starts_with('-') {
@@ -10597,6 +10604,7 @@ pub fn cparameters_parser_read_filter_params(parser: &mut cparameters_parser) ->
 }
 
 #[doc = "Original function: CParametersParser::read_check_params (KMC/kmc_tools/parameters_parser.cpp:228)"]
+#[cfg(feature = "cli")]
 pub fn cparameters_parser_read_check_params(parser: &mut cparameters_parser) -> Result<(), String> {
     if parser.pos >= parser.argc {
         return Err("Error: check operation require k-mer to check\n".to_string());
@@ -10607,6 +10615,7 @@ pub fn cparameters_parser_read_check_params(parser: &mut cparameters_parser) -> 
 }
 
 #[doc = "Original function: CParametersParser::read_input_desc (KMC/kmc_tools/parameters_parser.cpp:238)"]
+#[cfg(feature = "cli")]
 pub fn cparameters_parser_read_input_desc(
     parser: &mut cparameters_parser,
 ) -> Result<Vec<String>, String> {
@@ -10657,6 +10666,7 @@ pub fn cparameters_parser_read_input_desc(
 }
 
 #[doc = "Original function: CParametersParser::read_output_for_transform (KMC/kmc_tools/parameters_parser.cpp:272)"]
+#[cfg(feature = "cli")]
 pub fn cparameters_parser_read_output_for_transform(
     parser: &mut cparameters_parser,
 ) -> Result<bool, String> {
@@ -10871,6 +10881,7 @@ fn cparameters_parser_db_output_type(value: &str) -> Result<OutputType, String> 
 }
 
 #[doc = "Original function: CParametersParser::read_output_desc_for_simple (KMC/kmc_tools/parameters_parser.cpp:455)"]
+#[cfg(feature = "cli")]
 pub fn cparameters_parser_read_output_desc_for_simple(
     parser: &mut cparameters_parser,
 ) -> Result<bool, String> {
@@ -10996,6 +11007,7 @@ pub fn cparameters_parser_cparameters_parser(argv: Vec<String>) -> cparameters_p
 }
 
 #[doc = "Original function: CParametersParser::Parse (KMC/kmc_tools/parameters_parser.cpp:603)"]
+#[cfg(feature = "cli")]
 pub fn cparameters_parser_parse(parser: &mut cparameters_parser) -> Result<(), String> {
     parser.print_usage_on_error = false;
     if parser.argc < 2 {
@@ -13433,6 +13445,7 @@ pub fn help_or_version(argv: &[String]) -> bool {
 }
 
 #[doc = "Original function: main (KMC/kmc_tools/kmc_tools.cpp:641)"]
+#[cfg(feature = "cli")]
 pub fn main(argv: &[String]) -> i32 {
     if argv.len() == 1 || help_or_version(argv) {
         print!(
@@ -13718,6 +13731,7 @@ mod tests {
         assert!(cthread_watch_get_elapsed_time_b3a9d551(&watch) >= 0.001);
     }
 
+    #[cfg(feature = "cli")]
     #[test]
     fn help_or_version_and_main_match_initial_cli_gate() {
         assert!(!help_or_version(&["kmc_tools".to_string()]));
@@ -13871,6 +13885,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "cli")]
     #[test]
     fn parameters_parser_complex_mode_reads_description_and_expression_tree() {
         let file = std::env::temp_dir().join(format!(
@@ -13967,6 +13982,7 @@ mod tests {
         assert_eq!(cpercent_progress_display(&mut hidden), "");
     }
 
+    #[cfg(feature = "cli")]
     #[test]
     fn parameters_parser_numeric_helpers_match_cpp_contract() {
         assert_eq!(
@@ -14157,6 +14173,7 @@ mod tests {
         assert_eq!(float_value, 0.25);
     }
 
+    #[cfg(feature = "cli")]
     #[test]
     fn parameters_parser_global_and_aggregate_helpers_match_cpp_contract() {
         let mut parser = cparameters_parser_cparameters_parser(vec![
@@ -14238,6 +14255,7 @@ mod tests {
         assert_eq!(cparameters_parser_get_max_counter_max(&parser), 65_535);
     }
 
+    #[cfg(feature = "cli")]
     #[test]
     fn parameters_parser_reads_filter_input_output_and_check_descriptors() {
         let list =
@@ -14313,6 +14331,7 @@ mod tests {
         assert_eq!(check.pos, 2);
     }
 
+    #[cfg(feature = "cli")]
     #[test]
     fn parameters_parser_reads_input_database_descriptors() {
         let mut parser = cparameters_parser_cparameters_parser(vec![
@@ -14366,6 +14385,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "cli")]
     #[test]
     fn parameters_parser_parse_handles_completed_lightweight_modes() {
         let mut info_parser = cparameters_parser_cparameters_parser(vec![
@@ -14512,6 +14532,7 @@ mod tests {
         assert!(stats.contains("time: 4\nmean: 2, no of entries: 2\n"));
     }
 
+    #[cfg(feature = "cli")]
     #[test]
     fn parameters_parser_reads_transform_output_descriptors() {
         let mut parser = cparameters_parser_cparameters_parser(vec![
@@ -14659,6 +14680,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "cli")]
     #[test]
     fn parameters_parser_reads_simple_output_descriptors_and_parse_modes() {
         let mut parser = cparameters_parser_cparameters_parser(vec![
@@ -17594,6 +17616,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(feature = "cli")]
     #[test]
     fn tool_process_check_transform_and_simple_set_use_translated_kmc_api() {
         let dir = std::env::temp_dir().join(format!("kmc_tools_kmc_api_{}", std::process::id()));

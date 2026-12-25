@@ -4,12 +4,13 @@
 
 //! Auditable Rust translation for `kmc_dump` from `kmc_dump.cpp.json`.
 
+#[cfg(feature = "cli")]
 use std::io::{BufWriter, Write};
 
-use crate::{
-    kmc_api,
-    kmc_cli::{parse_compact_args, CompactOption, CompactOptions, CompactValue},
-};
+#[cfg(feature = "cli")]
+use crate::kmc_api;
+#[cfg(feature = "cli")]
+use crate::kmc_cli::{parse_compact_args, CompactOption, CompactOptions, CompactValue};
 
 pub const KMC_VER: &str = "3.2.4";
 pub const KMC_DATE: &str = "2024-02-09";
@@ -143,6 +144,7 @@ pub(crate) struct DumpArguments {
     pub max_count_to_set: u32,
 }
 
+#[cfg(feature = "cli")]
 pub(crate) fn parse_dump_args(argv: &[String]) -> Option<DumpArguments> {
     const OPTIONS: CompactOptions = &[("-ci", CompactOption::Int), ("-cx", CompactOption::Int)];
     let matches = parse_compact_args("kmc_dump", argv, OPTIONS, &["input", "output"]).ok()?;
@@ -162,6 +164,7 @@ pub(crate) fn parse_dump_args(argv: &[String]) -> Option<DumpArguments> {
 }
 
 #[doc = "Original function: main (KMC/kmc_dump/kmc_dump.cpp:36)"]
+#[cfg(feature = "cli")]
 pub fn main(argv: &[String]) -> i32 {
     if argv.len() == 1 || help_or_version(argv) {
         print!("{}", print_info());
@@ -300,6 +303,7 @@ Options:\n\
         assert_eq!(cnumeric_conversions::double2_pchar(0.004, 2), "0.00");
     }
 
+    #[cfg(feature = "cli")]
     #[test]
     fn compact_dump_cutoffs_keep_the_last_occurrence_before_paths() {
         let argv = [
@@ -320,6 +324,7 @@ Options:\n\
         assert_eq!(args.max_count_to_set, 3);
     }
 
+    #[cfg(feature = "cli")]
     #[test]
     fn main_matches_initial_argument_gate() {
         assert_eq!(main(&["kmc_dump".to_string()]), 0);
@@ -339,6 +344,7 @@ Options:\n\
         std::fs::remove_file(out).unwrap();
     }
 
+    #[cfg(feature = "cli")]
     #[test]
     fn main_lists_kmc_database_to_output_file() {
         let dir = std::env::temp_dir().join(format!("kmc_dump_fixture_{}", std::process::id()));

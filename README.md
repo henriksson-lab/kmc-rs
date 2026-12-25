@@ -33,7 +33,7 @@ The experimental homopolymer compression mode (`-hc`) can miss k-mers when a hom
 ## Building
 
 ```sh
-cargo build --locked --release --bins
+cargo build --locked --release --features cli --bins
 ```
 
 Cargo builds `kmc`, `kmc_tools`, `kmc_dump`, and `kmc_dump_sample` in `target/release/`. The crate also exposes the `kmc_rs` library.

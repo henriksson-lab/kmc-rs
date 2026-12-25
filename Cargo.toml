@@ -5,15 +5,36 @@ edition = "2021"
 license = "GPL-3.0-only"
 description = "Rust translation of KMC"
 
+[[bin]]
+name = "kmc"
+required-features = ["cli"]
+
+[[bin]]
+name = "kmc_dump"
+required-features = ["cli"]
+
+[[bin]]
+name = "kmc_dump_sample"
+required-features = ["cli"]
+
+[[bin]]
+name = "kmc_tools"
+required-features = ["cli"]
+
+[[test]]
+name = "count_cli"
+required-features = ["cli"]
+
 [lib]
 name = "kmc_rs"
 path = "src/lib.rs"
 
 [features]
+cli = ["dep:clap"]
 python = ["dep:pyo3"]
 
 [dependencies]
-clap = { version = "4.6.10", default-features = false, features = ["std"] }
+clap = { version = "4.6.10", default-features = false, features = ["std"], optional = true }
 flate2 = { version = "1.1.9", default-features = false, features = ["zlib-rs"] }
 memchr = "2.8.4"
 pyo3 = { version = "0.30.1", optional = true }

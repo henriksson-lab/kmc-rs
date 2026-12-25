@@ -3,7 +3,7 @@
 ## Testing and translation audit
 
 ```sh
-cargo test --locked
+cargo test --locked --features cli
 ```
 
 To audit against the pinned source, clone KMC into `KMC/` and run the [CCC inventory script](scripts/ccc_inventory.py). It inventories headers and writes the source-file map, dependency order, and translation coverage. Historical reports and the explicit mapping live in [analysis/ccc](analysis/ccc).
