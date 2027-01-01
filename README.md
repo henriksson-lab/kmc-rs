@@ -2,6 +2,7 @@
 
 Rust port of [KMC](https://github.com/refresh-bio/KMC), a disk-based k-mer counter and database toolkit. Based on KMC 3.2.4 at [commit `142b343`](https://github.com/refresh-bio/KMC/tree/142b343d0d9e73802c971390cb76c04c4722780f).
 
+* 2027-01-01 — Reduced peak memory during disk counting and reused sorted merge workers. See the [paired measurements](#disk-buffers-and-sorted-merge-workers).
 * 2027-01-01 — Restored fixed-width radix buffering and packed merge optimizations. Updated the counting and sorted dump [benchmarks](#benchmarking).
 * 2027-01-01 — 0.2.0 tracks KMC `142b343`, fixes chunked homopolymer counting and filter boundaries, and adds fallible listing and count APIs. Database and output errors now propagate to callers.
 
@@ -96,7 +97,30 @@ to distinguish an interrupted scan from an empty result.
 
 ## Benchmarking
 
-On 2027-01-01 we compared release builds on a shared Xeon Gold 6138 Linux
+### Disk buffers and sorted merge workers
+
+We compared the changes with [abeeea0](https://github.com/henriksson-lab/kmc-rs/commit/abeeea0)
+on the 10M fixture below. Each cell shows the baseline and updated medians
+on the same shared host with eight threads.
+
+| Operation | k | Pairs | Wall (s) | CPU (s) | Peak RSS (GiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Count | 21 | 6 | 17.08 → 15.97 | 112.42 → 114.87 | 7.67 → 7.05 |
+| Count | 31 | 6 | 11.54 → 11.08 | 76.05 → 77.77 | 8.59 → 7.64 |
+| Sorted dump | 21 | 4 | 2.00 → 1.81 | 8.40 → 7.92 | 0.59 → 0.59 |
+| Sorted dump | 31 | 12 | 3.26 → 3.06 | 9.17 → 9.27 | 0.76 → 0.76 |
+
+Disk counting now flushes smaller batches so it can reuse memory earlier.
+RAM-only buffering is unchanged. Sorted readers reuse a private
+`rayon-core` pool. At k=31 thread starts fell from 630 to nine, though
+only six of twelve dumps finished sooner. See the
+[verification notes](VERIFICATION.md#2027-01-01-disk-buffers-and-sorted-merge-workers)
+for variability and output checks.
+
+### Earlier comparison with C++
+
+The following measurements cover the Rust build at `abeeea0` before the
+buffer and worker changes. On 2027-01-01 we compared release builds on a shared Xeon Gold 6138 Linux
 host with eight workers. CPU time includes user and system time. Ranges
 show the fastest and slowest runs, and RSS is the maximum across runs.
 

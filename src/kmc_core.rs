@@ -13354,6 +13354,17 @@ fn ckmc_process_stage2(kmc: &ckmc, params: &stage2_params) -> Result<stage2_resu
     ckmc_process_stage2_impl(kmc, params)
 }
 
+fn bin_write_limit(params: &stage1_params, budget: u64, part_bytes: u64) -> u64 {
+    let limit = (2 * budget / u64::from(params.n_bins)).max(1);
+    if params.ram_only_mode {
+        return limit;
+    }
+    // Unlike the C++ arena, individually allocated parts can stay resident
+    // after stage 1. Flush at most four parts per disk batch (normally 256 KiB)
+    // so the collector can recycle them before the sorting arena fills.
+    limit.min(4 * part_bytes)
+}
+
 #[doc = "Original function: CKMC<SIZE>::ProcessStage1_impl (KMC/kmc_core/kmc.h:1206)"]
 pub fn ckmc_process_stage1_impl(
     kmc: &mut ckmc,
@@ -13442,7 +13453,7 @@ pub fn ckmc_process_stage1_impl(
         working_directory,
         stage1_params.n_bins as usize,
         disk_buffer_budget,
-        (2 * disk_buffer_budget / u64::from(stage1_params.n_bins)).max(1),
+        bin_write_limit(stage1_params, disk_buffer_budget, bin_part_bytes),
     );
     let desc = Arc::new(Mutex::new(std::mem::take(&mut storage.desc)));
     storer.bd = Some(Arc::clone(&desc));
@@ -18881,6 +18892,19 @@ mod tests {
         );
 
         std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn disk_batch_limit_respects_small_budgets_and_ram_mode() {
+        let mut params = stage1_params {
+            n_bins: 512,
+            ..Default::default()
+        };
+        assert_eq!(bin_write_limit(&params, 1 << 30, 65536), 4 * 65536);
+        assert_eq!(bin_write_limit(&params, 1 << 30, 8192), 4 * 8192);
+        assert_eq!(bin_write_limit(&params, 1 << 24, 65536), 65536);
+        params.ram_only_mode = true;
+        assert_eq!(bin_write_limit(&params, 1 << 30, 65536), 1 << 22);
     }
 
     #[test]

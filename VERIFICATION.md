@@ -69,3 +69,45 @@ Time the two implementations sequentially with the same CPU affinity.
 Use separate scratch directories for concurrent reference jobs. Compare
 the resulting databases outside the timed interval. For sorted dumps,
 compare both complete output streams with `cmp` using the same input database.
+
+## 2027-01-01 disk buffers and sorted merge workers
+
+We compared release builds against [abeeea0](https://github.com/henriksson-lab/kmc-rs/commit/abeeea0)
+on the shared Linux host using the 10M fixture above. Commands used eight
+threads, CPUs 16–35 and alternating run order. We measured wall time,
+user plus system CPU time and peak RSS with GNU time. The
+[follow-up table](README.md#disk-buffers-and-sorted-merge-workers) gives
+the median of each metric across runs of each build.
+
+For counting, we first isolated the disk buffer change in three pairs
+per k. We repeated three pairs per k with the combined build. The README
+reports all six pairs per k. Other compilation jobs overlapped some
+early runs on this shared host. The direction of the CPU change at k=21
+reversed between sets, so treat timing differences cautiously.
+
+| k | Changes | Wall (s) | CPU (s) | Peak RSS (GiB) |
+| --- | --- | ---: | ---: | ---: |
+| 21 | Disk buffers | 15.69 → 15.82 | 99.24 → 114.75 | 7.59 → 7.06 |
+| 21 | Combined | 20.74 → 18.01 | 134.46 → 128.24 | 7.78 → 7.05 |
+| 31 | Disk buffers | 11.47 → 12.01 | 75.60 → 85.25 | 8.53 → 7.70 |
+| 31 | Combined | 11.60 → 10.66 | 76.50 → 75.62 | 8.63 → 7.62 |
+
+All twelve databases matched their paired baseline with `kmc_tools compare`.
+The updated build used less peak memory in every pair.
+
+For sorted dumps, both builds read the same baseline database. We timed
+writes to /dev/null and separately checked the complete streams with
+`cmp` at both k values. Both matched byte for byte. A separate
+`strace -f -c -e clone,clone3` run at k=31 recorded 630 successful thread
+creations before worker reuse and nine after. At k=21 the pool was faster
+in all four pairs (1.69–1.87 versus 1.97–2.03 seconds). At k=31 we
+extended four pairs to twelve because wall times varied widely. The pool
+was faster in six pairs and the median paired difference was zero
+(2.08–4.88 versus 2.14–4.40 seconds). These tests leave the CPU cost
+on the larger 20M and 50M fixtures open.
+
+The release CLI suite passed 200 unit and nine integration tests. The
+debug library suite passed 166 tests. New cases cover small disk budgets,
+RAM-only mode, repeated merge batches and synchronous fallback. Formatting,
+Clippy with all targets and features and the cross-target checks above
+passed. A separate Shovill checkout compiled with the updated library.

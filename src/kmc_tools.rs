@@ -3459,6 +3459,7 @@ struct sorted_merge_work<C, K> {
 
 #[derive(Debug)]
 struct sorted_merge_workers<C, K> {
+    parent_pool: merge_pool,
     jobs: Option<std::sync::mpsc::Sender<sorted_merge_work<C, K>>>,
     workers: Vec<std::thread::JoinHandle<()>>,
 }
@@ -3467,6 +3468,7 @@ impl<C: Send + 'static, K: Send + 'static> sorted_merge_workers<C, K> {
     fn new(count: usize, run: fn(&mut C, &mut ccircular_queue<K>)) -> Result<Self, String> {
         let (jobs, input) = std::sync::mpsc::channel::<sorted_merge_work<C, K>>();
         let mut pool = Self {
+            parent_pool: merge_pool::new(),
             jobs: Some(jobs),
             workers: Vec::with_capacity(count),
         };
@@ -3598,7 +3600,11 @@ impl<C: Send + 'static, K: Default + Clone + Ord + Send + Sync + 'static> sorted
             if ccircular_queue_pop(&mut self.parent.output_queue, data) {
                 return true;
             }
-            cmerger_parent_2a3a2c06_operator(&mut self.parent);
+            if self.parent.n_subthreads > 1 {
+                merge_with_pool(&mut self.parent, &self.workers.parent_pool);
+            } else {
+                cmerger_parent_2a3a2c06_operator(&mut self.parent);
+            }
             self.start_refills();
             if ccircular_queue_pop(&mut self.parent.output_queue, data) {
                 return true;
@@ -7068,6 +7074,17 @@ fn merger_refill_inputs<K>(parent: &mut cmerger_parent_2a3a2c06<K>) -> bool {
 pub fn cmerger_parent_2a3a2c06_process_with_subthreads<K: Default + Ord + Send>(
     parent: &mut cmerger_parent_2a3a2c06<K>,
 ) {
+    merge_with_pool(parent, &merge_pool::new());
+}
+
+// Owned by the reader, independent of the global Rayon pool. Defer thread
+// creation until the first batch large enough to partition.
+type merge_pool = std::sync::OnceLock<Option<rayon_core::ThreadPool>>;
+
+fn merge_with_pool<K: Default + Ord + Send>(
+    parent: &mut cmerger_parent_2a3a2c06<K>,
+    pool: &merge_pool,
+) {
     if parent.output_queue.buff.is_empty() {
         return;
     }
@@ -7159,25 +7176,31 @@ pub fn cmerger_parent_2a3a2c06_process_with_subthreads<K: Default + Ord + Send>(
                     slices.push(run);
                 }
             }
-            // Keep the borrowed slices available for a synchronous fallback
-            // if the operating system cannot start a thread.
-            workers.push(Mutex::new(Some((slices, part))));
+            workers.push((slices, part));
         }
-        std::thread::scope(|scope| {
-            for task in &workers {
-                let run = || {
-                    let (inputs, output) = task.lock().unwrap().take().unwrap();
-                    cmerger_parent_subthread_merge(inputs, output);
-                };
-                if std::thread::Builder::new()
-                    .spawn_scoped(scope, run)
-                    .is_err()
-                {
-                    run();
-                }
-            }
+        let pool = (workers.len() > 1).then(|| {
+            pool.get_or_init(|| {
+                rayon_core::ThreadPoolBuilder::new()
+                    .num_threads(n_threads - 1)
+                    .build()
+                    .ok()
+            })
         });
-        drop(workers);
+        if let Some(Some(pool)) = pool {
+            // The caller handles one partition. The scope joins the rest
+            // before any input or output buffer can be refilled.
+            let (last, part) = workers.pop().unwrap();
+            pool.in_place_scope(|scope| {
+                for (runs, dest) in workers {
+                    scope.spawn(move |_| cmerger_parent_subthread_merge(runs, dest));
+                }
+                cmerger_parent_subthread_merge(last, part);
+            });
+        } else {
+            for (runs, dest) in workers {
+                cmerger_parent_subthread_merge(runs, dest);
+            }
+        }
         drop(unassigned);
         for (input, pos) in parent.input_bundles.iter_mut().zip(positions) {
             input.get_pos = pos;
@@ -17661,6 +17684,54 @@ ACGTA
         cmerger_parent_2a3a2c06_operator(&mut parent);
         assert!(parent.output_queue.is_completed);
         assert!(!ccircular_queue_pop(&mut parent.output_queue, &mut result));
+    }
+
+    #[test]
+    fn parent_pool_handles_multiple_batches_and_synchronous_fallback() {
+        const SIZE: u32 = BUNDLE_CAPACITY * 2;
+        for fallback in [false, true] {
+            let pool = merge_pool::new();
+            if fallback {
+                pool.set(None).unwrap();
+            }
+            let mut queues = Vec::new();
+            for id in 0..2 {
+                let mut queue = ccircular_queue_with_capacity(2, SIZE);
+                for batch in 0..2 {
+                    let mut bundle = cbundle_data_with_capacity(SIZE);
+                    for i in 0..SIZE {
+                        let key = (batch * SIZE + i) * 2 + id;
+                        *cbundle_data_insert_slot(&mut bundle) = ckmer_with_counter {
+                            kmer: key,
+                            counter: key + 1,
+                        };
+                    }
+                    assert!(ccircular_queue_push(&mut queue, &mut bundle));
+                }
+                ccircular_queue_mark_completed(&mut queue);
+                queues.push(queue);
+            }
+            let mut parent = cmerger_parent_2a3a2c06_cmerger_parent(
+                queues,
+                ccircular_queue_with_capacity(1, SIZE),
+                2,
+            );
+            let mut result = cbundle_data_with_capacity(SIZE);
+            let mut next = 0;
+            while !parent.output_queue.is_completed {
+                merge_with_pool(&mut parent, &pool);
+                if ccircular_queue_pop(&mut parent.output_queue, &mut result) {
+                    for item in &result.kmers_with_counters[..result.insert_pos] {
+                        assert_eq!((item.kmer, item.counter), (next, next + 1));
+                        next += 1;
+                    }
+                } else {
+                    assert!(parent.output_queue.is_completed);
+                }
+            }
+            assert_eq!(next, SIZE * 4);
+            assert!(pool.get().is_some());
+        }
     }
 
     #[test]
