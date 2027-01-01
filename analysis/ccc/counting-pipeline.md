@@ -29,7 +29,7 @@ This inventory records the active function boundaries audited in `kmc` in the pi
 | `kxmer_set.h` `CKXmerSetMultiThreaded::Process`, `CSubArrayDescGenerator::GetNext`, `CKXmerMerger::Process` | `ckxmer_set_multi_threaded_process_packed`, `csub_array_desc_generator_output_bytes` and ordered task construction, `ckxmer_merger_process_packed` |
 | `kmc.h` `CKMC::ProcessStage2_impl` ISA selection | `ckmc_stage2_sort_function` |
 | `radix.h` `RadixSort::RadixSortMSD`, `raduls_impl.h` `RadulsSort::RADULS_RADIX_SORT_FUNNAME` | `radix_sort_msd_entry`, `raduls_radix_sort_entry` via the selected ISA entry |
-| `small_sort.h` `CSmallSort::Adjust`, `Sort` | `csmall_sort_adjust_stage2` with width-specific calibration, `csmall_sort_sort` |
+| `small_sort.h` `CSmallSort::Adjust`, `Sort` | `csmall_sort_adjust_stage2` with width-specific calibration for the portable sorter, `csmall_sort_sort` |
 | `kb_completer.cpp` `CKmerBinCompleter::ProcessBinsFirstStage` | `ckmer_bin_completer_process_bins_first_stage_from_queue` |
 | `bkb_reader.cpp` `CBigKmerBinReader::ProcessBigBin` | `cbig_kmer_bin_reader_process_stream` |
 | `bkb_uncompactor.h` `CWBigKmerBinUncompactor::operator()` and `CBigKmerBinUncompactor::Uncompact` | `cwbig_kmer_bin_uncompactor_operator`, `cbig_kmer_bin_uncompactor_uncompact` |
@@ -37,6 +37,12 @@ This inventory records the active function boundaries audited in `kmc` in the pi
 | `bkb_writer.cpp` `CBigKmerBinWriter::Process` | `cbig_kmer_bin_writer_process_stream` |
 | `bkb_merger.h` `CBigKmerBinMerger::init`, `get_min`, `Process` | `cbig_kmer_bin_merger_init`, `cbig_kmer_bin_merger_get_min`, `cbig_kmer_bin_merger_process` and the final-output worker |
 | `queues.h` `CBigBinKmerPartQueue::push`, `kb_completer.cpp` `CKmerBinCompleter::ProcessBinsSecondStage` | `cbig_bin_kmer_part_queue_push_stream`, `ckmer_bin_completer_process_bins_second_stage_from_queue` |
+
+### Performance review against KMC `142b343` (2027-01-01)
+
+The original inventory above predates the consolidation of the x86 RADULS variants. The active RADULS path uses fixed small-sort thresholds from `raduls_impl.h`. Only the portable sorter needs the timing calibration in `small_sort.h`. The insertion and shell sorts shift packed records into place. When pass parity requires a copy, the sorter writes the destination once and leaves the packed scratch records alone.
+
+The one-word scatter uses the same fixed buffer width and absolute histogram positions as `first_dispatch.h`. Workers flush only the initialized portion of their first block. The existing fence still runs before the tail pass. The generic path handles wider keys. The collector tracks how many keys fit in the current record instead of dividing at every orientation change. Tied prefixes still reserve individual records.
 
 The live queue adapters use Rust channels with sender-drop completion. The temporary-file adapter uses vectored writes for buffered bin parts. Regular stage 2 uses one 256-byte-aligned arena. The reader tries a full-bin reservation before a file-only reservation, then extends or relocates the file before queueing it. Radix-pass parity determines which region holds the compressed input, radix scratch, sorted keys, suffixes, and LUT. A Rust lease releases the full range after the completer writes the output. Stage 1 bin files stay available for repeated stage 2 calls on the same Rust runner.
 

@@ -2,6 +2,7 @@
 
 Rust port of [KMC](https://github.com/refresh-bio/KMC), a disk-based k-mer counter and database toolkit. Based on KMC 3.2.4 at [commit `142b343`](https://github.com/refresh-bio/KMC/tree/142b343d0d9e73802c971390cb76c04c4722780f).
 
+* 2027-01-01 — Restored fixed-width radix buffering and packed merge optimizations. Updated the counting and sorted dump [benchmarks](#benchmarking).
 * 2027-01-01 — 0.2.0 tracks KMC `142b343`, fixes chunked homopolymer counting and filter boundaries, and adds fallible listing and count APIs. Database and output errors now propagate to callers.
 
 ## This is an LLM-mediated faithful translation, not the original code
@@ -110,20 +111,27 @@ the [earlier measurements](https://github.com/henriksson-lab/kmc-rs/blob/8ffcbdb
 ### Counting
 
 We timed the complete count including writes on 10 million reads in four
-FASTQ files (3.16 GB). Each pair used the same CPU affinity. Both databases
-matched their C++ counterparts with `kmc_tools compare`.
+FASTQ files (3.16 GB). Each k used three paired runs with the same CPU
+affinity and alternating run order. All six Rust databases matched their
+C++ counterparts with `kmc_tools compare`. The [previous Rust build](https://github.com/henriksson-lab/kmc-rs/blob/3e4849f/README.md#counting)
+took 18.60 s at k=21 and 14.71 s at k=31 in single runs. Shared host
+load varies, so compare implementations within each set of runs.
 
 ```sh
 workdir=$(mktemp -d)
 /usr/bin/time -v target/release/kmc -k31 -t8 -m8 -ci2 -cs255 -hp -fq @inputs.list counts "$workdir"
 ```
 
-| k | Build | Wall (s) | CPU (s) | Peak RSS (GiB) |
-| --- | --- | ---: | ---: | ---: |
-| 21 | Rust | 18.60 | 117.39 | 7.49 |
-| 21 | C++ | 14.64 | 98.10 | 6.78 |
-| 31 | Rust | 14.71 | 90.28 | 8.48 |
-| 31 | C++ | 11.85 | 78.93 | 7.48 |
+| k | Build | Median wall (s) | Wall range (s) | Median CPU (s) | Peak RSS (GiB) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 21 | Rust | 16.93 | 16.42–20.56 | 110.43 | 7.84 |
+| 21 | C++ | 16.62 | 16.20–19.42 | 109.34 | 6.79 |
+| 31 | Rust | 12.50 | 11.98–12.50 | 81.18 | 8.64 |
+| 31 | C++ | 12.77 | 12.57–13.54 | 83.16 | 7.48 |
+
+The median wall times were within 2.2% at both k values. Rust used
+1.05–1.16 GiB more peak memory. See the [counting pipeline notes](analysis/ccc/counting-pipeline.md#performance-review-against-kmc-142b343-2027-01-01)
+for the radix and small-sort changes.
 
 ### KMC2 sorted dump
 
@@ -137,24 +145,26 @@ sorted streams matched at all four sizes.
 
 | Reads / records | Build | Wall (s) | CPU (s) | Peak RSS (GiB) |
 | --- | --- | ---: | ---: | ---: |
-| 5M / 67,022,661 | Rust | 2.84–2.96 | 11.65–12.07 | 0.77 |
-| 5M / 67,022,661 | C++ | 2.95–3.18 | 8.12–8.60 | 1.23 |
-| 10M / 67,222,424 | Rust | 3.08 | 11.97 | 0.76 |
-| 10M / 67,222,424 | C++ | 2.85 | 7.96 | 1.24 |
-| 20M / 268,089,229 | Rust | 9.54–9.56 | 47.56–47.57 | 1.20 |
-| 20M / 268,089,229 | C++ | 8.71–8.82 | 28.02–28.05 | 1.67 |
-| 50M / 670,225,439 | Rust | 21.82–23.89 | 114.37–123.66 | 1.24 |
-| 50M / 670,225,439 | C++ | 19.74–22.26 | 67.23–72.48 | 1.72 |
+| 5M / 67,022,661 | Rust | 2.48–2.50 | 8.44–8.90 | 0.76 |
+| 5M / 67,022,661 | C++ | 3.20–3.24 | 8.52–8.58 | 1.23 |
+| 10M / 67,222,424 | Rust | 2.30 | 9.02 | 0.77 |
+| 10M / 67,222,424 | C++ | 3.15 | 8.45 | 1.24 |
+| 20M / 268,089,229 | Rust | 8.43–9.18 | 35.59–36.68 | 1.20 |
+| 20M / 268,089,229 | C++ | 9.51–10.19 | 30.33–31.37 | 1.67 |
+| 50M / 670,225,439 | Rust | 18.92–19.81 | 84.36–86.65 | 1.24 |
+| 50M / 670,225,439 | C++ | 22.39–23.33 | 73.58–76.34 | 1.72 |
 
 The 5M and 20M tests used two alternating pairs each, 10M used one pair and
-50M used three. Rust used less peak memory for every dump and more CPU time.
-Wall times for the largest input varied by run order.
+50M used three. The larger fixtures use seven-byte records. The smaller
+ones use eight-byte records. Rust finished sooner and used less peak
+memory at every size. At 50M it used more CPU time across workers.
+See the [merge implementation notes](analysis/ccc/tools-pipeline.md).
 
 | 50M pair | First build | Rust wall (s) | C++ wall (s) |
 | ---: | --- | ---: | ---: |
-| 1 | C++ | 23.89 | 19.74 |
-| 2 | Rust | 21.82 | 20.94 |
-| 3 | C++ | 23.49 | 22.26 |
+| 1 | C++ | 19.81 | 22.39 |
+| 2 | Rust | 18.92 | 23.33 |
+| 3 | C++ | 19.28 | 22.39 |
 
 Earlier six-thread runs measured the packed merge before the bin groups were
 balanced by record count.

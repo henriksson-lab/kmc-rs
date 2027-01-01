@@ -1922,6 +1922,13 @@ pub fn cdump_writer_base_process_kmer(
     })
 }
 
+// One-byte counters are common. Include the delimiters to append the
+// complete suffix in a single copy without formatting or revalidating UTF-8.
+fn small_count_rows() -> &'static [String; 256] {
+    static ROWS: std::sync::OnceLock<[String; 256]> = std::sync::OnceLock::new();
+    ROWS.get_or_init(|| std::array::from_fn(|i| format!("\t{i}\n")))
+}
+
 fn cdump_writer_base_process_record(
     writer: &mut cdump_writer_base,
     counter: u32,
@@ -1932,18 +1939,18 @@ fn cdump_writer_base_process_record(
     if counter_size == 0 || (counter >= writer.cutoff_min && counter as u64 <= writer.cutoff_max) {
         let counter = counter.min(writer.counter_max);
         append_kmer(writer);
-        writer.buf.push('\t');
-        if counter < 10 {
-            writer.buf.push(char::from(b'0' + counter as u8));
+        if let Some(suffix) = small_count_rows().get(counter as usize) {
+            writer.buf.push_str(suffix);
         } else {
+            writer.buf.push('\t');
             let mut count_buf = [0; 20];
             let count_len =
                 cnumeric_conversions::int2_pchar_into(u64::from(counter), &mut count_buf);
             writer
                 .buf
                 .push_str(std::str::from_utf8(&count_buf[..count_len]).unwrap());
+            writer.buf.push('\n');
         }
-        writer.buf.push('\n');
         if writer.buf.len() + OVERHEAD_SIZE > DUMP_BUF_SIZE {
             writer
                 .file
@@ -6659,12 +6666,12 @@ pub fn cbin_a5ba23e0_next_kmer<const WORDS: usize>(
     bin: &mut cbin_a5ba23e0,
     source: Option<&mut cbin_data_source>,
 ) -> Option<(ckmer<WORDS>, u32)> {
-    cbin_next_kmer::<WORDS, false>(bin, source)
+    cbin_next_kmer::<WORDS, 0>(bin, source)
 }
 
 #[doc = "Original function: CBin::NextKmer (KMC/kmc_tools/kmc2_db_reader.h:586)"]
 #[inline(always)]
-fn cbin_next_kmer<const WORDS: usize, const WORD_RECORD: bool>(
+fn cbin_next_kmer<const WORDS: usize, const RECORD_BYTES: usize>(
     bin: &mut cbin_a5ba23e0,
     mut source: Option<&mut cbin_data_source>,
 ) -> Option<(ckmer<WORDS>, u32)> {
@@ -6683,20 +6690,28 @@ fn cbin_next_kmer<const WORDS: usize, const WORD_RECORD: bool>(
             let entries = bin.lut.get(prefix..prefix + 2)?;
             bin.kmers_left_for_current_prefix = entries[1].wrapping_sub(entries[0]);
         }
-        if WORD_RECORD {
-            // This layout always has seven suffix bytes and a one-byte
-            // counter. The reader chooses it once for the whole database.
-            let bytes = bin
-                .bin_buff
-                .buf
-                .get(bin.pos as usize..bin.pos as usize + 8)?;
-            let word = u64::from_be_bytes(bytes.try_into().unwrap());
-            let counter = u32::from(word as u8);
-            bin.pos += 8;
+        if RECORD_BYTES != 0 {
+            // CKmer::load_fast reads a whole word. Zero-pad only the final
+            // short record instead of reading beyond the buffer.
+            let bytes = bin.bin_buff.buf.get(bin.pos as usize..)?;
+            let word = if let Some(full) = bytes.first_chunk::<8>() {
+                u64::from_be_bytes(*full)
+            } else {
+                let mut padded = [0; 8];
+                padded[..RECORD_BYTES].copy_from_slice(bytes.get(..RECORD_BYTES)?);
+                u64::from_be_bytes(padded)
+            };
+            let counter = u32::from((word >> ((8 - RECORD_BYTES) * 8)) as u8);
+            bin.pos += RECORD_BYTES as u32;
             bin.kmers_left -= 1;
             bin.kmers_left_for_current_prefix -= 1;
             if counter.wrapping_sub(bin.cutoff_min) as u64 <= bin.cutoff_range {
-                let kmer = ckmer::from_kmc2_word(bin.prefix_pos, bin.lut_prefix_len, word, 7);
+                let kmer = ckmer::from_kmc2_word(
+                    bin.prefix_pos,
+                    bin.lut_prefix_len,
+                    word,
+                    RECORD_BYTES - 1,
+                );
                 return Some((kmer, counter));
             }
             continue;
@@ -6830,13 +6845,13 @@ pub fn ckmer_pq_154a011b_process<const WORDS: usize>(
     output_queue: &mut ccircular_queue,
     source: Option<&mut cbin_data_source>,
 ) {
-    ckmer_pq_process::<WORDS, _, false>(pq, bins, output_queue, source, |kmer, bin, output| {
+    ckmer_pq_process::<WORDS, _, 0>(pq, bins, output_queue, source, |kmer, bin, output| {
         kmer.decode((bin.lut_prefix_len + bin.suffix_bytes * 4) as usize, output);
     });
 }
 
 #[doc = "Original function: CKmerPQ::Process (KMC/kmc_tools/kmc2_db_reader.h:657)"]
-fn ckmer_pq_process<const WORDS: usize, K: Default, const WORD_RECORD: bool>(
+fn ckmer_pq_process<const WORDS: usize, K: Default, const RECORD_BYTES: usize>(
     pq: &mut ckmer_pq_154a011b<WORDS, K>,
     bins: &mut [cbin_a5ba23e0],
     output_queue: &mut ccircular_queue<K>,
@@ -6851,6 +6866,7 @@ fn ckmer_pq_process<const WORDS: usize, K: Default, const WORD_RECORD: bool>(
     if bundle.size == 0 {
         *bundle = cbundle_data_with_capacity(capacity);
     }
+    let key = |Reverse((key, _, _)): Reverse<(ckmer<WORDS>, u32, u32)>| key;
     let mut heap = std::mem::take(&mut pq.elems).into_vec();
     while !output_queue.full && !heap.is_empty() {
         while !cbundle_data_full(bundle) {
@@ -6862,7 +6878,7 @@ fn ckmer_pq_process<const WORDS: usize, K: Default, const WORD_RECORD: bool>(
             store(kmer, bin, &mut item.kmer);
             item.counter = counter;
             let next = if let Some((next, counter)) =
-                cbin_next_kmer::<WORDS, WORD_RECORD>(bin, source.as_deref_mut())
+                cbin_next_kmer::<WORDS, RECORD_BYTES>(bin, source.as_deref_mut())
             {
                 Reverse((next, index, counter))
             } else {
@@ -6876,12 +6892,14 @@ fn ckmer_pq_process<const WORDS: usize, K: Default, const WORD_RECORD: bool>(
             while 2 * parent + 1 < heap.len() {
                 let left = 2 * parent + 1;
                 let right = left + 1;
-                let lower = if right < heap.len() && heap[right] > heap[left] {
-                    right
+                // KMC2 stores a key in exactly one bin. Like CKmerPQ, compare
+                // only the packed key, never the bin id or counter.
+                let lower = if right < heap.len() {
+                    left + usize::from(key(heap[right]) < key(heap[left]))
                 } else {
                     left
                 };
-                if heap[lower] <= next {
+                if key(heap[lower]) >= key(next) {
                     break;
                 }
                 heap[parent] = heap[lower];
@@ -7169,46 +7187,42 @@ pub fn cmerger_parent_2a3a2c06_process_with_subthreads<K: Default + Ord + Send>(
 }
 
 #[doc = "Original function: CMergerParentSubthread::operator() (KMC/kmc_tools/kmc2_db_reader.h:842)"]
-fn cmerger_parent_subthread_merge<K: Ord>(
+fn cmerger_parent_subthread_merge<K: Default + Ord>(
     mut inputs: Vec<&mut [ckmer_with_counter<K>]>,
     output: &mut [ckmer_with_counter<K>],
 ) {
-    let less = |inputs: &[&mut [ckmer_with_counter<K>]], left: usize, right: usize| {
-        (&inputs[left][0].kmer, left) < (&inputs[right][0].kmer, right)
+    // Keep each current key in the heap as in CMergerParentSubthread.
+    // The input index breaks ties and the counter travels with the key.
+    let inputs_count = inputs.len();
+    let mut take_head = |id: usize| {
+        let (entry, rest) = std::mem::take(&mut inputs[id]).split_first_mut()?;
+        inputs[id] = rest;
+        Some((std::mem::take(&mut entry.kmer), id, entry.counter))
     };
-    let mut heap = Vec::with_capacity(inputs.len());
-    for id in 0..inputs.len() {
-        let mut child = heap.len();
-        heap.push(id);
-        while child > 0 {
-            let parent = (child - 1) / 2;
-            if !less(&inputs, id, heap[parent]) {
-                break;
-            }
-            heap.swap(child, parent);
-            child = parent;
+    let mut heap = Vec::with_capacity(output.len().min(inputs_count));
+    for id in 0..inputs_count {
+        if let Some(head) = take_head(id) {
+            heap.push(head);
         }
     }
-
+    heap.sort_unstable();
     for out in output {
-        let id = heap[0];
-        let (entry, rest) = std::mem::take(&mut inputs[id]).split_first_mut().unwrap();
-        std::mem::swap(out, entry);
-        inputs[id] = rest;
-        if inputs[id].is_empty() {
-            heap.swap_remove(0);
-        }
-
+        let id = heap[0].1;
+        let (kmer, _, counter) = match take_head(id) {
+            Some(next) => std::mem::replace(&mut heap[0], next),
+            None => heap.swap_remove(0),
+        };
+        *out = ckmer_with_counter { kmer, counter };
         let mut parent = 0;
         while 2 * parent + 1 < heap.len() {
             let left = 2 * parent + 1;
             let right = left + 1;
-            let lower = if right < heap.len() && less(&inputs, heap[right], heap[left]) {
+            let lower = if right < heap.len() && heap[right] < heap[left] {
                 right
             } else {
                 left
             };
-            if !less(&inputs, heap[lower], heap[parent]) {
+            if heap[lower] >= heap[parent] {
                 break;
             }
             heap.swap(lower, parent);
@@ -7317,7 +7331,6 @@ struct kmc2_packed_child<const WORDS: usize> {
     bins: Vec<cbin_a5ba23e0>,
     source: cbin_data_source,
     pq: Option<ckmer_pq_154a011b<WORDS, ckmer<WORDS>>>,
-    word_record: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -7336,17 +7349,10 @@ impl<const WORDS: usize> kmc2_packed_merge<WORDS> {
     ) -> Result<Self, String> {
         let children = groups
             .into_iter()
-            .map(|(bins, source)| {
-                let word_record = WORDS == 1
-                    && bins
-                        .first()
-                        .is_some_and(|bin| bin.suffix_bytes == 7 && bin.counter_size == 1);
-                kmc2_packed_child {
-                    bins,
-                    source,
-                    pq: None,
-                    word_record,
-                }
+            .map(|(bins, source)| kmc2_packed_child {
+                bins,
+                source,
+                pq: None,
             })
             .collect();
         let bundle_size = match (total_kmers >= KMC2_LARGE_DATABASE_KMERS, parent_threads > 1) {
@@ -7357,23 +7363,17 @@ impl<const WORDS: usize> kmc2_packed_merge<WORDS> {
         let merge = sorted_merge::new(children, parent_threads, bundle_size, |child, queue| {
             let pq = cmerger_child_init_pq(&mut child.pq, &mut child.bins, Some(&mut child.source));
             let store = |kmer, _: &cbin_a5ba23e0, out: &mut ckmer<WORDS>| *out = kmer;
-            if child.word_record {
-                ckmer_pq_process::<WORDS, _, true>(
-                    pq,
-                    &mut child.bins,
-                    queue,
-                    Some(&mut child.source),
-                    store,
-                );
-            } else {
-                ckmer_pq_process::<WORDS, _, false>(
-                    pq,
-                    &mut child.bins,
-                    queue,
-                    Some(&mut child.source),
-                    store,
-                );
-            }
+            let width = child
+                .bins
+                .first()
+                .filter(|bin| WORDS == 1 && bin.counter_size == 1)
+                .map_or(0, |bin| bin.record_size);
+            let process = match width {
+                7 => ckmer_pq_process::<WORDS, _, 7>,
+                8 => ckmer_pq_process::<WORDS, _, 8>,
+                _ => ckmer_pq_process::<WORDS, _, 0>,
+            };
+            process(pq, &mut child.bins, queue, Some(&mut child.source), store);
         })?;
         Ok(Self {
             merge,
@@ -13933,6 +13933,66 @@ mod tests {
     use super::*;
     use crate::kmc_api::{ckmcfile_open_for_listing, ckmcfile_read_next_kmer, ckmer_api_ckmer_api};
 
+    #[test]
+    fn seven_byte_records_match_generic_reads_at_buffer_end() {
+        let mut bin = cbin_a5ba23e0_cbin(0, &[0, 0, 3], 7);
+        bin.lut_prefix_len = 7;
+        bin.suffix_bytes = 6;
+        bin.counter_size = 1;
+        bin.cutoff_min = 2;
+        bin.cutoff_range = 253;
+        bin.bin_buff = cbin_buff {
+            buf: vec![
+                0, 1, 2, 3, 4, 5, 1, 10, 11, 12, 13, 14, 15, 2, 20, 21, 22, 23, 24, 25, 255,
+            ],
+            size: 21,
+        };
+        let mut generic = bin.clone();
+        for count in [Some(2), Some(255), None] {
+            let item = cbin_next_kmer::<1, 7>(&mut bin, None);
+            assert_eq!(item, cbin_next_kmer::<1, 0>(&mut generic, None));
+            assert_eq!(item.map(|(_, n)| n), count);
+        }
+    }
+
+    #[test]
+    fn parent_merge_preserves_counters_on_ties_and_exhaustion() {
+        let item = |kmer: &str, counter| ckmer_with_counter {
+            kmer: kmer.to_owned(),
+            counter,
+        };
+        let mut a = [item("A", 1), item("B", 2), item("D", 3)];
+        let mut b = [item("A", 4), item("C", 5)];
+        let mut c = [item("B", 6)];
+        let mut output = vec![ckmer_with_counter::default(); 6];
+        cmerger_parent_subthread_merge(vec![&mut a, &mut [], &mut b, &mut c], &mut output);
+        assert_eq!(
+            output,
+            [
+                item("A", 1),
+                item("A", 4),
+                item("B", 2),
+                item("B", 6),
+                item("C", 5),
+                item("D", 3)
+            ]
+        );
+    }
+
+    #[test]
+    fn dump_count_suffixes_include_both_delimiters() {
+        let mut writer = cdump_writer_base {
+            cutoff_max: u64::MAX,
+            counter_max: u32::MAX,
+            ..Default::default()
+        };
+        for count in (0..=256).chain([100_000, u32::MAX]) {
+            writer.buf.clear();
+            cdump_writer_base_process_record(&mut writer, count, 4, |w| w.buf.push('A')).unwrap();
+            assert_eq!(writer.buf, format!("A\t{count}\n"));
+        }
+    }
+
     fn write_small_kmc1_fixture(prefix: &std::path::Path) {
         std::fs::create_dir_all(prefix.parent().unwrap()).unwrap();
         let mut pre = Vec::new();
@@ -17527,7 +17587,7 @@ ACGTA
         };
         let expected = cbin_a5ba23e0_next_kmer::<1>(&mut word_bin.clone(), None);
         assert_eq!(expected.as_ref().map(|(_, count)| *count), Some(7));
-        assert_eq!(cbin_next_kmer::<1, true>(&mut word_bin, None), expected);
+        assert_eq!(cbin_next_kmer::<1, 8>(&mut word_bin, None), expected);
         assert_eq!(word_bin.kmers_left, 0);
 
         let mut raw_bins = vec![

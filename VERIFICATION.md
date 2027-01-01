@@ -39,3 +39,33 @@ To verify semantic compatibility, compare databases from the same input and opti
 ```sh
 target/release/kmc_tools -t8 -hp compare cpp-counts rust-counts
 ```
+
+## 2027-01-01 performance checks
+
+For the speed comparison with `3e4849f`, the release suite passed 198 unit
+tests and 9 CLI tests. The default library suite passed 164 tests. These
+include comparisons against a run-length reference for packed reservations,
+a generic reader for seven-byte records, and exact dump formatting across
+the one-byte counter boundary. Clippy and the cross-target checks above
+also passed.
+
+The [benchmark](README.md#benchmarking) uses the same regenerated fixtures
+as `3e4849f`. For reproducibility, reset MT19937-64 to 20261213 for each
+template size. Each template byte is the low two bits of a draw, indexed
+in ACGT order. Use the following draw order for each 150-base record.
+
+1. Choose the starting offset modulo (template size in bytes − 150). The
+   low bit of the next draw selects the reverse complement when set.
+2. If the next draw is divisible by 5, draw the replacement base modulo 4,
+   then its position modulo 150. A replacement can equal the original.
+3. If the next draw is divisible by 100, set the position from one further
+   draw modulo 150 to N.
+
+Use a zero-based `@r%09d` identifier, a bare plus line, 150 quality
+characters I and LF line endings. Split after every 2.5 million records.
+The 5M fixture consists of the first two files of the 10M fixture.
+
+Time the two implementations sequentially with the same CPU affinity.
+Use separate scratch directories for concurrent reference jobs. Compare
+the resulting databases outside the timed interval. For sorted dumps,
+compare both complete output streams with `cmp` using the same input database.

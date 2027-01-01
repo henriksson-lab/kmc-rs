@@ -4351,7 +4351,9 @@ fn cradix_sorter_msd_sort_queued<'a, K: bin_kmer, C: radix_counter>(
         if n <= small_threshold {
             small_sort_dispatch(source);
             if !byte.is_multiple_of(2) {
-                dest.swap_with_slice(source);
+                for (record, output) in source.iter_mut().zip(dest) {
+                    record.scatter_to(output);
+                }
             }
         } else if let Some(queue) = queue.filter(|_| n as u64 >= sorter.use_queue_min_recs) {
             queue.push(source, dest, byte - 1, ());
@@ -4655,12 +4657,12 @@ fn raduls_get_wide_small_sort_threshold(_words: usize) -> usize {
 
 #[doc = "Original function: ShellSortDispatch (KMC/kmc_core/raduls_impl.h:78)"]
 fn raduls_shell_sort_dispatch<K: bin_kmer>(kmers: &mut [K]) {
-    shell_sort_dispatch(kmers);
+    csmall_sort_shell_sort_1_8(kmers);
 }
 
 #[doc = "Original function: InsertionSortDispatch (KMC/kmc_core/raduls_impl.h:109)"]
 fn raduls_insertion_sort_dispatch<K: bin_kmer>(kmers: &mut [K]) {
-    insertion_sort_dispatch(kmers);
+    csmall_sort_ins_sort_loop(kmers);
 }
 
 #[doc = "Original function: StdSortDispatch (KMC/kmc_core/raduls_impl.h:128)"]
@@ -4680,7 +4682,7 @@ fn raduls_small_sort_dispatch<K: bin_kmer>(kmers: &mut [K], words: usize) {
 }
 
 #[doc = "Original function: GetBufferWidth (KMC/kmc_core/defs.h:136)"]
-fn raduls_get_buffer_width(words: usize) -> usize {
+const fn raduls_get_buffer_width(words: usize) -> usize {
     const WIDTHS: [usize; 8] = [32, 16, 16, 8, 8, 4, 8, 4];
     const WIDE_WIDTHS: [usize; 8] = [8, 4, 8, 2, 8, 4, 8, 1];
     if words <= WIDTHS.len() {
@@ -4835,6 +4837,37 @@ fn raduls_first_dispatch_scatter<K: bin_kmer, C: radix_counter>(
     radix_staged_scatter::<K, C>(kmers, buckets, byte, words)
 }
 
+// RADULS first_dispatch.h uses compile-time buffer widths and absolute
+// histogram positions. Only touch the destination when a block fills.
+fn radix_scatter_one_word<K: bin_kmer>(
+    kmers: &[K],
+    buckets: &mut [radix_destination<'_>],
+    byte: u32,
+    staging: &mut [u64],
+) {
+    const WIDTH: usize = raduls_get_buffer_width(1);
+    let blocks: &mut [[u64; WIDTH]; 256] = staging.as_chunks_mut::<WIDTH>().0.try_into().unwrap();
+    let mut positions: [usize; 256] = std::array::from_fn(|i| buckets[i].start);
+    for record in kmers {
+        let bucket = record.byte(byte) as usize;
+        let pos = positions[bucket];
+        positions[bucket] += 1;
+        let block = &mut blocks[bucket];
+        let slot = pos & (WIDTH - 1);
+        block[slot] = record.words()[0];
+        if slot == WIDTH - 1 {
+            let dest = &mut buckets[bucket];
+            let end = pos + 1 - dest.start;
+            // Each worker owns only its slice of a possibly shared first block.
+            if end >= WIDTH {
+                unsafe { intr_copy128_words(&mut dest.words[end - WIDTH..end], block) };
+            } else {
+                unsafe { intr_copy64_words(&mut dest.words[..end], &block[WIDTH - end..]) };
+            }
+        }
+    }
+}
+
 fn radix_staged_scatter<K: bin_kmer, C: radix_counter>(
     kmers: &[K],
     buckets: &mut [radix_destination<'_>],
@@ -4854,41 +4887,45 @@ fn radix_staged_scatter<K: bin_kmer, C: radix_counter>(
     // We only borrow the required prefix of this thread's aligned allocation.
     let staging =
         unsafe { std::slice::from_raw_parts_mut(aligned.as_mut_ptr().cast::<u64>(), required) };
-    let mut offsets = [C::default(); 256];
     #[cfg(target_arch = "x86_64")]
     let stores = raduls_store_fence;
-    let mut scatter = |kmer: &K| {
-        let bucket = kmer.byte(byte) as usize;
-        let offset = offsets[bucket].index();
-        let block = &mut staging[bucket * block_words..(bucket + 1) * block_words];
-        let dest = &mut buckets[bucket];
-        let slot = ((dest.start + offset) & (block_records - 1)) * words;
-        block[slot..slot + words].copy_from_slice(kmer.words());
-        if slot + words == block_words {
-            let end = (offset + 1) * words;
-            let copied = end.min(block_words);
-            // The upstream first write may include preceding tiles. The
-            // Rust tile copies only its own initialized end of that block.
-            let dest = &mut dest.words[end - copied..end];
-            unsafe {
-                if copied == block_words {
-                    intr_copy128_words(dest, block);
-                } else {
-                    intr_copy64_words(dest, &block[block_words - copied..]);
+    if words == 1 {
+        radix_scatter_one_word(kmers, buckets, byte, staging);
+    } else {
+        let mut offsets = [C::default(); 256];
+        let mut scatter = |kmer: &K| {
+            let bucket = kmer.byte(byte) as usize;
+            let offset = offsets[bucket].index();
+            let block = &mut staging[bucket * block_words..(bucket + 1) * block_words];
+            let dest = &mut buckets[bucket];
+            let slot = ((dest.start + offset) & (block_records - 1)) * words;
+            block[slot..slot + words].copy_from_slice(kmer.words());
+            if slot + words == block_words {
+                let end = (offset + 1) * words;
+                let copied = end.min(block_words);
+                // The upstream first write may include preceding tiles. The
+                // Rust tile copies only its own initialized end of that block.
+                let dest = &mut dest.words[end - copied..end];
+                unsafe {
+                    if copied == block_words {
+                        intr_copy128_words(dest, block);
+                    } else {
+                        intr_copy64_words(dest, &block[block_words - copied..]);
+                    }
                 }
             }
+            offsets[bucket] += C::ONE;
+        };
+        let (remainder, groups) = kmers.split_at(kmers.len() % 4);
+        for kmer in remainder {
+            scatter(kmer);
         }
-        offsets[bucket] += C::ONE;
-    };
-    let (remainder, groups) = kmers.split_at(kmers.len() % 4);
-    for kmer in remainder {
-        scatter(kmer);
-    }
-    for group in groups.as_chunks::<4>().0 {
-        scatter(&group[0]);
-        scatter(&group[1]);
-        scatter(&group[2]);
-        scatter(&group[3]);
+        for group in groups.as_chunks::<4>().0 {
+            scatter(&group[0]);
+            scatter(&group[1]);
+            scatter(&group[2]);
+            scatter(&group[3]);
+        }
     }
     #[cfg(target_arch = "x86_64")]
     drop(stores);
@@ -5210,7 +5247,9 @@ fn raduls_sort_task<'a, K: bin_kmer, C: radix_counter>(
         if n <= wide_threshold || (is_narrow && n <= narrow_threshold) {
             raduls_small_sort_dispatch(source, words);
             if !byte.is_multiple_of(2) {
-                dest.swap_with_slice(source);
+                for (record, output) in source.iter_mut().zip(dest) {
+                    record.scatter_to(output);
+                }
             }
         } else if let Some(queue) = queue.filter(|_| n as u64 >= sorter.use_queue_min_recs) {
             queue.push(source, dest, byte - 1, n_recs < n.saturating_mul(16));
@@ -13786,10 +13825,8 @@ pub fn ckmc_process_stage2_impl(
     let words = kmer_len.div_ceil(32);
     let memory_limit = ckmc_adjust_memory_limits_stage2(stage2_params, words);
     let sort_function = ckmc_stage2_sort_function()?;
-    if matches!(
-        sort_function,
-        radix_sort_function::Portable | radix_sort_function::Raduls
-    ) {
+    // RADULS selects its small sort by fixed width thresholds.
+    if matches!(sort_function, radix_sort_function::Portable) {
         csmall_sort_adjust_stage2(words);
     }
     let mut sort_records = 0u64;
@@ -17288,24 +17325,21 @@ fn ckmer_bin_collector_update_n_plus_x_recs<const DIVISOR: u32>(
         | ((3 - seq[k - 2]) << 4)
         | ((3 - seq[k - 3]) << 2)
         | (3 - seq[k - 4]);
-    let mut x = 0u32;
     let mut state = kmer.cmp(&rev);
     let mut records = 1u32;
+    let mut used = 1u32;
     for (&forward, &reverse) in seq[4..].iter().zip(&seq[k..]) {
         kmer = (kmer << 2) | forward;
         rev = (rev >> 2) | ((3 - reverse) << 6);
         let next = kmer.cmp(&rev);
-        if state != next {
-            records += 1 + x / DIVISOR;
-            x = 0;
-            state = next;
-        } else if state == Equal {
-            records += 1;
-        } else {
-            x += 1;
-        }
+        // Equal prefixes need individual reservations. For the other two
+        // orientations a packed record holds at most DIVISOR successive keys.
+        let start = (next != state) | (next == Equal) | (used == DIVISOR);
+        records += u32::from(start);
+        used = if start { 1 } else { used + 1 };
+        state = next;
     }
-    collector.n_plus_x_recs = collector.n_plus_x_recs.wrapping_add(records + x / DIVISOR);
+    collector.n_plus_x_recs = collector.n_plus_x_recs.wrapping_add(records);
 }
 
 #[doc = "Original function: CKmerBinCollector::Flush (KMC/kmc_core/kb_collector.cpp:93)"]
@@ -19622,6 +19656,59 @@ mod tests {
         let spl = csplitter_csplitter(InputType::Fasta, true, 31, 32, false, 1024);
         let wrapper = cwstats_splitter_cwstats_splitter(Vec::new(), spl);
         assert_eq!(wrapper.stats.len(), 2);
+    }
+
+    #[test]
+    fn packed_reservations_follow_prefix_runs_and_ties() {
+        let mut state = 17u64;
+        for k in [4usize, 7, 21, 29] {
+            for max_x in 1..=3 {
+                for extra in [0, 1, 3, 4, 8, 31, 255] {
+                    let seq: Vec<u8> = (0..k + extra)
+                        .map(|_| {
+                            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                            (state >> 62) as u8
+                        })
+                        .collect();
+                    let uniform = vec![0; seq.len()];
+                    let repeats: Vec<_> = (0..seq.len()).map(|i| (i % 4) as u8).collect();
+                    for input in [&seq, &uniform, &repeats] {
+                        let directions: Vec<_> = input
+                            .windows(k)
+                            .map(|w| {
+                                w[..4]
+                                    .iter()
+                                    .copied()
+                                    .cmp(w.iter().rev().take(4).map(|b| 3 - b))
+                            })
+                            .collect();
+                        let expected: usize = directions
+                            .chunk_by(|a, b| a == b)
+                            .map(|run| {
+                                if run[0].is_eq() {
+                                    run.len()
+                                } else {
+                                    run.len().div_ceil(max_x + 1)
+                                }
+                            })
+                            .sum();
+                        let mut collector = ckmer_bin_collector_ckmer_bin_collector(
+                            256,
+                            0,
+                            k as u32,
+                            max_x as u32,
+                            true,
+                        );
+                        ckmer_bin_collector_put_extended_kmer(
+                            &mut collector,
+                            input,
+                            input.len() as u32,
+                        );
+                        assert_eq!(collector.n_plus_x_recs as usize, expected);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
