@@ -1,4 +1,5 @@
+mod common;
+
 fn main() {
-    let argv: Vec<String> = std::env::args().collect();
-    std::process::exit(kmc_rs::kmc_cli::main(&argv));
+    std::process::exit(common::run(kmc_rs::kmc_cli::main));
 }

@@ -96,10 +96,14 @@ pub fn help_or_version(argv: &[String]) -> bool {
 
 #[doc = "Original function: CanCreateFile (KMC/kmc_CLI/kmc.cpp:76)"]
 pub fn can_create_file(path: &str) -> bool {
-    match File::create(path) {
-        Ok(_) => {
-            let _ = remove_file(path);
-            true
+    // Never truncate an existing destination while checking options.
+    match File::create_new(path) {
+        Ok(probe) => {
+            drop(probe);
+            remove_file(path).is_ok()
+        }
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            Path::new(path).is_file() && File::options().write(true).open(path).is_ok()
         }
         Err(_) => false,
     }
@@ -107,12 +111,69 @@ pub fn can_create_file(path: &str) -> bool {
 
 #[doc = "Original function: CanCreateFileInPath (KMC/kmc_CLI/kmc.cpp:86)"]
 pub fn can_create_file_in_path(path: &str) -> bool {
-    let file_name = if path.ends_with('\\') || path.ends_with('/') {
-        format!("{path}kmc_test.bin")
-    } else {
-        format!("{path}/kmc_test.bin")
-    };
-    can_create_file(&file_name)
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    if path.is_empty() {
+        return false;
+    }
+    loop {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = Path::new(path).join(format!(".kmc-probe-{}-{id}", std::process::id()));
+        match File::create_new(&name) {
+            Ok(probe) => {
+                drop(probe);
+                return remove_file(name).is_ok();
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return false,
+        }
+    }
+}
+
+fn database_outputs(params: &params) -> Vec<String> {
+    let output = &params.stage2_params;
+    if output.without_output
+        || params.stage1_params.estimate_histogram_cfg == EstimateHistogramCfg::OnlyEstimate
+    {
+        return Vec::new();
+    }
+    let base = &output.output_file_name;
+    match output.output_file_type {
+        OutputFileType::Kff => vec![format!("{base}.kff")],
+        OutputFileType::Kmc => vec![format!("{base}.kmc_pre"), format!("{base}.kmc_suf")],
+    }
+}
+
+fn check_paths(params: &params, argv: &[String]) -> io::Result<()> {
+    let mut inputs = Vec::new();
+    if let Some(list) = argv
+        .iter()
+        .skip(1)
+        .find(|arg| !arg.starts_with('-'))
+        .and_then(|input| input.strip_prefix('@'))
+    {
+        inputs.push(list.to_owned());
+    }
+    for path in &params.stage1_params.input_files {
+        if params.stage1_params.input_file_type == InputFileType::Kmc {
+            inputs.extend([format!("{path}.kmc_pre"), format!("{path}.kmc_suf")]);
+        } else {
+            inputs.push(path.clone());
+        }
+    }
+    let mut outputs = database_outputs(params);
+    for name in [
+        &params.cli_params.estimated_histogram_file_name,
+        &params.cli_params.json_summary_file_name,
+    ] {
+        if !name.is_empty() {
+            outputs.push(name.clone());
+        }
+    }
+    crate::kmc_api::check_output_paths(
+        &inputs.iter().map(Path::new).collect::<Vec<_>>(),
+        &outputs.iter().map(Path::new).collect::<Vec<_>>(),
+    )
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -482,7 +543,7 @@ pub fn parse_parameters(argv: &[String], params: &mut params) -> Result<bool, St
             let urange = input_file_names.len() as u64;
             if u64::from(u32::MAX) / urange >= urange {
                 let mut idx = 1usize;
-                if (urange % 2) == 0 {
+                if urange.is_multiple_of(2) {
                     let pos = uniform(0, 1) as usize;
                     input_file_names.swap(idx, pos);
                     idx += 1;
@@ -519,21 +580,12 @@ pub fn parse_parameters(argv: &[String], params: &mut params) -> Result<bool, St
         return Ok(false);
     }
 
-    if !params.stage2_params.without_output {
-        let pre_file_name = format!("{}.kmc_pre", params.stage2_params.output_file_name);
-        let suff_file_name = format!("{}.kmc_suf", params.stage2_params.output_file_name);
-        if !can_create_file(&pre_file_name) {
+    for path in database_outputs(params) {
+        if !can_create_file(&path) {
             params
                 .cli_params
                 .errors
-                .push(format!("Error: Cannot create file: {pre_file_name}\n"));
-            return Ok(false);
-        }
-        if !can_create_file(&suff_file_name) {
-            params
-                .cli_params
-                .errors
-                .push(format!("Error: Cannot create file: {suff_file_name}\n"));
+                .push(format!("Error: Cannot create file: {path}\n"));
             return Ok(false);
         }
     }
@@ -565,8 +617,8 @@ pub fn save_estimated_histogram(
             )));
         }
     };
-    for i in 1..estimated_histogram.len() {
-        let _ = writeln!(out, "{}\t{}", i, estimated_histogram[i]);
+    for (i, count) in estimated_histogram.iter().enumerate().skip(1) {
+        writeln!(out, "{i}\t{count}")?;
     }
     Ok(None)
 }
@@ -594,7 +646,7 @@ pub fn save_stats_in_json_file(
     let time2 = stage2_results.time;
     let time3 = stage2_results.time_strict_mem;
     let display_strict_mem_stats =
-        params.stage2_params.strict_memory_mode && stage1_results.was_small_kopt_used;
+        params.stage2_params.strict_memory_mode && !stage1_results.was_small_kopt_used;
 
     writeln!(stats, "{{")?;
     writeln!(stats, "\t\"1st_stage\": \"{time1}s\",")?;
@@ -771,66 +823,64 @@ pub fn print_summary(
 
 #[doc = "Original function: main (KMC/kmc_CLI/kmc.cpp:424)"]
 pub fn main(argv: &[String]) -> i32 {
-    if argv.len() == 1 || help_or_version(argv) {
-        print!("{}", usage());
-        return 0;
+    let report = |error: &str| {
+        let _ = writeln!(
+            io::stderr().lock(),
+            "Error: {}",
+            error.trim_start_matches("Error: ").trim_end_matches('\n')
+        );
+        1
+    };
+    if argv.len() <= 1 || help_or_version(argv) {
+        return i32::from(io::stdout().lock().write_all(usage().as_bytes()).is_err());
     }
-
     let mut params = params::default();
     let parsed = parse_parameters(argv, &mut params);
     for warning in &params.cli_params.warnings {
-        eprint!("{warning}");
+        let _ = write!(io::stderr().lock(), "{warning}");
     }
     match parsed {
         Ok(false) => {
             for error in &params.cli_params.errors {
-                eprint!("{error}");
+                let _ = write!(io::stderr().lock(), "{error}");
             }
-            print!("{}", usage());
-            0
+            let _ = io::stdout().lock().write_all(usage().as_bytes());
+            return 1;
         }
-        Ok(true) => {
-            let mut runner = runner_runner();
-            let stage1_results = match runner_run_stage1(&mut runner, &params.stage1_params) {
-                Ok(results) => results,
-                Err(error) => {
-                    eprintln!("Error: {error}");
-                    return 1;
-                }
-            };
-            if let Ok(Some(warning)) = save_estimated_histogram(
-                &params.cli_params.estimated_histogram_file_name,
-                &stage1_results.estimated_histogram,
-            ) {
-                eprint!("{warning}");
-            }
-            let stage2_results = match runner_run_stage2(&runner, &params.stage2_params) {
-                Ok(results) => results,
-                Err(error) => {
-                    eprintln!("Error: {error}");
-                    return 1;
-                }
-            };
-            print!(
-                "{}",
-                print_summary(&params, &stage1_results, &stage2_results)
-            );
-            if let Ok(Some(warning)) =
-                save_stats_in_json_file(&params, &stage1_results, &stage2_results)
-            {
-                eprint!("{warning}");
-            }
-            0
-        }
-        Err(err) => {
-            if err.starts_with("Error: ") {
-                eprintln!("{}", err.trim_end_matches('\n'));
-            } else {
-                eprintln!("Error: {err}");
-            }
-            1
-        }
+        Err(err) => return report(&err),
+        Ok(true) => {}
     }
+    if let Err(e) = check_paths(&params, argv) {
+        return report(&e.to_string());
+    }
+    let mut runner = runner_runner();
+    let stage1_results = match runner_run_stage1(&mut runner, &params.stage1_params) {
+        Ok(results) => results,
+        Err(error) => return report(&error),
+    };
+    match save_estimated_histogram(
+        &params.cli_params.estimated_histogram_file_name,
+        &stage1_results.estimated_histogram,
+    ) {
+        Ok(None) => {}
+        Ok(Some(warning)) => return report(&warning),
+        Err(error) => return report(&error.to_string()),
+    }
+    let stage2_results = match runner_run_stage2(&runner, &params.stage2_params) {
+        Ok(results) => results,
+        Err(error) => return report(&error),
+    };
+    match save_stats_in_json_file(&params, &stage1_results, &stage2_results) {
+        Ok(None) => {}
+        Ok(Some(warning)) => return report(&warning),
+        Err(error) => return report(&error.to_string()),
+    }
+    i32::from(
+        io::stdout()
+            .lock()
+            .write_all(print_summary(&params, &stage1_results, &stage2_results).as_bytes())
+            .is_err(),
+    )
 }
 
 #[cfg(test)]
@@ -1231,7 +1281,8 @@ kmc -k27 -m24 @files.lst NA.res /data/kmc_tmp_dir/\n"
         let json = std::fs::read_to_string(&stats_file).unwrap();
         assert!(json.contains("\t\"1st_stage\": \"1.5s\","));
         assert!(json.contains("\t\"2nd_stage\": \"2.25s\","));
-        assert!(json.contains("\t\"Total\": \"3.75s\","));
+        assert!(json.contains("\t\"Total\": \"6.75s\","));
+        assert!(json.contains("\t\"3rd_stage\": \"3s\","));
         assert!(json.contains("\t\"Tmp_size\": \"2MB\","));
         assert!(json.contains("\t\t\"#Unique_counted_k-mers\": 45,"));
         assert!(json.contains("\t\t\"#Total_reads\": 42,"));
@@ -1302,7 +1353,8 @@ kmc -k27 -m24 @files.lst NA.res /data/kmc_tmp_dir/\n"
         assert_eq!(
             main(&[
                 "kmc".to_string(),
-                "-k21".to_string(),
+                "-k5".to_string(),
+                "-t1".to_string(),
                 input.to_string_lossy().to_string(),
                 out.to_string_lossy().to_string(),
                 dir.to_string_lossy().to_string(),

@@ -4,13 +4,6 @@
 
 //! Auditable Rust translation for `kmc_dump_sample` from `kmc_dump_sample.cpp.json`.
 
-use std::io::{BufWriter, Write};
-
-use crate::{
-    kmc_api,
-    kmc_dump::{parse_dump_args, DumpArguments},
-};
-
 pub const KMC_VER: &str = "3.2.4";
 pub const KMC_DATE: &str = "2024-02-09";
 
@@ -26,64 +19,7 @@ pub fn help_or_version(argv: &[String]) -> bool {
 
 #[doc = "Original function: main (KMC/kmc_dump_sample/kmc_dump_sample.cpp:33)"]
 pub fn main(argv: &[String]) -> i32 {
-    if argv.len() == 1 || help_or_version(argv) {
-        print!("{}", print_info());
-        return 0;
-    }
-
-    let Some(DumpArguments {
-        input_file_name,
-        output_file_name,
-        min_count_to_set,
-        max_count_to_set,
-    }) = parse_dump_args(argv)
-    else {
-        print!("{}", print_info());
-        return 1;
-    };
-
-    let mut out = match std::fs::File::create(output_file_name) {
-        Ok(file) => BufWriter::with_capacity(1 << 24, file),
-        Err(_) => {
-            print!("{}", print_info());
-            return 1;
-        }
-    };
-
-    let mut kmer_data_base = kmc_api::ckmcfile_ckmcfile();
-    if !kmc_api::ckmcfile_open_for_listing(&mut kmer_data_base, &input_file_name) {
-        print!("{}", print_info());
-        return 1;
-    }
-    let Some((kmer_length, _, _, _, _, _, _, _)) = kmc_api::ckmcfile_info_c766f25d(&kmer_data_base)
-    else {
-        return 1;
-    };
-    if min_count_to_set != 0
-        && !kmc_api::ckmcfile_set_min_count(&mut kmer_data_base, min_count_to_set)
-    {
-        return 1;
-    }
-    if max_count_to_set != 0
-        && !kmc_api::ckmcfile_set_max_count(&mut kmer_data_base, max_count_to_set)
-    {
-        return 1;
-    }
-
-    let mut kmer_object = kmc_api::ckmer_api_ckmer_api(kmer_length);
-    let mut kmer = String::new();
-    let mut counter = 0u32;
-    while kmc_api::ckmcfile_read_next_kmer(&mut kmer_data_base, &mut kmer_object, &mut counter) {
-        kmc_api::ckmer_api_to_string_c1523c5d(&kmer_object, &mut kmer);
-        if writeln!(out, "{kmer}\t{counter}").is_err() {
-            return 1;
-        }
-    }
-    if out.flush().is_err() {
-        return 1;
-    }
-    let _ = kmc_api::ckmcfile_close(&mut kmer_data_base);
-    0
+    crate::kmc_dump::main(argv)
 }
 
 #[doc = "Original function: print_info (KMC/kmc_dump_sample/kmc_dump_sample.cpp:135)"]
@@ -148,6 +84,7 @@ Options:\n\
         );
         let out =
             std::env::temp_dir().join(format!("kmc_dump_sample_invalid_{}", std::process::id()));
+        std::fs::write(&out, b"sentinel").unwrap();
         assert_eq!(
             main(&[
                 "kmc_dump_sample".to_string(),
@@ -157,6 +94,7 @@ Options:\n\
             ]),
             1
         );
+        assert_eq!(std::fs::read(&out).unwrap(), b"sentinel");
         std::fs::remove_file(out).unwrap();
     }
 

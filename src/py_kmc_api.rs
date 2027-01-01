@@ -269,7 +269,8 @@ impl py_kmer_api {
     }
 
     #[pyo3(signature = (kmer, /))]
-    fn from_string(&mut self, kmer: py_string) -> bool {
+    #[pyo3(name = "from_string")]
+    fn set_from_string(&mut self, kmer: py_string) -> bool {
         let prefix = kmer
             .as_bytes()
             .split(|byte| *byte == 0)
@@ -309,8 +310,12 @@ impl py_kmc_file {
     }
 
     #[pyo3(signature = (kmer, count, /))]
-    fn ReadNextKmer(&mut self, kmer: &mut py_kmer_api, count: &mut count) -> bool {
-        ckmcfile_read_next_kmer_88daf4e6(&mut self.file, &mut kmer.kmer, &mut count.value)
+    fn ReadNextKmer(&mut self, kmer: &mut py_kmer_api, count: &mut count) -> PyResult<bool> {
+        Ok(ckmcfile_try_read_next_kmer(
+            &mut self.file,
+            &mut kmer.kmer,
+            &mut count.value,
+        )?)
     }
 
     fn Close(&mut self) -> bool {
@@ -339,8 +344,8 @@ impl py_kmc_file {
         ckmcfile_get_both_strands(&self.file)
     }
 
-    fn KmerCount(&mut self) -> u64 {
-        ckmcfile_kmer_count(&mut self.file)
+    fn KmerCount(&mut self) -> PyResult<u64> {
+        Ok(ckmcfile_try_kmer_count(&mut self.file)?)
     }
 
     fn KmerLength(&self) -> u32 {

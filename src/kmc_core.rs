@@ -9,7 +9,7 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::time::Instant;
 
 use crate::kmc_api::{
-    ckmcfile_ckmcfile, ckmcfile_close, ckmcfile_open_for_listing, ckmcfile_read_next_kmer,
+    ckmcfile_ckmcfile, ckmcfile_close, ckmcfile_open_for_listing, ckmcfile_try_read_next_kmer,
     ckmer_api_ckmer_api, ckmer_api_to_string, cmmer_cmmer, cmmer_get, cmmer_insert,
     cmmer_insert_7a8d5ad9, cmmer_is_allowed, cmmer_operator_equal, cmmer_operator_less,
     cmmer_operator_less_equal, cmmer_set,
@@ -20,8 +20,40 @@ pub const KMC_VER: &str = "3.2.4";
 pub const KMC_DATE: &str = "2024-02-09";
 pub const MIN_N_BINS: u32 = 64;
 pub const MAX_N_BINS: u32 = 2000;
+type PendingBinPart = (i32, i32, Vec<u8>, Vec<u64>, bool);
+type StrictBin = (i32, Vec<u8>, Vec<u8>, u64, u64, u64, u64, bool);
+type cbin_part_queue_entry = (i32, Vec<u8>, u32, u32, Vec<(u64, u64)>);
+type QueuedBin = (i32, Option<(Vec<u8>, u64, u64)>, bool);
+type QueuedKmers = (
+    i32,
+    Vec<u8>,
+    Vec<(u64, u64)>,
+    Vec<u8>,
+    u64,
+    u64,
+    u64,
+    u64,
+    u64,
+);
+type SortedPart = (i32, i32, Vec<u8>, u64, Vec<u64>, u64, bool);
+type BigKmerPart = (i32, Vec<u8>, u64, Vec<u8>, u64, u64, u64, u64, u64, bool);
+type BamTask = (
+    cbam_task_manager_task_type,
+    Vec<u8>,
+    u64,
+    u32,
+    u32,
+    Option<u32>,
+);
+type RadixTask = (Vec<u8>, Vec<u8>, u64, u32, bool);
+type SubBinEntry = (u32, u64, Option<usize>, String, u64);
+type GunzippedPart = (Vec<u8>, u64, u32, u32);
+type PartSink<'a> = dyn FnMut(Vec<u8>, ReadType) -> Result<bool, String> + 'a;
+
 pub const MIN_K: u32 = 1;
 pub const MAX_K: u32 = 256;
+const MAX_DENSE_K: u32 = 13;
+const MAX_WORKERS: u32 = 1024;
 pub const MIN_MEM: u32 = 2;
 pub const MIN_SF: u32 = 1;
 pub const MAX_SF: u32 = 32;
@@ -37,48 +69,16 @@ pub const MIN_SMUN: u32 = 1;
 pub const MAX_SMUN: u32 = 16;
 pub const MIN_SMME: u32 = 1;
 pub const MAX_SMME: u32 = 16;
-pub const KMER_WORDS: u32 = (MAX_K + 31) / 32;
+pub const KMER_WORDS: u32 = MAX_K.div_ceil(32);
 
-const MULTI_SHIFT: u32 = 27;
-const MULTI_SEED: u64 = 0x90b4_5d39_fb6d_a1fa;
-const SEED_A: u64 = 0x3c8b_fbb3_95c6_0474;
-const SEED_C: u64 = 0x3193_c185_62a0_2b4c;
-const SEED_G: u64 = 0x2032_3ed0_8257_2324;
-const SEED_T: u64 = 0x2955_49f5_4be2_4456;
-const SEED_N: u64 = 0;
-const SEED_TAB: [u64; 256] = {
-    let mut tab = [SEED_N; 256];
-    tab[b'A' as usize] = SEED_A;
-    tab[b'a' as usize] = SEED_A;
-    tab[b'C' as usize] = SEED_C;
-    tab[b'c' as usize] = SEED_C;
-    tab[b'G' as usize] = SEED_G;
-    tab[b'g' as usize] = SEED_G;
-    tab[b'T' as usize] = SEED_T;
-    tab[b't' as usize] = SEED_T;
-    tab[b'U' as usize] = SEED_T;
-    tab[b'u' as usize] = SEED_T;
-    tab[1] = SEED_T;
-    tab[3] = SEED_G;
-    tab[4] = SEED_A;
-    tab[5] = SEED_A;
-    tab[7] = SEED_C;
-    tab
-};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum InputFileType {
+    #[default]
     Fastq,
     Fasta,
     MultilineFasta,
     Bam,
     Kmc,
-}
-
-impl Default for InputFileType {
-    fn default() -> Self {
-        Self::Fastq
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -114,29 +114,19 @@ pub enum InputType {
     Bam,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum OutputFileType {
+    #[default]
     Kmc,
     Kff,
 }
 
-impl Default for OutputFileType {
-    fn default() -> Self {
-        Self::Kmc
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum EstimateHistogramCfg {
+    #[default]
     DontEstimate,
     EstimateAndCountKmers,
     OnlyEstimate,
-}
-
-impl Default for EstimateHistogramCfg {
-    fn default() -> Self {
-        Self::DontEstimate
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -211,7 +201,7 @@ pub struct cbig_kmer_bin_writer {
     pub sub_bin_id: i32,
     pub working_directory: String,
     pub processed: bool,
-    pub pending_parts: Vec<(i32, i32, Vec<u8>, Vec<u64>, bool)>,
+    pub pending_parts: Vec<PendingBinPart>,
     pub written_files: Vec<(i32, i32, String, u64)>,
     pub completed_bins: Vec<i32>,
     pub disk_written: u64,
@@ -466,7 +456,7 @@ pub fn cexception_aware_thread_destructor_cexception_aware_thread(
 #[derive(Debug)]
 enum cfastq_reader_stream {
     Plain(cbinary_raw_input),
-    Gzip(Option<GzDecoder<cbinary_raw_input>>),
+    Gzip(Option<Box<GzDecoder<cbinary_raw_input>>>),
 }
 
 // The BufRead adapter gives flate2 the same ownership of an input pack that
@@ -774,7 +764,7 @@ pub struct ckmer_bin_completer {
     pub output_type: OutputType,
     pub s_mapper: csignature_mapper,
     pub ready_bins: Vec<compacted_kmer_bin>,
-    pub strict_bins: Vec<(i32, Vec<u8>, Vec<u8>, u64, u64, u64, u64, bool)>,
+    pub strict_bins: Vec<StrictBin>,
     pub out_kmer: Vec<u8>,
     pub out_lut: Vec<u8>,
     out_files: Option<(std::io::BufWriter<File>, std::io::BufWriter<File>)>,
@@ -1255,6 +1245,7 @@ pub trait bin_kmer: Clone + Send + Sync {
     }
 
     #[inline]
+    #[allow(clippy::wrong_self_convention)] // Retain the public KMC trait method name.
     fn from_kxmer(&mut self, source: &Self, symbols: u32, mask: &Self) {
         let shift = 2 * symbols;
         let source = source.words();
@@ -1598,11 +1589,9 @@ pub struct cstats_part_queue {
 #[doc = "Original class: CBinPartQueue (KMC/kmc_core/queues.h:314)"]
 #[derive(Clone, Debug, Default)]
 pub struct cbin_part_queue {
-    pub q: std::collections::VecDeque<(i32, Vec<u8>, u32, u32, Vec<(u64, u64)>)>,
+    pub q: std::collections::VecDeque<cbin_part_queue_entry>,
     pub n_writers: i32,
 }
-
-type cbin_part_queue_entry = (i32, Vec<u8>, u32, u32, Vec<(u64, u64)>);
 
 #[doc = "Original class: CExpanderPackDesc (KMC/kmc_core/queues.h:376)"]
 #[derive(Clone, Debug, Default)]
@@ -1866,9 +1855,7 @@ pub fn cbin_part_queue_push(
 }
 
 #[doc = "Original function: CBinPartQueue::pop (KMC/kmc_core/queues.h:357)"]
-pub fn cbin_part_queue_pop(
-    queue: &mut cbin_part_queue,
-) -> Option<(i32, Vec<u8>, u32, u32, Vec<(u64, u64)>)> {
+pub fn cbin_part_queue_pop(queue: &mut cbin_part_queue) -> Option<cbin_part_queue_entry> {
     queue.q.pop_front()
 }
 
@@ -1966,7 +1953,7 @@ pub fn cbin_desc_get_req_size(
     kxmer_counter_size: i64,
     lut_size: i64,
 ) -> u64 {
-    let (part1_size, part2_size) = if sorting_phases % 2 == 0 {
+    let (part1_size, part2_size) = if sorting_phases.is_multiple_of(2) {
         (
             kxmers_size + kxmer_counter_size,
             file_size.max(kxmers_size).max(out_buffer_size + lut_size),
@@ -2035,10 +2022,10 @@ pub fn cbin_desc_get_sorted_req_sizes(
         let kmer_symbols = desc.kmer_len.wrapping_sub(lut_prefix_len);
         let mut kmer_bytes = u64::from(kmer_symbols / 4);
         if lut_prefix_len == 0 {
-            kmer_bytes = u64::from((kmer_symbols + 3) / 4);
+            kmer_bytes = u64::from(kmer_symbols.div_ceil(4));
         }
         let out_buffer_size = max_out_recs * (kmer_bytes + counter_size);
-        let rec_len = (kxmer_symbols + 3) / 4;
+        let rec_len = kxmer_symbols.div_ceil(4);
         let lut_recs = if lut_prefix_len == 0 {
             0
         } else {
@@ -2055,7 +2042,7 @@ pub fn cbin_desc_get_sorted_req_sizes(
         );
         bin_sizes.push((*bin, req_size as i64));
     }
-    bin_sizes.sort_by(|a, b| b.1.cmp(&a.1));
+    bin_sizes.sort_by_key(|x| std::cmp::Reverse(x.1));
     bin_sizes
 }
 
@@ -2083,7 +2070,7 @@ pub fn cbin_desc_init_random(desc: &mut cbin_desc) {
         .iter()
         .map(|(bin, entry)| (*bin, entry.n_rec as i64))
         .collect();
-    bin_sizes.sort_by(|a, b| b.1.cmp(&a.1));
+    bin_sizes.sort_by_key(|x| std::cmp::Reverse(x.1));
     let no_sort_start = (0.6 * bin_sizes.len() as f64) as usize;
     let no_sort_end = (0.8 * bin_sizes.len() as f64) as usize;
     for (bin, _size) in bin_sizes.iter().take(no_sort_start) {
@@ -2225,7 +2212,7 @@ pub fn cbin_queue_top_bin_id(queue: &cbin_queue) -> Option<i32> {
 pub fn cbin_queue_pop(
     queue: &mut cbin_queue,
     allowed: &std::collections::BTreeSet<i32>,
-) -> Option<(i32, Option<(Vec<u8>, u64, u64)>, bool)> {
+) -> Option<QueuedBin> {
     let (bin_id, _part, _size, _n_rec) = queue.q.front()?.clone();
     if !allowed.contains(&bin_id) {
         return Some((bin_id, None, false));
@@ -2272,6 +2259,7 @@ pub fn ckmer_queue_add_n_writers(queue: &mut ckmer_queue, n: i32) {
 }
 
 #[doc = "Original function: CKmerQueue::push (KMC/kmc_core/queues.h:830)"]
+#[allow(clippy::too_many_arguments)] // Preserve the translated KMC parameter list.
 pub fn ckmer_queue_push(
     queue: &mut ckmer_queue,
     bin_id: i32,
@@ -2298,19 +2286,7 @@ pub fn ckmer_queue_push(
 }
 
 #[doc = "Original function: CKmerQueue::pop (KMC/kmc_core/queues.h:835)"]
-pub fn ckmer_queue_pop(
-    queue: &mut ckmer_queue,
-) -> Option<(
-    i32,
-    Vec<u8>,
-    Vec<(u64, u64)>,
-    Vec<u8>,
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-)> {
+pub fn ckmer_queue_pop(queue: &mut ckmer_queue) -> Option<QueuedKmers> {
     queue.l.pop_front()
 }
 
@@ -2614,6 +2590,7 @@ pub fn cbig_bin_sorted_part_queue_cbig_bin_sorted_part_queue(
 }
 
 #[doc = "Original function: CBigBinSortedPartQueue::push (KMC/kmc_core/queues.h:1750)"]
+#[allow(clippy::too_many_arguments)] // Preserve the translated KMC parameter list.
 pub fn cbig_bin_sorted_part_queue_push(
     queue: &mut cbig_bin_sorted_part_queue,
     bin_id: i32,
@@ -2638,7 +2615,7 @@ pub fn cbig_bin_sorted_part_queue_push(
 #[doc = "Original function: CBigBinSortedPartQueue::pop (KMC/kmc_core/queues.h:1758)"]
 pub fn cbig_bin_sorted_part_queue_pop(
     queue: &mut cbig_bin_sorted_part_queue,
-) -> Option<(i32, i32, Vec<u8>, u64, Vec<u64>, u64, bool)> {
+) -> Option<SortedPart> {
     if queue.n_writers == 0 && queue.l.is_empty() {
         None
     } else {
@@ -2663,6 +2640,7 @@ pub fn cbig_bin_kmer_part_queue_cbig_bin_kmer_part_queue(
 }
 
 #[doc = "Original function: CBigBinKmerPartQueue::push (KMC/kmc_core/queues.h:1803)"]
+#[allow(clippy::too_many_arguments)] // Preserve the translated KMC parameter list.
 pub fn cbig_bin_kmer_part_queue_push(
     queue: &mut cbig_bin_kmer_part_queue,
     bin_id: i32,
@@ -2739,9 +2717,7 @@ pub fn cbig_bin_kmer_part_queue_push(
 }
 
 #[doc = "Original function: CBigBinKmerPartQueue::pop (KMC/kmc_core/queues.h:1824)"]
-pub fn cbig_bin_kmer_part_queue_pop(
-    queue: &mut cbig_bin_kmer_part_queue,
-) -> Option<(i32, Vec<u8>, u64, Vec<u8>, u64, u64, u64, u64, u64, bool)> {
+pub fn cbig_bin_kmer_part_queue_pop(queue: &mut cbig_bin_kmer_part_queue) -> Option<BigKmerPart> {
     if queue.n_writers == 0 && queue.l.is_empty() {
         None
     } else {
@@ -2763,6 +2739,7 @@ pub fn cbig_bin_desc_cbig_bin_desc() -> cbig_bin_desc {
 }
 
 #[doc = "Original function: CBigBinDesc::push (KMC/kmc_core/queues.h:1866)"]
+#[allow(clippy::too_many_arguments)] // Preserve the translated KMC parameter list.
 pub fn cbig_bin_desc_push(
     desc: &mut cbig_bin_desc,
     bin_id: i32,
@@ -2773,12 +2750,10 @@ pub fn cbig_bin_desc_push(
     file_name: String,
     file_size: u64,
 ) {
-    let bin = desc.m.entry(bin_id).or_insert_with(|| {
-        (
-            -1,
-            std::collections::BTreeMap::<i32, (u32, u64, Option<usize>, String, u64)>::new(),
-        )
-    });
+    let bin = desc
+        .m
+        .entry(bin_id)
+        .or_insert_with(|| (-1, std::collections::BTreeMap::<i32, SubBinEntry>::new()));
     match bin.1.get_mut(&sub_bin_id) {
         Some(sub_bin) => {
             if lut_prefix_len != 0 {
@@ -3053,10 +3028,7 @@ pub fn gunzipped_queue_set_last_id(queue: &mut gunzipped_queue, value: u32) {
 #[doc = "Original function: CBamTaskManager::GunzippedQueue::GetNextPartState (KMC/kmc_core/queues.h:2185)"]
 pub fn gunzipped_queue_get_next_part_state(
     queue: &mut gunzipped_queue,
-) -> (
-    gunzipped_queue_next_pack_state,
-    Option<(Vec<u8>, u64, u32, u32)>,
-) {
+) -> (gunzipped_queue_next_pack_state, Option<GunzippedPart>) {
     loop {
         let q = queue.m.entry(queue.current_id).or_default();
         if let Some(part) = q.pop_front() {
@@ -3134,7 +3106,7 @@ pub fn cbam_task_manager_notify_splitter_prepare_task_done(manager: &mut cbam_ta
 #[doc = "Original function: CBamTaskManager::TakeNextPrepareForSplitterTaskIfExists (KMC/kmc_core/queues.h:2280)"]
 pub fn cbam_task_manager_take_next_prepare_for_splitter_task_if_exists(
     manager: &mut cbam_task_manager,
-) -> Option<(Vec<u8>, u64, u32, u32)> {
+) -> Option<GunzippedPart> {
     if manager.splitters_preparer_is_working {
         return None;
     }
@@ -3155,10 +3127,8 @@ pub fn cbam_task_manager_pop_task(
         return None;
     }
 
-    let mut state = gunzipped_queue_next_pack_state::NotYetPresent;
     if !manager.splitters_preparer_is_working {
-        let (next_state, part) = gunzipped_queue_get_next_part_state(&mut manager.gunzipped_queue);
-        state = next_state;
+        let (_, part) = gunzipped_queue_get_next_part_state(&mut manager.gunzipped_queue);
         if let Some((data, size, id, file_no)) = part {
             manager.splitters_preparer_is_working = true;
             return Some((
@@ -3175,11 +3145,7 @@ pub fn cbam_task_manager_pop_task(
         return Some((cbam_task_manager_task_type::Gunzip, data, size, id, file_no));
     }
 
-    if manager.binary_reader_completed && state == gunzipped_queue_next_pack_state::NoMorePacks {
-        None
-    } else {
-        None
-    }
+    None
 }
 
 #[doc = "Original function: CBamTaskManager::IgnoreRest (KMC/kmc_core/queues.h:2332)"]
@@ -3264,16 +3230,7 @@ impl cbam_task_dispatcher {
         self.changed.notify_all();
     }
 
-    fn pop_task(
-        &self,
-    ) -> Option<(
-        cbam_task_manager_task_type,
-        Vec<u8>,
-        u64,
-        u32,
-        u32,
-        Option<u32>,
-    )> {
+    fn pop_task(&self) -> Option<BamTask> {
         let mut state = self.state.lock().unwrap();
         loop {
             let previous_id = state.manager.gunzipped_queue.current_id;
@@ -3558,7 +3515,7 @@ pub fn cradix_msdtasks_queue_e4664fbb_push(
 #[doc = "Original function: CRadixMSDTasksQueue::pop (KMC/kmc_core/raduls_impl.h:183)"]
 pub fn cradix_msdtasks_queue_e4664fbb_pop(
     queue: &mut cradix_msdtasks_queue_e4664fbb,
-) -> Option<(Vec<u8>, Vec<u8>, u64, u32, bool)> {
+) -> Option<RadixTask> {
     if queue.tasks_in_progress == 0 {
         return None;
     }
@@ -3785,9 +3742,7 @@ pub fn ckmer_operator_less(kmer: &ckmer, x: &ckmer) -> bool {
 
 #[doc = "Original function: CKmer::clear (KMC/kmc_core/kmer.h:269)"]
 pub fn ckmer_clear(kmer: &mut ckmer) {
-    for x in &mut kmer.data {
-        *x = 0;
-    }
+    kmer.data.fill(0);
 }
 
 #[doc = "Original function: CKmer::remove_suffix (KMC/kmc_core/kmer.h:281)"]
@@ -3850,25 +3805,20 @@ pub fn ckmer_store(kmer: &ckmer, n: i32) -> Vec<u8> {
 
 #[doc = "Original function: CKmer::store (KMC/kmc_core/kmer.h:324)"]
 pub fn ckmer_store_03be8968(kmer: &ckmer, buffer: &mut Vec<u8>, p: i32, n: i32) {
-    let mut out_pos = p.max(0) as usize;
+    let out_pos = p.max(0) as usize;
     if buffer.len() < out_pos + n.max(0) as usize {
         buffer.resize(out_pos + n.max(0) as usize, 0);
     }
-    for i in (0..n).rev() {
-        buffer[out_pos] = ckmer_get_byte(kmer, i as u32);
-        out_pos += 1;
+    for (out, i) in buffer[out_pos..].iter_mut().zip((0..n).rev()) {
+        *out = ckmer_get_byte(kmer, i as u32);
     }
 }
 
 #[doc = "Original function: CKmer::load (KMC/kmc_core/kmer.h:331)"]
 pub fn ckmer_load(kmer: &mut ckmer, buffer: &[u8], n: i32) {
     ckmer_clear(kmer);
-    let mut pos = 0usize;
-    for i in (0..n).rev() {
-        if let Some(&b) = buffer.get(pos) {
-            ckmer_set_byte(kmer, i as u32, b);
-        }
-        pos += 1;
+    for (&b, i) in buffer.iter().zip((0..n).rev()) {
+        ckmer_set_byte(kmer, i as u32, b);
     }
 }
 
@@ -3891,9 +3841,7 @@ pub fn ckmer_get_symbol(kmer: &ckmer, p: i32) -> char {
 
 #[doc = "Original function: CKmer::fill_T (KMC/kmc_core/kmer.h:353)"]
 pub fn ckmer_fill_t(kmer: &mut ckmer) {
-    for x in &mut kmer.data {
-        *x = !0u64;
-    }
+    kmer.data.fill(!0u64);
 }
 
 #[doc = "Original function: CKmer::random_init (KMC/kmc_core/kmer.h:361)"]
@@ -4018,8 +3966,9 @@ fn csmall_sort_evaluate_algorithms<const WORDS: usize>(
 #[doc = "Original function: CSmallSort::SmoothTimes (KMC/kmc_core/small_sort.h:105)"]
 fn csmall_sort_smooth_times(times: &mut [[f64; CSMALL_SORT_ALGORITHMS.len()]]) {
     for size in (1..times.len()).rev() {
-        for algorithm in 0..CSMALL_SORT_ALGORITHMS.len() {
-            times[size - 1][algorithm] = times[size - 1][algorithm].min(times[size][algorithm]);
+        let next = times[size];
+        for (current, upper) in times[size - 1].iter_mut().zip(next) {
+            *current = current.min(upper);
         }
     }
 }
@@ -4401,7 +4350,7 @@ fn cradix_sorter_msd_sort_queued<'a, K: bin_kmer, C: radix_counter>(
         }
         if n <= small_threshold {
             small_sort_dispatch(source);
-            if byte % 2 != 0 {
+            if !byte.is_multiple_of(2) {
                 dest.swap_with_slice(source);
             }
         } else if let Some(queue) = queue.filter(|_| n as u64 >= sorter.use_queue_min_recs) {
@@ -4498,7 +4447,7 @@ fn radix_sort_msd_counted<K: bin_kmer, C: radix_counter>(
         get_small_sort_threshold(kmers.first().map_or(0, |kmer| kmer.words().len()));
     if n_recs <= small_threshold {
         small_sort_dispatch(kmers);
-        if byte % 2 == 0 {
+        if byte.is_multiple_of(2) {
             tmp.swap_with_slice(kmers);
         }
         return;
@@ -4561,7 +4510,7 @@ fn radix_sort_msd_counted<K: bin_kmer, C: radix_counter>(
 
     std::thread::scope(|scope| {
         for _ in 0..n_small_threads {
-            scope.spawn(&sort_small_bins);
+            scope.spawn(sort_small_bins);
         }
         for (source, dest) in big_bins {
             radix_sort_msd_counted::<K, C>(
@@ -4575,7 +4524,7 @@ fn radix_sort_msd_counted<K: bin_kmer, C: radix_counter>(
             );
         }
         for _ in n_small_threads..n_threads {
-            scope.spawn(&sort_small_bins);
+            scope.spawn(sort_small_bins);
         }
     });
 }
@@ -4584,7 +4533,7 @@ fn radix_sort_msd_counted<K: bin_kmer, C: radix_counter>(
 pub fn radix_sort_msd(kmers: &mut [ckmer], tmp: &mut Vec<ckmer>, byte: u32, n_threads: u32) {
     tmp.resize_with(kmers.len(), ckmer::default);
     radix_sort_msd_entry(kmers, tmp, byte, n_threads);
-    if byte % 2 == 0 {
+    if byte.is_multiple_of(2) {
         kmers.swap_with_slice(tmp);
     }
     tmp.clone_from_slice(kmers);
@@ -4607,36 +4556,20 @@ pub fn radix_sort_msd_in_place(kmers: &mut [ckmer], byte: u32, n_threads: u32) {
     sort_bin_in_place(kmers, byte, n_threads, radix_sort_function::Portable);
 }
 
-#[allow(dead_code)] // NEON and the x86 variants are selected on different targets.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum radix_sort_function {
     #[default]
     Portable,
-    Avx2,
-    Avx,
-    Sse41,
-    Sse2,
-    Neon,
+    Raduls,
 }
 
 impl radix_sort_function {
     fn sort<K: bin_kmer>(self, kmers: &mut [K], tmp: &mut [K], byte: u32, n_threads: u32) {
         match self {
             Self::Portable => radix_sort_msd_entry(kmers, tmp, byte, n_threads),
-            // Stage 2 validates the host features and operating system context
-            // before selecting these upstream SortFunction specializations.
-            #[cfg(target_arch = "x86_64")]
-            Self::Avx2 => unsafe { raduls_radix_sort_msd_avx2(kmers, tmp, byte, n_threads) },
-            #[cfg(target_arch = "x86_64")]
-            Self::Avx => unsafe { raduls_radix_sort_msd_avx(kmers, tmp, byte, n_threads) },
-            #[cfg(target_arch = "x86_64")]
-            Self::Sse41 => unsafe { raduls_radix_sort_msd_sse41(kmers, tmp, byte, n_threads) },
-            #[cfg(target_arch = "x86_64")]
-            Self::Sse2 => unsafe { raduls_radix_sort_msd_sse2(kmers, tmp, byte, n_threads) },
-            #[cfg(target_arch = "aarch64")]
-            Self::Neon => unsafe { raduls_radix_sort_msd_neon(kmers, tmp, byte, n_threads) },
-            #[allow(unreachable_patterns)]
-            _ => raduls_radix_sort_entry(kmers, tmp, byte, n_threads),
+            // Upstream uses one RADULS variant per architecture. The Rust
+            // implementation needs only the target's baseline instructions.
+            Self::Raduls => raduls_radix_sort_entry(kmers, tmp, byte, n_threads),
         }
     }
 }
@@ -4653,34 +4586,12 @@ fn ckmer_bin_sorter_sort_slices<'a, const WORDS: usize>(
     sorter
         .sort_function
         .sort(input, scratch, rec_len - 1, sorter.n_sorting_threads);
-    if rec_len % 2 == 0 {
+    if rec_len.is_multiple_of(2) {
         input
     } else {
         scratch
     }
 }
-
-// Upstream includes the same RADULS template in a distinct translation unit
-// for each instruction set (raduls_impl.h:756–775).
-macro_rules! raduls_isa_entry {
-    ($name:ident, $feature:literal) => {
-        #[target_feature(enable = $feature)]
-        unsafe fn $name<K: bin_kmer>(kmers: &mut [K], tmp: &mut [K], byte: u32, n_threads: u32) {
-            raduls_radix_sort_entry(kmers, tmp, byte, n_threads);
-        }
-    };
-}
-
-#[cfg(target_arch = "x86_64")]
-raduls_isa_entry!(raduls_radix_sort_msd_avx2, "avx2");
-#[cfg(target_arch = "x86_64")]
-raduls_isa_entry!(raduls_radix_sort_msd_avx, "avx");
-#[cfg(target_arch = "x86_64")]
-raduls_isa_entry!(raduls_radix_sort_msd_sse41, "sse4.1");
-#[cfg(target_arch = "x86_64")]
-raduls_isa_entry!(raduls_radix_sort_msd_sse2, "sse2");
-#[cfg(target_arch = "aarch64")]
-raduls_isa_entry!(raduls_radix_sort_msd_neon, "neon");
 
 #[cfg(test)]
 #[test]
@@ -4809,7 +4720,12 @@ unsafe fn intr_copy128_aligned_words(dest: &mut [u64], src: &[u64]) {
     debug_assert_eq!(dest.as_ptr().align_offset(16), 0);
     debug_assert_eq!(src.as_ptr().align_offset(16), 0);
     #[cfg(target_arch = "x86_64")]
-    for (out, words) in dest.chunks_exact_mut(2).zip(src.chunks_exact(2)) {
+    for (out, words) in dest
+        .as_chunks_mut::<2>()
+        .0
+        .iter_mut()
+        .zip(src.as_chunks::<2>().0)
+    {
         use std::arch::x86_64::{_mm_load_si128, _mm_stream_si128};
         unsafe {
             _mm_stream_si128(
@@ -4819,7 +4735,12 @@ unsafe fn intr_copy128_aligned_words(dest: &mut [u64], src: &[u64]) {
         }
     }
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-    for (out, words) in dest.chunks_exact_mut(2).zip(src.chunks_exact(2)) {
+    for (out, words) in dest
+        .as_chunks_mut::<2>()
+        .0
+        .iter_mut()
+        .zip(src.as_chunks::<2>().0)
+    {
         use std::arch::aarch64::{vld1q_u64, vst1q_u64};
         unsafe { vst1q_u64(out.as_mut_ptr(), vld1q_u64(words.as_ptr())) }
     }
@@ -4895,7 +4816,7 @@ fn radix_histogram<K: bin_kmer, C: radix_counter>(kmers: &[K], byte: u32) -> [C;
     for kmer in remainder {
         hist[kmer.byte(byte) as usize] += C::ONE;
     }
-    for group in groups.chunks_exact(4) {
+    for group in groups.as_chunks::<4>().0 {
         hist[group[0].byte(byte) as usize] += C::ONE;
         hist[group[1].byte(byte) as usize] += C::ONE;
         hist[group[2].byte(byte) as usize] += C::ONE;
@@ -4963,7 +4884,7 @@ fn radix_staged_scatter<K: bin_kmer, C: radix_counter>(
     for kmer in remainder {
         scatter(kmer);
     }
-    for group in groups.chunks_exact(4) {
+    for group in groups.as_chunks::<4>().0 {
         scatter(&group[0]);
         scatter(&group[1]);
         scatter(&group[2]);
@@ -5171,7 +5092,7 @@ fn raduls_range_phase(
     };
     std::thread::scope(|scope| {
         for _ in 1..workers {
-            scope.spawn(&worker);
+            scope.spawn(worker);
         }
         worker();
     });
@@ -5288,7 +5209,7 @@ fn raduls_sort_task<'a, K: bin_kmer, C: radix_counter>(
         }
         if n <= wide_threshold || (is_narrow && n <= narrow_threshold) {
             raduls_small_sort_dispatch(source, words);
-            if byte % 2 != 0 {
+            if !byte.is_multiple_of(2) {
                 dest.swap_with_slice(source);
             }
         } else if let Some(queue) = queue.filter(|_| n as u64 >= sorter.use_queue_min_recs) {
@@ -5315,7 +5236,7 @@ pub fn cradix_sorter_msd_883f229f_sort(
 ) {
     tmp.resize_with(kmers.len(), ckmer::default);
     raduls_sort_task::<ckmer, i64>(sorter, kmers, tmp, byte, is_narrow, None);
-    if byte % 2 == 0 {
+    if byte.is_multiple_of(2) {
         kmers.swap_with_slice(tmp);
     }
     tmp.clone_from_slice(kmers);
@@ -5388,7 +5309,7 @@ fn raduls_sort_selected<K: bin_kmer, C: radix_counter>(
     let words = kmers.first().map_or(0, |kmer| kmer.words().len());
     if n_recs <= raduls_get_small_sort_threshold(words) {
         raduls_small_sort_dispatch(kmers, words);
-        if byte % 2 == 0 {
+        if byte.is_multiple_of(2) {
             tmp.swap_with_slice(kmers);
         }
         return;
@@ -5455,7 +5376,7 @@ fn raduls_sort_selected<K: bin_kmer, C: radix_counter>(
 
     std::thread::scope(|scope| {
         for _ in 0..small_threads {
-            scope.spawn(&sort_small_bins);
+            scope.spawn(sort_small_bins);
         }
         for (source, dest) in big_bins {
             raduls_sort_selected::<K, C>(
@@ -5469,7 +5390,7 @@ fn raduls_sort_selected<K: bin_kmer, C: radix_counter>(
             );
         }
         for _ in small_threads..n_threads {
-            scope.spawn(&sort_small_bins);
+            scope.spawn(sort_small_bins);
         }
     });
 }
@@ -5493,7 +5414,7 @@ pub fn radix_sort_msd_impl_2f4da4b0(
         is_big_threshold,
         n_total_recs,
     );
-    if byte % 2 == 0 {
+    if byte.is_multiple_of(2) {
         kmers.swap_with_slice(tmp);
     }
     tmp.clone_from_slice(kmers);
@@ -5508,7 +5429,7 @@ pub fn raduls_radix_sort_funname(
 ) {
     tmp.resize_with(kmers.len(), ckmer::default);
     raduls_radix_sort_entry(kmers, tmp, byte, n_threads);
-    if byte % 2 == 0 {
+    if byte.is_multiple_of(2) {
         kmers.swap_with_slice(tmp);
     }
     tmp.clone_from_slice(kmers);
@@ -5528,7 +5449,7 @@ fn raduls_radix_sort_entry<K: bin_kmer>(kmers: &mut [K], tmp: &mut [K], byte: u3
 
 /// Sort a counting bin through RADULS while keeping only the result in `kmers`.
 pub fn raduls_radix_sort_in_place(kmers: &mut [ckmer], byte: u32, n_threads: u32) {
-    sort_bin_in_place(kmers, byte, n_threads, radix_sort_function::Sse2);
+    sort_bin_in_place(kmers, byte, n_threads, radix_sort_function::Raduls);
 }
 
 fn sort_bin_in_place<K: bin_kmer>(
@@ -5543,7 +5464,7 @@ fn sort_bin_in_place<K: bin_kmer>(
     let mut tmp = Vec::new();
     tmp.resize_with(kmers.len(), || K::scratch(first.words().len() as u32));
     sort_function.sort(kmers, &mut tmp, byte, n_threads);
-    if byte % 2 == 0 {
+    if byte.is_multiple_of(2) {
         kmers.swap_with_slice(&mut tmp);
     }
 }
@@ -5591,7 +5512,7 @@ fn packed_sort_slices_preserves_buffer_addresses_and_inactive_records() {
 #[test]
 fn packed_sort_reuses_scratch_and_moves_the_sorted_allocation() {
     let mut random = 26101u64;
-    for sort_function in [radix_sort_function::Portable, radix_sort_function::Sse2] {
+    for sort_function in [radix_sort_function::Portable, radix_sort_function::Raduls] {
         let mut scratch = vec![[u64::MAX]; 6500];
         let scratch_ptr = scratch.as_ptr();
         for (byte, len) in [(7, 6200), (6, 4800), (7, 100)] {
@@ -6070,7 +5991,7 @@ pub fn ckxmer_merger_process(
             .wrapping_mul(2)
     };
     let kmer_bytes = if merger.lut_prefix_len == 0 {
-        (merger.kmer_len + 3) / 4
+        merger.kmer_len.div_ceil(4)
     } else {
         suffix_len_bits / 8
     };
@@ -6207,6 +6128,7 @@ pub fn ckxmer_merger_process(
 }
 
 #[doc = "Original function: CKXmerMerger::CKXmerMerger (KMC/kmc_core/kxmer_set.h:530)"]
+#[allow(clippy::too_many_arguments)] // Preserve the translated KMC parameter list.
 pub fn ckxmer_merger_ckxmer_merger(
     sub_array_descs: Vec<sub_array_desc>,
     sub_array_desc_generator: csub_array_desc_generator,
@@ -6260,6 +6182,7 @@ pub fn ckxmer_merger_get_packs(merger: &mut ckxmer_merger) -> &mut Vec<(u64, u64
 }
 
 #[doc = "Original function: CKXmerSetMultiThreaded::CKXmerSetMultiThreaded (KMC/kmc_core/kxmer_set.h:606)"]
+#[allow(clippy::too_many_arguments)] // Preserve the translated KMC parameter list.
 pub fn ckxmer_set_multi_threaded_ckxmer_set_multi_threaded(
     buffer: Vec<ckmer>,
     kxmer_counters: Vec<u32>,
@@ -6313,7 +6236,7 @@ pub fn ckxmer_set_multi_threaded_process(
     let counter_size = if set.counter_max == 1 {
         0
     } else {
-        ((64 - u64::from(set.cutoff_max.max(set.counter_max)).leading_zeros() + 7) / 8) as u32
+        (64 - u64::from(set.cutoff_max.max(set.counter_max)).leading_zeros()).div_ceil(8)
     };
     let rec_len = set
         .kmer_len
@@ -6403,11 +6326,11 @@ pub fn cpercent_progress_notify_progress(
     val: u64,
 ) -> Option<i32> {
     progress.curr_val = progress.curr_val.wrapping_add(val);
-    let new_percent = if progress.max_val != 0 {
-        (progress.curr_val.wrapping_mul(100) / progress.max_val) as i32
-    } else {
-        100
-    };
+    let new_percent = progress
+        .curr_val
+        .wrapping_mul(100)
+        .checked_div(progress.max_val)
+        .unwrap_or(100) as i32;
     if new_percent > progress.curr_percent {
         progress.curr_percent = new_percent;
         if progress.show_progress {
@@ -6449,17 +6372,7 @@ pub struct cbin_queue {
 #[doc = "Original class: CKmerQueue (KMC/kmc_core/queues.h:786)"]
 #[derive(Clone, Debug, Default)]
 pub struct ckmer_queue {
-    pub l: std::collections::VecDeque<(
-        i32,
-        Vec<u8>,
-        Vec<(u64, u64)>,
-        Vec<u8>,
-        u64,
-        u64,
-        u64,
-        u64,
-        u64,
-    )>,
+    pub l: std::collections::VecDeque<QueuedKmers>,
     pub n_bins: i32,
     pub n_writers: i32,
 }
@@ -6520,16 +6433,15 @@ pub struct cbig_bin_kxmers_queue {
 #[doc = "Original class: CBigBinSortedPartQueue (KMC/kmc_core/queues.h:1734)"]
 #[derive(Clone, Debug, Default)]
 pub struct cbig_bin_sorted_part_queue {
-    pub l: std::collections::VecDeque<(i32, i32, Vec<u8>, u64, Vec<u64>, u64, bool)>,
+    pub l: std::collections::VecDeque<SortedPart>,
     pub n_writers: u32,
 }
 
 #[doc = "Original class: CBigBinKmerPartQueue (KMC/kmc_core/queues.h:1784)"]
 #[derive(Clone, Debug, Default)]
 pub struct cbig_bin_kmer_part_queue {
-    pub l: std::collections::VecDeque<(i32, Vec<u8>, u64, Vec<u8>, u64, u64, u64, u64, u64, bool)>,
-    pub pending:
-        std::collections::VecDeque<(i32, Vec<u8>, u64, Vec<u8>, u64, u64, u64, u64, u64, bool)>,
+    pub l: std::collections::VecDeque<BigKmerPart>,
+    pub pending: std::collections::VecDeque<BigKmerPart>,
     pub n_writers: u32,
     pub curr_id: i32,
     pub allow_next: bool,
@@ -6538,13 +6450,7 @@ pub struct cbig_bin_kmer_part_queue {
 #[doc = "Original class: CBigBinDesc (KMC/kmc_core/queues.h:1852)"]
 #[derive(Clone, Debug, Default)]
 pub struct cbig_bin_desc {
-    pub m: std::collections::BTreeMap<
-        i32,
-        (
-            i32,
-            std::collections::BTreeMap<i32, (u32, u64, Option<usize>, String, u64)>,
-        ),
-    >,
+    pub m: std::collections::BTreeMap<i32, (i32, std::collections::BTreeMap<i32, SubBinEntry>)>,
     pub curr_id: i32,
 }
 
@@ -6572,11 +6478,11 @@ pub struct csorters_manager {
 }
 
 #[doc = "Original class: CBamTaskManager (KMC/kmc_core/queues.h:2148)"]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct cbam_task_manager {
     pub binary_reader_completed: bool,
     pub ignore_rest: bool,
-    pub bam_binary_part_queue: std::collections::VecDeque<(Vec<u8>, u64, u32, u32)>,
+    pub bam_binary_part_queue: std::collections::VecDeque<GunzippedPart>,
     pub splitters_preparer_is_working: bool,
     pub gunzipped_queue: gunzipped_queue,
     pub splitter_prepare_state: ssplitter_prepare_state,
@@ -6585,7 +6491,7 @@ pub struct cbam_task_manager {
 #[doc = "Original class: GunzippedQueue (KMC/kmc_core/queues.h:2160)"]
 #[derive(Clone, Debug)]
 pub struct gunzipped_queue {
-    pub m: std::collections::BTreeMap<u32, std::collections::VecDeque<(Vec<u8>, u64, u32, u32)>>,
+    pub m: std::collections::BTreeMap<u32, std::collections::VecDeque<GunzippedPart>>,
     pub current_id: u32,
     pub last_id: u32,
     pub finished_ids: std::collections::BTreeSet<u32>,
@@ -6633,19 +6539,6 @@ impl Default for ssplitter_prepare_state {
             prev_part_size: 0,
             prev_part_slot: None,
             header: bam_header_reader::default(),
-        }
-    }
-}
-
-impl Default for cbam_task_manager {
-    fn default() -> Self {
-        Self {
-            binary_reader_completed: false,
-            ignore_rest: false,
-            bam_binary_part_queue: std::collections::VecDeque::new(),
-            splitters_preparer_is_working: false,
-            gunzipped_queue: gunzipped_queue::default(),
-            splitter_prepare_state: ssplitter_prepare_state::default(),
         }
     }
 }
@@ -6802,7 +6695,7 @@ pub fn csignature_mapper_init_kmc(
                 was_special = true;
                 mapper.signature_map[sig as usize] = mapper.n_bins.saturating_sub(1) as i32;
             } else if (sig as usize) < mapper.signature_map.len() {
-                mapper.signature_map[sig as usize] = bin_no as i32;
+                mapper.signature_map[sig as usize] = bin_no;
             }
         }
         if !was_special {
@@ -7126,7 +7019,7 @@ pub fn cfastq_reader_destructor_cfastq_reader(reader: &mut cfastq_reader) {
 
 #[doc = "Original function: CFastqReader::SetPartSize (KMC/kmc_core/fastq_reader.cpp:62)"]
 pub fn cfastq_reader_set_part_size(reader: &mut cfastq_reader, part_size: u64) -> bool {
-    if !(1 << 20..=1 << 30).contains(&part_size) {
+    if !(1 << 20..=1 << 30).contains(&part_size) || reader.part_filled >= part_size {
         return false;
     }
     reader.part_size = part_size;
@@ -7371,13 +7264,11 @@ fn cfastq_reader_prepare_part_for_splitter_with_carry(
         let Some(prev_block_size) = read_int32_t(&reader.bam_prev_part_data, &mut prev_bpos) else {
             return Ok(());
         };
-        let wanted = (prev_block_size.max(0) as usize).saturating_sub(
-            reader
-                .bam_prev_part_size
-                .saturating_sub(4)
-                .try_into()
-                .unwrap_or(usize::MAX),
-        );
+        let wanted = usize::try_from(prev_block_size)
+            .ok()
+            .filter(|&n| n >= 32)
+            .and_then(|n| n.checked_sub(reader.bam_prev_part_data.len() - prev_bpos))
+            .ok_or("Error: BAM record size is corrupted")?;
         let to_copy = wanted.min(size.saturating_sub(bpos));
         reader
             .bam_prev_part_data
@@ -7409,12 +7300,15 @@ fn cfastq_reader_prepare_part_for_splitter_with_carry(
             let Some(block_size) = read_int32_t(&data, &mut bpos) else {
                 return Ok(());
             };
-            if bpos + block_size.max(0) as usize > size {
+            if block_size < 32 {
+                return Err("Error: BAM record size is corrupted".into());
+            }
+            if block_size as usize > size - bpos {
                 span_multiple_bgzf_blocks = true;
                 bpos = block_start;
             }
             if !span_multiple_bgzf_blocks {
-                bpos += block_size.max(0) as usize;
+                bpos += block_size as usize;
             }
         }
         if span_multiple_bgzf_blocks {
@@ -7471,7 +7365,7 @@ fn cfastq_reader_prepare_bam_task(
     size: u64,
     file_no: u32,
     slot: u32,
-    consume: &mut dyn FnMut(Vec<u8>, ReadType) -> Result<bool, String>,
+    consume: &mut PartSink<'_>,
 ) -> Result<bool, String> {
     let mut previous = tasks.take_prepare_state();
     if previous.current_file_no != file_no && previous.prev_part_size != 0 {
@@ -7538,7 +7432,7 @@ fn cfastq_reader_prepare_bam_task(
 fn cfastq_reader_process_bam_from_tasks(
     reader: &mut cfastq_reader,
     tasks: &cbam_task_dispatcher,
-    consume: &mut dyn FnMut(Vec<u8>, ReadType) -> Result<bool, String>,
+    consume: &mut PartSink<'_>,
 ) -> Result<(), String> {
     use cbam_task_manager_task_type::{Gunzip, PrepareForSplitter};
 
@@ -8154,7 +8048,7 @@ pub fn cfastq_reader_get_full_line_from_end(
 fn cfastq_reader_data_src_init_stream(input: cbinary_raw_input) -> cfastq_reader_stream {
     match input.compression_type {
         CompressionType::Plain => cfastq_reader_stream::Plain(input),
-        CompressionType::Gzip => cfastq_reader_stream::Gzip(Some(GzDecoder::new(input))),
+        CompressionType::Gzip => cfastq_reader_stream::Gzip(Some(Box::new(GzDecoder::new(input)))),
     }
 }
 
@@ -8237,7 +8131,7 @@ pub fn cfastq_reader_data_src_read_a4fca284(
     let mut read = 0;
     while read < size {
         let output = &mut buff[read..size];
-        let n = match src.stream.as_mut().expect("active FASTQ stream") {
+        let n = match src.stream.as_mut().ok_or("inactive FASTQ stream")? {
             cfastq_reader_stream::Plain(input) => {
                 let read = input.read(output).map_err(|error| error.to_string())?;
                 src.end_reached = input.queue_closed;
@@ -8246,13 +8140,13 @@ pub fn cfastq_reader_data_src_read_a4fca284(
             cfastq_reader_stream::Gzip(decoder) => loop {
                 let n = decoder
                     .as_mut()
-                    .unwrap()
+                    .ok_or("inactive gzip stream")?
                     .read(output)
                     .map_err(|_| "Some error while reading gzip file".to_string())?;
                 if n != 0 {
                     break n;
                 }
-                let mut input = decoder.take().unwrap().into_inner();
+                let mut input = decoder.take().ok_or("inactive gzip stream")?.into_inner();
                 let tail = input.fill_buf().map_err(|error| error.to_string())?;
                 let next_member = match tail {
                     [] => false,
@@ -8277,7 +8171,7 @@ pub fn cfastq_reader_data_src_read_a4fca284(
                     _ => tail.starts_with(&[0x1f, 0x8b]),
                 };
                 if next_member {
-                    *decoder = Some(GzDecoder::new(input));
+                    *decoder = Some(Box::new(GzDecoder::new(input)));
                 } else {
                     // Ignore trailing data after the last valid gzip member.
                     while !input.last_in_file && !input.queue_closed {
@@ -8325,7 +8219,7 @@ pub fn cwfastq_reader_operator(reader: &mut cwfastq_reader) -> Result<(), String
 
 fn cwfastq_reader_operator_with_sink(
     reader: &mut cwfastq_reader,
-    mut consume: Option<&mut dyn FnMut(Vec<u8>, ReadType) -> Result<bool, String>>,
+    mut consume: Option<&mut PartSink<'_>>,
     bam_tasks: Option<&cbam_task_dispatcher>,
 ) -> Result<u64, String> {
     let mut fqr =
@@ -8387,7 +8281,7 @@ pub fn cwstats_fastq_reader_operator(reader: &mut cwstats_fastq_reader) -> Resul
 
 fn cwstats_fastq_reader_operator_with_sink(
     reader: &mut cwstats_fastq_reader,
-    mut consume: Option<&mut dyn FnMut(Vec<u8>, ReadType) -> Result<bool, String>>,
+    mut consume: Option<&mut PartSink<'_>>,
     bam_tasks: Option<&cbam_task_dispatcher>,
 ) -> Result<u64, String> {
     let mut fqr =
@@ -8426,7 +8320,7 @@ fn cwstats_fastq_reader_operator_with_sink(
 #[doc = "Original function: map_log (KMC/kmc_core/develop.cpp:10)"]
 pub fn map_log(signature_len: u32, map_size: u32, signature_map: &[i32]) -> String {
     let mut out = String::from("SIGNMATURE | ACGT | BIN NO\n");
-    let symbols = [b'A', b'C', b'G', b'T'];
+    let symbols = *b"ACGT";
     for i in 0..map_size as usize {
         let mut acgt = vec![b'A'; signature_len as usize];
         for j in (0..signature_len).rev() {
@@ -8505,7 +8399,7 @@ pub fn save_bins_stats(
         let kmer_bytes = kmer_symbols / 4;
         let out_buffer_size = max_out_recs.wrapping_mul(u64::from(kmer_bytes) + counter_size);
 
-        let rec_len = (kxmer_symbols + 3) / 4;
+        let rec_len = kxmer_symbols.div_ceil(4);
         let lut_recs = 1u64.wrapping_shl(2u32.wrapping_mul(params.lut_prefix_len));
         let lut_size = lut_recs.wrapping_mul(std::mem::size_of::<u64>() as u64);
 
@@ -8610,6 +8504,19 @@ pub fn csplitter_init_bins(splitter: &mut csplitter, n_bins: u32, buffer_size: u
 }
 
 #[doc = "Original function: CSplitter::GetSeqLongRead (KMC/kmc_core/splitter.cpp:70)"]
+// A compressed run can span the normal raw-base window. Process the
+// complete reader part in this mode, still bounded by the reader buffer.
+fn sequence_window(splitter: &csplitter) -> u32 {
+    if splitter.homopolymer_compressed {
+        u32::MAX
+    } else {
+        splitter
+            .mem_part_pmm_reads
+            .max(u64::from(splitter.kmer_len))
+            .min(u64::from(u32::MAX)) as u32
+    }
+}
+
 pub fn csplitter_get_seq_long_read(
     splitter: &mut csplitter,
     seq: &mut Vec<i8>,
@@ -8625,8 +8532,7 @@ pub fn csplitter_get_seq_long_read(
             splitter.part_pos += 1;
         }
     }
-    while seq.len() < splitter.mem_part_pmm_reads as usize && splitter.part_pos < splitter.part_size
-    {
+    while seq.len() < sequence_window(splitter) as usize && splitter.part_pos < splitter.part_size {
         seq.push(splitter.codes[splitter.part[splitter.part_pos as usize] as usize]);
         splitter.part_pos += 1;
     }
@@ -8752,9 +8658,7 @@ pub fn csplitter_get_seq(splitter: &mut csplitter, seq: &mut Vec<i8>, read_type:
                     return false;
                 }
 
-                while splitter.part_pos < splitter.part_size
-                    && pos < splitter.mem_part_pmm_reads as u32
-                {
+                while splitter.part_pos < splitter.part_size && pos < sequence_window(splitter) {
                     c = splitter.part[splitter.part_pos as usize];
                     splitter.part_pos += 1;
                     if c == b'\n' || c == b'\r' {
@@ -8768,16 +8672,14 @@ pub fn csplitter_get_seq(splitter: &mut csplitter, seq: &mut Vec<i8>, read_type:
                     return true;
                 }
                 splitter.curr_read_len = pos;
-                if pos >= splitter.mem_part_pmm_reads as u32 {
+                if pos >= sequence_window(splitter) {
                     splitter.part_pos = splitter
                         .part_pos
                         .saturating_sub(splitter.kmer_len.saturating_sub(1) as u64);
                     return true;
                 }
             } else {
-                while splitter.part_pos < splitter.part_size
-                    && pos < splitter.mem_part_pmm_reads as u32
-                {
+                while splitter.part_pos < splitter.part_size && pos < sequence_window(splitter) {
                     c = splitter.part[splitter.part_pos as usize];
                     splitter.part_pos += 1;
                     if c == b'\n' || c == b'\r' {
@@ -8793,7 +8695,7 @@ pub fn csplitter_get_seq(splitter: &mut csplitter, seq: &mut Vec<i8>, read_type:
                 splitter.curr_read_len = splitter
                     .curr_read_len
                     .wrapping_add(pos.wrapping_sub(splitter.kmer_len).wrapping_add(1));
-                if pos >= splitter.mem_part_pmm_reads as u32 {
+                if pos >= sequence_window(splitter) {
                     splitter.part_pos = splitter
                         .part_pos
                         .saturating_sub(splitter.kmer_len.saturating_sub(1) as u64);
@@ -8842,7 +8744,7 @@ pub fn csplitter_get_seq(splitter: &mut csplitter, seq: &mut Vec<i8>, read_type:
                 }
             }
 
-            let seq_limit = splitter.mem_part_pmm_reads as u32;
+            let seq_limit = sequence_window(splitter);
             let start = splitter.part_pos as usize;
             let window = &part[start..start + (seq_limit as usize).min(part.len() - start)];
             let eol = memchr::memchr2(b'\n', b'\r', window);
@@ -8937,7 +8839,7 @@ pub fn csplitter_get_seq(splitter: &mut csplitter, seq: &mut Vec<i8>, read_type:
                 }
             }
             while splitter.part_pos < splitter.part_size
-                && seq.len() < splitter.mem_part_pmm_reads as usize
+                && seq.len() < sequence_window(splitter) as usize
                 && splitter.part[splitter.part_pos as usize] != b'>'
             {
                 let c = splitter.part[splitter.part_pos as usize];
@@ -9058,6 +8960,12 @@ pub fn csplitter_calc_stats(
 }
 
 fn csplitter_calc_part_stats(splitter: &mut csplitter, read_type: ReadType, stats: &mut [u32]) {
+    if !(1..=MAX_SL).contains(&splitter.signature_len)
+        || splitter.kmer_len < splitter.signature_len
+        || splitter.kmer_len > MAX_K
+    {
+        return;
+    }
     let mut seq = Vec::new();
     let mut current_signature = cmmer_cmmer(splitter.signature_len);
     let mut end_mmer = cmmer_cmmer(splitter.signature_len);
@@ -9159,6 +9067,9 @@ pub fn csplitter_process_reads_only_estimate(
     csplitter_set_part(splitter, part.to_vec());
     let mut seq = Vec::new();
     while csplitter_get_seq(splitter, &mut seq, read_type) {
+        if splitter.homopolymer_compressed {
+            csplitter_homopolymer_compress_seq(&mut seq);
+        }
         if let Some(estimator) = splitter.nt_hash_estimator.as_mut() {
             crate::nthash::cnt_hash_estimator_process(estimator, &seq, seq.len() as u32);
         } else {
@@ -9181,15 +9092,21 @@ fn csplitter_set_part(splitter: &mut csplitter, part: Vec<u8>) {
 }
 
 fn csplitter_process_part(splitter: &mut csplitter, read_type: ReadType) -> bool {
+    if !(1..=MAX_SL).contains(&splitter.signature_len)
+        || splitter.kmer_len < splitter.signature_len
+        || splitter.kmer_len > MAX_K
+    {
+        return false;
+    }
     let mut seq = Vec::new();
     let mut current_signature = cmmer_cmmer(splitter.signature_len);
     let mut end_mmer = cmmer_cmmer(splitter.signature_len);
     while csplitter_get_seq(splitter, &mut seq, read_type) {
-        if let Some(estimator) = splitter.nt_hash_estimator.as_mut() {
-            crate::nthash::cnt_hash_estimator_process(estimator, &seq, seq.len() as u32);
-        }
         if splitter.homopolymer_compressed {
             csplitter_homopolymer_compress_seq(&mut seq);
+        }
+        if let Some(estimator) = splitter.nt_hash_estimator.as_mut() {
+            crate::nthash::cnt_hash_estimator_process(estimator, &seq, seq.len() as u32);
         }
         let seq_size = seq.len() as u32;
         let mut i = 0u32;
@@ -9364,19 +9281,21 @@ fn csplitter_process_part_small_k(
     read_type: ReadType,
     small_k_buf: &mut csmall_kbuf,
 ) -> bool {
-    if splitter.both_strands {
-        csplitter_count_small_k::<true>(splitter, read_type, small_k_buf);
-    } else {
-        csplitter_count_small_k::<false>(splitter, read_type, small_k_buf);
+    if !(1..=MAX_DENSE_K).contains(&splitter.kmer_len) {
+        return false;
     }
-    true
+    if splitter.both_strands {
+        csplitter_count_small_k::<true>(splitter, read_type, small_k_buf)
+    } else {
+        csplitter_count_small_k::<false>(splitter, read_type, small_k_buf)
+    }
 }
 
 fn csplitter_count_small_k<const BOTH_STRANDS: bool>(
     splitter: &mut csplitter,
     read_type: ReadType,
     counts: &mut csmall_kbuf,
-) {
+) -> bool {
     let k = splitter.kmer_len as usize;
     let mask = u64::MAX >> (64 - 2 * k);
     let reverse_shift = 2 * (k - 1);
@@ -9424,6 +9343,13 @@ fn csplitter_count_small_k<const BOTH_STRANDS: bool>(
             if let Some(count) = counts.buf.get_mut(index) {
                 *count = count.wrapping_add(1);
             } else {
+                if counts
+                    .buf
+                    .try_reserve(index + 1 - counts.buf.len())
+                    .is_err()
+                {
+                    return false;
+                }
                 counts.buf.resize(index + 1, 0);
                 counts.buf[index] = 1;
             }
@@ -9431,6 +9357,7 @@ fn csplitter_count_small_k<const BOTH_STRANDS: bool>(
         }
     }
     splitter.total_kmers = splitter.total_kmers.wrapping_add(total);
+    true
 }
 
 #[doc = "Original function: CSplitter::Complete (KMC/kmc_core/splitter.cpp:809)"]
@@ -9454,7 +9381,7 @@ pub fn cwsplitter_cwsplitter(parts: Vec<(Vec<u8>, ReadType)>, spl: csplitter) ->
 
 pub fn cwsplitter_operator(wrapper: &mut cwsplitter) {
     let parts = std::mem::take(&mut wrapper.parts);
-    cwsplitter_operator_from_queue(wrapper, parts).expect("in-memory splitter flush");
+    let _ = cwsplitter_operator_from_queue(wrapper, parts);
 }
 
 #[doc = "Original function: CWSplitter::operator() (KMC/kmc_core/splitter.cpp:832)"]
@@ -9462,9 +9389,12 @@ fn cwsplitter_operator_from_queue(
     wrapper: &mut cwsplitter,
     parts: impl IntoIterator<Item = (Vec<u8>, ReadType)>,
 ) -> Result<(), String> {
+    wrapper.completed = false;
     for (part, read_type) in parts {
         csplitter_set_part(&mut wrapper.spl, part);
-        csplitter_process_part(&mut wrapper.spl, read_type);
+        if !csplitter_process_part(&mut wrapper.spl, read_type) {
+            return Err("Invalid splitter parameters".into());
+        }
         if wrapper.spl.bins.iter().any(|bin| bin.queue_closed) {
             return Err("KMC bin storer stopped".to_string());
         }
@@ -9557,7 +9487,10 @@ fn cwsmall_ksplitter_consume_parts(
 ) {
     for (part, read_type) in parts {
         csplitter_set_part(&mut wrapper.spl, part);
-        csplitter_process_part_small_k(&mut wrapper.spl, read_type, &mut wrapper.small_k_buf);
+        if !csplitter_process_part_small_k(&mut wrapper.spl, read_type, &mut wrapper.small_k_buf) {
+            wrapper.completed = false;
+            return;
+        }
     }
     wrapper.n_reads = wrapper.spl.n_reads;
     wrapper.total_kmers = wrapper.spl.total_kmers;
@@ -9674,19 +9607,35 @@ pub fn cmem_disk_file_read(
 ) -> usize {
     let requested = size.saturating_mul(count);
     if file.memory_mode {
-        let mut copied = 0;
-        let mut total = 0;
-        for chunk in &file.container {
-            total += chunk.len();
-            let n = chunk.len().min(ptr.len().saturating_sub(copied));
-            if n != 0 {
-                ptr[copied..copied + n].copy_from_slice(&chunk[..n]);
-            }
-            copied += n;
+        let limit = requested.min(ptr.len());
+        if limit == 0 {
+            return 0;
         }
-        file.container.clear();
-        file.read_pos = 0;
-        total
+        let mut copied = 0;
+        let mut skip = file.read_pos;
+        let mut drained = true;
+        for chunk in &file.container {
+            if skip >= chunk.len() {
+                skip -= chunk.len();
+                continue;
+            }
+            let remaining = &chunk[skip..];
+            skip = 0;
+            let n = remaining.len().min(limit - copied);
+            ptr[copied..copied + n].copy_from_slice(&remaining[..n]);
+            copied += n;
+            if n < remaining.len() {
+                drained = false;
+                break;
+            }
+        }
+        if drained {
+            file.container.clear();
+            file.read_pos = 0;
+        } else {
+            file.read_pos += copied;
+        }
+        copied
     } else if let Some(handle) = &mut file.file {
         if size == 0 || count == 0 {
             return 0;
@@ -9725,767 +9674,15 @@ pub fn cmem_disk_file_destructor_cmem_disk_file(file: &mut cmem_disk_file) {
     cmem_disk_file_remove(file);
 }
 
-#[doc = "Original function: rol1 (KMC/kmc_core/libs/ntHash/ntHash.hpp:350)"]
-pub fn rol1(v: u64) -> u64 {
-    v.rotate_left(1)
-}
-
-#[doc = "Original function: rolx (KMC/kmc_core/libs/ntHash/ntHash.hpp:355)"]
-pub fn rolx(v: u64, x: u32) -> u64 {
-    v.rotate_left(x)
-}
-
-#[doc = "Original function: ror1 (KMC/kmc_core/libs/ntHash/ntHash.hpp:360)"]
-pub fn ror1(v: u64) -> u64 {
-    v.rotate_right(1)
-}
-
-#[doc = "Original function: rol31 (KMC/kmc_core/libs/ntHash/ntHash.hpp:365)"]
-pub fn rol31(v: u64, mut s: u32) -> u64 {
-    s %= 31;
-    ((v << s) | (v >> (31 - s))) & 0x7fff_ffff
-}
-
-#[doc = "Original function: rol33 (KMC/kmc_core/libs/ntHash/ntHash.hpp:371)"]
-pub fn rol33(v: u64, mut s: u32) -> u64 {
-    s %= 33;
-    ((v << s) | (v >> (33 - s))) & 0x1_ffff_ffff
-}
-
-#[doc = "Original function: swapbits033 (KMC/kmc_core/libs/ntHash/ntHash.hpp:377)"]
-pub fn swapbits033(v: u64) -> u64 {
-    let x = (v ^ (v >> 33)) & 1;
-    v ^ (x | (x << 33))
-}
-
-#[doc = "Original function: swapbits3263 (KMC/kmc_core/libs/ntHash/ntHash.hpp:383)"]
-pub fn swapbits3263(v: u64) -> u64 {
-    let x = ((v >> 32) ^ (v >> 63)) & 1;
-    v ^ ((x << 32) | (x << 63))
-}
-
-#[doc = "Original function: swapxbits033 (KMC/kmc_core/libs/ntHash/ntHash.hpp:388)"]
-pub fn swapxbits033(v: u64, x: u32) -> u64 {
-    let mask = if x == 0 { 0 } else { u64::MAX >> (64 - x) };
-    let y = (v ^ (v >> 33)) & mask;
-    v ^ (y | (y << 33))
-}
-
-#[doc = "Original function: NTF64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:394)"]
-pub fn ntf64(kmer_seq: &[u8], k: u32) -> u64 {
-    let ms_tab = |c: u8, n: u32| -> u64 {
-        let mut h = SEED_TAB[c as usize];
-        for _ in 0..n {
-            h = rol1(h);
-            h = swapbits033(h);
-        }
-        h
-    };
-    let mut h_val = 0;
-    let k = k as usize;
-    for i in 0..k / 4 {
-        h_val = swapxbits033(rolx(h_val, 4), 4);
-        let curr_offset = 4 * i;
-        h_val ^= ms_tab(kmer_seq[curr_offset], 3)
-            ^ ms_tab(kmer_seq[curr_offset + 1], 2)
-            ^ ms_tab(kmer_seq[curr_offset + 2], 1)
-            ^ ms_tab(kmer_seq[curr_offset + 3], 0);
-    }
-    let remainder = k % 4;
-    h_val = if remainder == 0 {
-        let y = h_val ^ (h_val >> 33);
-        h_val ^ (y | (y << 33))
-    } else {
-        swapxbits033(rolx(h_val, remainder as u32), remainder as u32)
-    };
-    if remainder == 3 {
-        h_val ^=
-            ms_tab(kmer_seq[k - 3], 2) ^ ms_tab(kmer_seq[k - 2], 1) ^ ms_tab(kmer_seq[k - 1], 0);
-    } else if remainder == 2 {
-        h_val ^= ms_tab(kmer_seq[k - 2], 1) ^ ms_tab(kmer_seq[k - 1], 0);
-    } else if remainder == 1 {
-        h_val ^= ms_tab(kmer_seq[k - 1], 0);
-    }
-    h_val
-}
-
-#[doc = "Original function: NTR64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:419)"]
-pub fn ntr64(kmer_seq: &[u8], k: u32) -> u64 {
-    const CP_OFF: u8 = 0x07;
-    let ms_tab = |c: u8, n: u32| -> u64 {
-        let mut h = SEED_TAB[c as usize];
-        for _ in 0..n {
-            h = rol1(h);
-            h = swapbits033(h);
-        }
-        h
-    };
-    let mut h_val = 0;
-    let k = k as usize;
-    let remainder = k % 4;
-    if remainder == 3 {
-        h_val ^= ms_tab(kmer_seq[k - 1] & CP_OFF, 2)
-            ^ ms_tab(kmer_seq[k - 2] & CP_OFF, 1)
-            ^ ms_tab(kmer_seq[k - 3] & CP_OFF, 0);
-    } else if remainder == 2 {
-        h_val ^= ms_tab(kmer_seq[k - 1] & CP_OFF, 1) ^ ms_tab(kmer_seq[k - 2] & CP_OFF, 0);
-    } else if remainder == 1 {
-        h_val ^= ms_tab(kmer_seq[k - 1] & CP_OFF, 0);
-    }
-    for i in 0..k / 4 {
-        h_val = swapxbits033(rolx(h_val, 4), 4);
-        let curr_offset = 4 * (k / 4 - i) - 1;
-        h_val ^= ms_tab(kmer_seq[curr_offset] & CP_OFF, 3)
-            ^ ms_tab(kmer_seq[curr_offset - 1] & CP_OFF, 2)
-            ^ ms_tab(kmer_seq[curr_offset - 2] & CP_OFF, 1)
-            ^ ms_tab(kmer_seq[curr_offset - 3] & CP_OFF, 0);
-    }
-    h_val
-}
-
-#[doc = "Original function: NTF64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:442)"]
-pub fn ntf64_5e26dc65(fh_val: u64, k: u32, char_out: u8, char_in: u8) -> u64 {
-    let ms_tab = |c: u8, n: u32| -> u64 {
-        let mut h = SEED_TAB[c as usize];
-        for _ in 0..n {
-            h = rol1(h);
-            h = swapbits033(h);
-        }
-        h
-    };
-    let mut h_val = rol1(fh_val);
-    h_val = swapbits033(h_val);
-    h_val ^= SEED_TAB[(char_in) as usize];
-    h_val ^= ms_tab(char_out, k);
-    h_val
-}
-
-#[doc = "Original function: NTR64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:451)"]
-pub fn ntr64_a09f6fc6(rh_val: u64, k: u32, char_out: u8, char_in: u8) -> u64 {
-    const CP_OFF: u8 = 0x07;
-    let ms_tab = |c: u8, n: u32| -> u64 {
-        let mut h = SEED_TAB[c as usize];
-        for _ in 0..n {
-            h = rol1(h);
-            h = swapbits033(h);
-        }
-        h
-    };
-    let mut h_val = rh_val ^ ms_tab(char_in & CP_OFF, k);
-    h_val ^= SEED_TAB[(char_out & CP_OFF) as usize];
-    h_val = ror1(h_val);
-    h_val = swapbits3263(h_val);
-    h_val
-}
-
-#[doc = "Original function: NTC64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:460)"]
-pub fn ntc64(kmer_seq: &[u8], k: u32) -> u64 {
-    let fh_val = ntf64(kmer_seq, k);
-    let rh_val = ntr64(kmer_seq, k);
-    rh_val.min(fh_val)
-}
-
-#[doc = "Original function: NTC64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:468)"]
-pub fn ntc64_11f7b5f3(kmer_seq: &[u8], k: u32, fh_val: &mut u64, rh_val: &mut u64) -> u64 {
-    *fh_val = ntf64(kmer_seq, k);
-    *rh_val = ntr64(kmer_seq, k);
-    (*rh_val).min(*fh_val)
-}
-
-#[doc = "Original function: NTC64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:475)"]
-pub fn ntc64_8c067bd0(
-    char_out: u8,
-    char_in: u8,
-    k: u32,
-    fh_val: &mut u64,
-    rh_val: &mut u64,
-) -> u64 {
-    *fh_val = ntf64_5e26dc65(*fh_val, k, char_out, char_in);
-    *rh_val = ntr64_a09f6fc6(*rh_val, k, char_out, char_in);
-    (*rh_val).min(*fh_val)
-}
-
-#[doc = "Original function: NTF64L (KMC/kmc_core/libs/ntHash/ntHash.hpp:482)"]
-pub fn ntf64_l(rh_val: u64, k: u32, char_out: u8, char_in: u8) -> u64 {
-    let ms_tab = |c: u8, n: u32| -> u64 {
-        let mut h = SEED_TAB[c as usize];
-        for _ in 0..n {
-            h = rol1(h);
-            h = swapbits033(h);
-        }
-        h
-    };
-    let mut h_val = rh_val ^ ms_tab(char_in, k);
-    h_val ^= SEED_TAB[(char_out) as usize];
-    h_val = ror1(h_val);
-    h_val = swapbits3263(h_val);
-    h_val
-}
-
-#[doc = "Original function: NTR64L (KMC/kmc_core/libs/ntHash/ntHash.hpp:491)"]
-pub fn ntr64_l(fh_val: u64, k: u32, char_out: u8, char_in: u8) -> u64 {
-    const CP_OFF: u8 = 0x07;
-    let ms_tab = |c: u8, n: u32| -> u64 {
-        let mut h = SEED_TAB[c as usize];
-        for _ in 0..n {
-            h = rol1(h);
-            h = swapbits033(h);
-        }
-        h
-    };
-    let mut h_val = rol1(fh_val);
-    h_val = swapbits033(h_val);
-    h_val ^= SEED_TAB[(char_in & CP_OFF) as usize];
-    h_val ^= ms_tab(char_out & CP_OFF, k);
-    h_val
-}
-
-#[doc = "Original function: NTC64L (KMC/kmc_core/libs/ntHash/ntHash.hpp:500)"]
-pub fn ntc64_l(char_out: u8, char_in: u8, k: u32, fh_val: &mut u64, rh_val: &mut u64) -> u64 {
-    *fh_val = ntf64_l(*fh_val, k, char_out, char_in);
-    *rh_val = ntr64_l(*rh_val, k, char_out, char_in);
-    (*rh_val).min(*fh_val)
-}
-
-#[doc = "Original function: NTF64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:507)"]
-pub fn ntf64_5a81c8dd(kmer_seq: &[u8], k: u32, seed: u32) -> u64 {
-    let h_val = ntf64(kmer_seq, k);
-    if seed == 0 {
-        h_val
-    } else {
-        nte64(h_val, k, seed)
-    }
-}
-
-#[doc = "Original function: NTC64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:516)"]
-pub fn ntc64_0cf7cab2(kmer_seq: &[u8], k: u32, seed: u32) -> u64 {
-    let h_val = ntc64(kmer_seq, k);
-    if seed == 0 {
-        h_val
-    } else {
-        nte64(h_val, k, seed)
-    }
-}
-
-#[doc = "Original function: NTM64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:525)"]
-pub fn ntm64(kmer_seq: &[u8], k: u32, m: u32, h_val: &mut [u64]) {
-    let b_val = ntf64(kmer_seq, k);
-    h_val[0] = b_val;
-    for i in 1..m as usize {
-        let mut t_val = b_val.wrapping_mul((i as u64) ^ (k as u64).wrapping_mul(MULTI_SEED));
-        t_val ^= t_val >> MULTI_SHIFT;
-        h_val[i] = t_val;
-    }
-}
-
-#[doc = "Original function: NTE64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:537)"]
-pub fn nte64(h_val: u64, k: u32, i: u32) -> u64 {
-    let mut t_val = h_val;
-    t_val = t_val.wrapping_mul((i as u64) ^ (k as u64).wrapping_mul(MULTI_SEED));
-    t_val ^= t_val >> MULTI_SHIFT;
-    t_val
-}
-
-#[doc = "Original function: NTM64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:545)"]
-pub fn ntm64_9012f426(char_out: u8, char_in: u8, k: u32, m: u32, h_val: &mut [u64]) {
-    let b_val = ntf64_5e26dc65(h_val[0], k, char_out, char_in);
-    h_val[0] = b_val;
-    for i in 1..m as usize {
-        let mut t_val = b_val.wrapping_mul((i as u64) ^ (k as u64).wrapping_mul(MULTI_SEED));
-        t_val ^= t_val >> MULTI_SHIFT;
-        h_val[i] = t_val;
-    }
-}
-
-#[doc = "Original function: NTMC64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:557)"]
-pub fn ntmc64(kmer_seq: &[u8], k: u32, m: u32, h_val: &mut [u64]) {
-    let b_val = ntc64(kmer_seq, k);
-    h_val[0] = b_val;
-    for i in 1..m as usize {
-        let mut t_val = b_val.wrapping_mul((i as u64) ^ (k as u64).wrapping_mul(MULTI_SEED));
-        t_val ^= t_val >> MULTI_SHIFT;
-        h_val[i] = t_val;
-    }
-}
-
-#[doc = "Original function: NTMC64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:569)"]
-pub fn ntmc64_aa8163b8(
-    kmer_seq: &[u8],
-    k: u32,
-    m: u32,
-    fh_val: &mut u64,
-    rh_val: &mut u64,
-    h_val: &mut [u64],
-) {
-    let b_val = ntc64_11f7b5f3(kmer_seq, k, fh_val, rh_val);
-    h_val[0] = b_val;
-    for i in 1..m as usize {
-        let mut t_val = b_val.wrapping_mul((i as u64) ^ (k as u64).wrapping_mul(MULTI_SEED));
-        t_val ^= t_val >> MULTI_SHIFT;
-        h_val[i] = t_val;
-    }
-}
-
-#[doc = "Original function: NTMC64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:581)"]
-pub fn ntmc64_845f1c85(
-    char_out: u8,
-    char_in: u8,
-    k: u32,
-    m: u32,
-    fh_val: &mut u64,
-    rh_val: &mut u64,
-    h_val: &mut [u64],
-) {
-    let b_val = ntc64_8c067bd0(char_out, char_in, k, fh_val, rh_val);
-    h_val[0] = b_val;
-    for i in 1..m as usize {
-        let mut t_val = b_val.wrapping_mul((i as u64) ^ (k as u64).wrapping_mul(MULTI_SEED));
-        t_val ^= t_val >> MULTI_SHIFT;
-        h_val[i] = t_val;
-    }
-}
-
-#[doc = "Original function: NTC64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:597)"]
-pub fn ntc64_4fc20c93(kmer_seq: &[u8], k: u32, h_val: &mut u64, loc_n: &mut u32) -> bool {
-    const CP_OFF: u8 = 0x07;
-    *h_val = 0;
-    *loc_n = 0;
-    let mut fh_val = 0;
-    let mut rh_val = 0;
-    for i in (0..k as usize).rev() {
-        if SEED_TAB[(kmer_seq[i]) as usize] == 0 {
-            *loc_n = i as u32;
-            return false;
-        }
-        fh_val = rol1(fh_val);
-        fh_val = swapbits033(fh_val);
-        fh_val ^= SEED_TAB[(kmer_seq[k as usize - 1 - i]) as usize];
-
-        rh_val = rol1(rh_val);
-        rh_val = swapbits033(rh_val);
-        rh_val ^= SEED_TAB[(kmer_seq[i] & CP_OFF) as usize];
-    }
-    *h_val = rh_val.min(fh_val);
-    true
-}
-
-#[doc = "Original function: NTMC64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:619)"]
-pub fn ntmc64_e2c408f2(
-    kmer_seq: &[u8],
-    k: u32,
-    m: u32,
-    loc_n: &mut u32,
-    h_val: &mut [u64],
-) -> bool {
-    const CP_OFF: u8 = 0x07;
-    let b_val;
-    let mut fh_val = 0;
-    let mut rh_val = 0;
-    *loc_n = 0;
-    for i in (0..k as usize).rev() {
-        if SEED_TAB[(kmer_seq[i]) as usize] == 0 {
-            *loc_n = i as u32;
-            return false;
-        }
-        fh_val = rol1(fh_val);
-        fh_val = swapbits033(fh_val);
-        fh_val ^= SEED_TAB[(kmer_seq[k as usize - 1 - i]) as usize];
-
-        rh_val = rol1(rh_val);
-        rh_val = swapbits033(rh_val);
-        rh_val ^= SEED_TAB[(kmer_seq[i] & CP_OFF) as usize];
-    }
-    b_val = rh_val.min(fh_val);
-    h_val[0] = b_val;
-    for i in 1..m as usize {
-        let mut t_val = b_val.wrapping_mul((i as u64) ^ (k as u64).wrapping_mul(MULTI_SEED));
-        t_val ^= t_val >> MULTI_SHIFT;
-        h_val[i] = t_val;
-    }
-    true
-}
-
-#[doc = "Original function: NTC64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:646)"]
-pub fn ntc64_d66ec8a1(
-    kmer_seq: &[u8],
-    k: u32,
-    fh_val: &mut u64,
-    rh_val: &mut u64,
-    h_val: &mut u64,
-    loc_n: &mut u32,
-) -> bool {
-    const CP_OFF: u8 = 0x07;
-    *fh_val = 0;
-    *rh_val = 0;
-    *loc_n = 0;
-    for i in (0..k as usize).rev() {
-        if SEED_TAB[(kmer_seq[i]) as usize] == 0 {
-            *loc_n = i as u32;
-            return false;
-        }
-        *fh_val = swapbits033(rol1(*fh_val)) ^ SEED_TAB[(kmer_seq[k as usize - 1 - i]) as usize];
-        *rh_val = swapbits033(rol1(*rh_val)) ^ SEED_TAB[(kmer_seq[i] & CP_OFF) as usize];
-    }
-    *h_val = (*rh_val).min(*fh_val);
-    true
-}
-
-#[doc = "Original function: NTMC64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:667)"]
-pub fn ntmc64_14105543(
-    kmer_seq: &[u8],
-    k: u32,
-    m: u32,
-    fh_val: &mut u64,
-    rh_val: &mut u64,
-    loc_n: &mut u32,
-    h_val: &mut [u64],
-) -> bool {
-    const CP_OFF: u8 = 0x07;
-    *fh_val = 0;
-    *rh_val = 0;
-    let b_val;
-    *loc_n = 0;
-    for i in (0..k as usize).rev() {
-        if SEED_TAB[(kmer_seq[i]) as usize] == 0 {
-            *loc_n = i as u32;
-            return false;
-        }
-        *fh_val = rol1(*fh_val);
-        *fh_val = swapbits033(*fh_val);
-        *fh_val ^= SEED_TAB[(kmer_seq[k as usize - 1 - i]) as usize];
-
-        *rh_val = rol1(*rh_val);
-        *rh_val = swapbits033(*rh_val);
-        *rh_val ^= SEED_TAB[(kmer_seq[i] & CP_OFF) as usize];
-    }
-    b_val = (*rh_val).min(*fh_val);
-    h_val[0] = b_val;
-    for i in 1..m as usize {
-        let mut t_val = b_val.wrapping_mul((i as u64) ^ (k as u64).wrapping_mul(MULTI_SEED));
-        t_val ^= t_val >> MULTI_SHIFT;
-        h_val[i] = t_val;
-    }
-    true
-}
-
-#[doc = "Original function: NTMC64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:695)"]
-pub fn ntmc64_b84772b9(
-    kmer_seq: &[u8],
-    k: u32,
-    m: u32,
-    fh_val: &mut u64,
-    rh_val: &mut u64,
-    loc_n: &mut u32,
-    h_val: &mut [u64],
-    h_stn: &mut bool,
-) -> bool {
-    const CP_OFF: u8 = 0x07;
-    *fh_val = 0;
-    *rh_val = 0;
-    let b_val;
-    *loc_n = 0;
-    for i in (0..k as usize).rev() {
-        if SEED_TAB[(kmer_seq[i]) as usize] == 0 {
-            *loc_n = i as u32;
-            return false;
-        }
-        *fh_val = rol1(*fh_val);
-        *fh_val = swapbits033(*fh_val);
-        *fh_val ^= SEED_TAB[(kmer_seq[k as usize - 1 - i]) as usize];
-
-        *rh_val = rol1(*rh_val);
-        *rh_val = swapbits033(*rh_val);
-        *rh_val ^= SEED_TAB[(kmer_seq[i] & CP_OFF) as usize];
-    }
-    *h_stn = *rh_val < *fh_val;
-    b_val = if *h_stn { *rh_val } else { *fh_val };
-    h_val[0] = b_val;
-    for i in 1..m as usize {
-        let mut t_val = b_val.wrapping_mul((i as u64) ^ (k as u64).wrapping_mul(MULTI_SEED));
-        t_val ^= t_val >> MULTI_SHIFT;
-        h_val[i] = t_val;
-    }
-    true
-}
-
-#[doc = "Original function: NTMC64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:724)"]
-pub fn ntmc64_e0204be9(
-    char_out: u8,
-    char_in: u8,
-    k: u32,
-    m: u32,
-    fh_val: &mut u64,
-    rh_val: &mut u64,
-    h_val: &mut [u64],
-    h_stn: &mut bool,
-) {
-    let b_val = ntc64_8c067bd0(char_out, char_in, k, fh_val, rh_val);
-    *h_stn = *rh_val < *fh_val;
-    h_val[0] = b_val;
-    for i in 1..m as usize {
-        let mut t_val = b_val.wrapping_mul((i as u64) ^ (k as u64).wrapping_mul(MULTI_SEED));
-        t_val ^= t_val >> MULTI_SHIFT;
-        h_val[i] = t_val;
-    }
-}
-
-#[doc = "Original function: maskHash (KMC/kmc_core/libs/ntHash/ntHash.hpp:737)"]
-pub fn mask_hash(
-    fk_val: &mut u64,
-    rk_val: &mut u64,
-    seed_seq: &[u8],
-    kmer_seq: &[u8],
-    k: u32,
-) -> u64 {
-    const CP_OFF: u8 = 0x07;
-    let ms_tab = |c: u8, n: u32| -> u64 {
-        let mut h = SEED_TAB[c as usize];
-        for _ in 0..n {
-            h = rol1(h);
-            h = swapbits033(h);
-        }
-        h
-    };
-    let mut fs_val = *fk_val;
-    let mut rs_val = *rk_val;
-    for i in 0..k as usize {
-        if seed_seq[i] != b'1' {
-            fs_val ^= ms_tab(kmer_seq[i], k - 1 - i as u32);
-            rs_val ^= ms_tab(kmer_seq[i] & CP_OFF, i as u32);
-        }
-    }
-    rs_val.min(fs_val)
-}
-
-#[doc = "Original function: NTS64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:750)"]
-pub fn nts64(kmer_seq: &[u8], seed: &[bool], k: u32, h_val: &mut u64) -> u64 {
-    *h_val = 0;
-    let mut s_val = 0;
-    for i in 0..k as usize {
-        *h_val = swapbits033(rol1(*h_val));
-        s_val = *h_val;
-        *h_val ^= SEED_TAB[(kmer_seq[i]) as usize];
-        if seed[i] {
-            s_val = *h_val;
-        }
-    }
-    s_val
-}
-
-#[doc = "Original function: NTS64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:764)"]
-pub fn nts64_9d87464f(
-    kmer_seq: &[u8],
-    seed: &[bool],
-    char_out: u8,
-    char_in: u8,
-    k: u32,
-    h_val: &mut u64,
-) -> u64 {
-    let ms_tab = |c: u8, n: u32| -> u64 {
-        let mut h = SEED_TAB[c as usize];
-        for _ in 0..n {
-            h = rol1(h);
-            h = swapbits033(h);
-        }
-        h
-    };
-    *h_val = ntf64_5e26dc65(*h_val, k, char_out, char_in);
-    let mut s_val = *h_val;
-    for i in 0..k as usize {
-        if !seed[i] {
-            s_val ^= ms_tab(kmer_seq[i], k);
-        }
-    }
-    s_val
-}
-
-#[doc = "Original function: NTMS64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:775)"]
-pub fn ntms64(
-    kmer_seq: &[u8],
-    seed_seq: &[Vec<u32>],
-    k: u32,
-    m: u32,
-    fh_val: &mut u64,
-    rh_val: &mut u64,
-    loc_n: &mut u32,
-    h_val: &mut [u64],
-    h_stn: &mut [bool],
-) -> bool {
-    const CP_OFF: u8 = 0x07;
-    *fh_val = 0;
-    *rh_val = 0;
-    *loc_n = 0;
-    for i in (0..k as usize).rev() {
-        if SEED_TAB[(kmer_seq[i]) as usize] == 0 {
-            *loc_n = i as u32;
-            return false;
-        }
-        *fh_val = rol1(*fh_val);
-        *fh_val = swapbits033(*fh_val);
-        *fh_val ^= SEED_TAB[(kmer_seq[k as usize - 1 - i]) as usize];
-
-        *rh_val = rol1(*rh_val);
-        *rh_val = swapbits033(*rh_val);
-        *rh_val ^= SEED_TAB[(kmer_seq[i] & CP_OFF) as usize];
-    }
-    let ms_tab = |c: u8, n: u32| -> u64 {
-        let mut h = SEED_TAB[c as usize];
-        for _ in 0..n {
-            h = rol1(h);
-            h = swapbits033(h);
-        }
-        h
-    };
-    for j in 0..m as usize {
-        let mut fs_val = *fh_val;
-        let mut rs_val = *rh_val;
-        for i in &seed_seq[j] {
-            let idx = *i as usize;
-            fs_val ^= ms_tab(kmer_seq[idx], k - 1 - *i);
-            rs_val ^= ms_tab(kmer_seq[idx] & CP_OFF, *i);
-        }
-        h_stn[j] = rs_val < fs_val;
-        h_val[j] = if h_stn[j] { rs_val } else { fs_val };
-    }
-    true
-}
-
-#[doc = "Original function: NTMS64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:805)"]
-pub fn ntms64_899053a8(
-    kmer_seq: &[u8],
-    seed_seq: &[Vec<u32>],
-    char_out: u8,
-    char_in: u8,
-    k: u32,
-    m: u32,
-    fh_val: &mut u64,
-    rh_val: &mut u64,
-    h_val: &mut [u64],
-    h_stn: &mut [bool],
-) {
-    const CP_OFF: u8 = 0x07;
-    let ms_tab = |c: u8, n: u32| -> u64 {
-        let mut h = SEED_TAB[c as usize];
-        for _ in 0..n {
-            h = rol1(h);
-            h = swapbits033(h);
-        }
-        h
-    };
-    *fh_val = ntf64_5e26dc65(*fh_val, k, char_out, char_in);
-    *rh_val = ntr64_a09f6fc6(*rh_val, k, char_out, char_in);
-    for j in 0..m as usize {
-        let mut fs_val = *fh_val;
-        let mut rs_val = *rh_val;
-        for i in &seed_seq[j] {
-            let idx = *i as usize;
-            fs_val ^= ms_tab(kmer_seq[idx], k - 1 - *i);
-            rs_val ^= ms_tab(kmer_seq[idx] & CP_OFF, *i);
-        }
-        h_stn[j] = rs_val < fs_val;
-        h_val[j] = if h_stn[j] { rs_val } else { fs_val };
-    }
-}
-
-#[doc = "Original function: NTMSM64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:820)"]
-pub fn ntmsm64(
-    kmer_seq: &[u8],
-    seed_seq: &[Vec<u32>],
-    k: u32,
-    m: u32,
-    m2: u32,
-    fh_val: &mut u64,
-    rh_val: &mut u64,
-    loc_n: &mut u32,
-    h_val: &mut [u64],
-    h_stn: &mut [bool],
-) -> bool {
-    const CP_OFF: u8 = 0x07;
-    *fh_val = 0;
-    *rh_val = 0;
-    *loc_n = 0;
-    for i in (0..k as usize).rev() {
-        if SEED_TAB[(kmer_seq[i]) as usize] == 0 {
-            *loc_n = i as u32;
-            return false;
-        }
-        *fh_val = rol1(*fh_val);
-        *fh_val = swapbits033(*fh_val);
-        *fh_val ^= SEED_TAB[(kmer_seq[k as usize - 1 - i]) as usize];
-
-        *rh_val = rol1(*rh_val);
-        *rh_val = swapbits033(*rh_val);
-        *rh_val ^= SEED_TAB[(kmer_seq[i] & CP_OFF) as usize];
-    }
-    let ms_tab = |c: u8, n: u32| -> u64 {
-        let mut h = SEED_TAB[c as usize];
-        for _ in 0..n {
-            h = rol1(h);
-            h = swapbits033(h);
-        }
-        h
-    };
-    for j in 0..m as usize {
-        let mut fs_val = *fh_val;
-        let mut rs_val = *rh_val;
-        for i in &seed_seq[j] {
-            let idx = *i as usize;
-            fs_val ^= ms_tab(kmer_seq[idx], k - 1 - *i);
-            rs_val ^= ms_tab(kmer_seq[idx] & CP_OFF, *i);
-        }
-        let offset = j * m2 as usize;
-        h_stn[offset] = rs_val < fs_val;
-        h_val[offset] = if h_stn[offset] { rs_val } else { fs_val };
-        for j2 in 1..m2 as usize {
-            h_stn[offset + j2] = h_stn[offset];
-            h_val[offset + j2] = nte64(h_val[offset], k, j2 as u32);
-        }
-    }
-    true
-}
-
-#[doc = "Original function: NTMSM64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:858)"]
-pub fn ntmsm64_08d25c67(
-    kmer_seq: &[u8],
-    seed_seq: &[Vec<u32>],
-    char_out: u8,
-    char_in: u8,
-    k: u32,
-    m: u32,
-    m2: u32,
-    fh_val: &mut u64,
-    rh_val: &mut u64,
-    h_val: &mut [u64],
-    h_stn: &mut [bool],
-) {
-    const CP_OFF: u8 = 0x07;
-    let ms_tab = |c: u8, n: u32| -> u64 {
-        let mut h = SEED_TAB[c as usize];
-        for _ in 0..n {
-            h = rol1(h);
-            h = swapbits033(h);
-        }
-        h
-    };
-    *fh_val = ntf64_5e26dc65(*fh_val, k, char_out, char_in);
-    *rh_val = ntr64_a09f6fc6(*rh_val, k, char_out, char_in);
-    for j in 0..m as usize {
-        let mut fs_val = *fh_val;
-        let mut rs_val = *rh_val;
-        for i in &seed_seq[j] {
-            let idx = *i as usize;
-            fs_val ^= ms_tab(kmer_seq[idx], k - 1 - *i);
-            rs_val ^= ms_tab(kmer_seq[idx] & CP_OFF, *i);
-        }
-        let offset = j * m2 as usize;
-        h_stn[offset] = rs_val < fs_val;
-        h_val[offset] = if h_stn[offset] { rs_val } else { fs_val };
-        for j2 in 1..m2 as usize {
-            h_stn[offset + j2] = h_stn[offset];
-            h_val[offset + j2] = nte64(h_val[offset], k, j2 as u32);
-        }
-    }
-}
+// Keep the original module paths while sharing one ntHash implementation.
+pub use crate::nthash::{
+    mask_hash, ntc64, ntc64_0cf7cab2, ntc64_11f7b5f3, ntc64_4fc20c93, ntc64_8c067bd0,
+    ntc64_d66ec8a1, ntc64_l, nte64, ntf64, ntf64_5a81c8dd, ntf64_5e26dc65, ntf64_l, ntm64,
+    ntm64_9012f426, ntmc64, ntmc64_14105543, ntmc64_845f1c85, ntmc64_aa8163b8, ntmc64_b84772b9,
+    ntmc64_e0204be9, ntmc64_e2c408f2, ntms64, ntms64_899053a8, ntmsm64, ntmsm64_08d25c67, ntr64,
+    ntr64_a09f6fc6, ntr64_l, nts64, nts64_9d87464f, rol1, rol31, rol33, rolx, ror1, swapbits033,
+    swapbits3263, swapxbits033,
+};
 
 #[doc = "Original function: CpuInfoImpl (KMC/kmc_core/cpu_info.cpp:41)"]
 pub fn cpu_info_impl() -> CpuInfoImplState {
@@ -10588,13 +9785,13 @@ pub fn get_brand() -> String {
 pub fn cpuid(function_id: i32) -> [i32; 4] {
     #[cfg(target_arch = "x86")]
     {
-        let r = unsafe { core::arch::x86::__cpuid_count(function_id as u32, 0) };
+        let r = core::arch::x86::__cpuid_count(function_id as u32, 0);
         return [r.eax as i32, r.ebx as i32, r.ecx as i32, r.edx as i32];
     }
     #[cfg(target_arch = "x86_64")]
     {
         let r = core::arch::x86_64::__cpuid_count(function_id as u32, 0);
-        return [r.eax as i32, r.ebx as i32, r.ecx as i32, r.edx as i32];
+        [r.eax as i32, r.ebx as i32, r.ecx as i32, r.edx as i32]
     }
     #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
     {
@@ -11604,9 +10801,15 @@ pub fn stage2_params_set_strict_memory_mode(params: &mut stage2_params, strict_m
     params.strict_memory_mode = strict_memory_mode;
 }
 
+/// Stage 2 rejects values above `u32::MAX` because the minimum count
+/// occupies four bytes in the KMC header, even with 64-bit counters.
 #[doc = "Original function: Stage2Params::SetCutoffMin (KMC/kmc_core/kmc_runner.cpp:340)"]
 pub fn stage2_params_set_cutoff_min(params: &mut stage2_params, cutoff_min: u64) {
     params.cutoff_min = cutoff_min;
+}
+
+fn checked_cutoff_min(params: &stage2_params) -> Result<u32, String> {
+    u32::try_from(params.cutoff_min).map_err(|_| format!("cutoff_min cannot exceed {}", u32::MAX))
 }
 
 #[doc = "Original function: Stage2Params::SetCounterMax (KMC/kmc_core/kmc_runner.cpp:345)"]
@@ -11702,6 +10905,12 @@ pub fn run_stage1(
 
 #[doc = "Original function: CKMC<SIZE>::SetThreads1Stage (KMC/kmc_core/kmc.h:234)"]
 pub fn ckmc_set_threads_1_stage(params: &stage1_params) -> Result<(u32, u32), String> {
+    if [params.n_threads, params.n_readers, params.n_splitters]
+        .into_iter()
+        .any(|n| n > MAX_WORKERS)
+    {
+        return Err("Too many stage 1 workers".into());
+    }
     let cores = params.n_threads.min(params.max_ram_gb.saturating_mul(64));
     let (readers, splitters) = if params.n_readers != 0 && params.n_splitters != 0 {
         (
@@ -11980,7 +11189,7 @@ fn ckmc_adjust_memory_limits(params: &stage1_params) -> Result<ckmc_stage1_layou
 pub fn ckmc_adjust_memory_limits_small_k(
     params: &stage1_params,
 ) -> Result<Option<ckmc_small_k_layout>, String> {
-    if params.kmer_len > 13 {
+    if params.kmer_len > MAX_DENSE_K {
         return Ok(None);
     }
 
@@ -12043,7 +11252,9 @@ fn cbinary_files_reader_process_kmc(
         part.clear();
         let mut counter = 0;
         let mut file_part = FilePart::Begin;
-        while ckmcfile_read_next_kmer(&mut kmc_file, &mut kmer, &mut counter) {
+        while ckmcfile_try_read_next_kmer(&mut kmc_file, &mut kmer, &mut counter)
+            .map_err(|error| format!("Cannot read KMC database {path}: {error}"))?
+        {
             part.extend_from_slice(b">\n");
             part.extend_from_slice(ckmer_api_to_string(&kmer).as_bytes());
             part.push(b'\n');
@@ -12404,6 +11615,44 @@ fn cbinary_files_reader_process_bam(
     result
 }
 
+/// Keep the last k-1 *runs* at a text chunk boundary. For k=1 we
+/// remember only the last base to avoid counting the same run twice.
+fn homopolymer_overlap(part: &mut Vec<u8>, carry: &mut Vec<u8>, k: usize) {
+    if part.is_empty() {
+        return;
+    }
+    if !matches!(part[0], b'>' | b'@') && !carry.is_empty() {
+        if k == 1 {
+            let repeated = part
+                .iter()
+                .take_while(|base| base.eq_ignore_ascii_case(&carry[0]))
+                .count();
+            part.drain(..repeated);
+        } else {
+            part.splice(0..0, carry.iter().copied());
+        }
+    }
+    if part.is_empty() {
+        return;
+    }
+    carry.clear();
+    for &base in part.iter().rev() {
+        if !matches!(base.to_ascii_uppercase(), b'A' | b'C' | b'G' | b'T') {
+            break;
+        }
+        if carry
+            .last()
+            .is_none_or(|prev| !base.eq_ignore_ascii_case(prev))
+        {
+            carry.push(base);
+            if carry.len() == k.saturating_sub(1).max(1) {
+                break;
+            }
+        }
+    }
+    carry.reverse();
+}
+
 fn cbinary_files_readers_process(
     params: &stage1_params,
     file_type: InputType,
@@ -12542,13 +11791,33 @@ fn cbinary_files_readers_process(
                             }
                         }
                         let _guard = ReaderGuard(queue);
-                        let mut forward = &send_part;
+                        // In compressed mode the reader must not also add its raw-base overlap.
+                        let compressed = params.homopolymer_compressed;
+                        let reader_k = if compressed {
+                            1
+                        } else {
+                            params.kmer_len as i32
+                        };
+                        let mut carry = Vec::new();
+                        let mut forward = |mut part: Vec<u8>, kind| {
+                            if compressed
+                                && (kind == ReadType::LongRead
+                                    || file_type == InputType::MultilineFasta)
+                            {
+                                homopolymer_overlap(
+                                    &mut part,
+                                    &mut carry,
+                                    params.kmer_len as usize,
+                                );
+                            }
+                            send_part(part, kind)
+                        };
                         let parsed = if input_limit.is_some() {
                             let mut reader = cwstats_fastq_reader_cwstats_fastq_reader(
                                 part_size,
                                 queue.clone(),
                                 file_type,
-                                params.kmer_len as i32,
+                                reader_k,
                             );
                             cwstats_fastq_reader_operator_with_sink(
                                 &mut reader,
@@ -12560,7 +11829,7 @@ fn cbinary_files_readers_process(
                                 part_size,
                                 queue.clone(),
                                 file_type,
-                                params.kmer_len as i32,
+                                reader_k,
                             );
                             cwfastq_reader_operator_with_sink(&mut reader, Some(&mut forward), None)
                         };
@@ -12592,6 +11861,7 @@ fn cbinary_files_readers_process(
     }
 }
 
+#[allow(clippy::too_many_arguments)] // Preserve the translated KMC parameter list.
 fn ckmc_split_input_parts<T: Send>(
     params: &stage1_params,
     file_type: InputType,
@@ -12650,29 +11920,32 @@ fn cbinary_files_reader_get_predicted_size(params: &stage1_params) -> Result<u64
 }
 
 fn cbinary_files_reader_get_sizes(params: &stage1_params) -> Result<(u64, u64), String> {
-    let mut total_size = 0;
-    let mut predicted_size = 0;
+    let mut total_size = 0u64;
+    let mut predicted_size = 0u64;
     for path in &params.input_files {
         if params.input_file_type == InputFileType::Kmc {
             let mut file = ckmcfile_ckmcfile();
             if !ckmcfile_open_for_listing(&mut file, path) {
                 return Err(format!("Cannot open KMC database: {path}"));
             }
-            total_size += file.total_kmers;
-            predicted_size = file.total_kmers;
+            total_size = total_size
+                .checked_add(file.total_kmers)
+                .ok_or("Input size overflow")?;
+            predicted_size = total_size;
             ckmcfile_close(&mut file);
         } else {
             let bytes = std::fs::metadata(path)
                 .map_err(|error| format!("{path}: {error}"))?
                 .len();
-            total_size += bytes;
-            predicted_size += if params.input_file_type == InputFileType::Bam {
+            total_size = total_size.checked_add(bytes).ok_or("Input size overflow")?;
+            let estimate = if params.input_file_type == InputFileType::Bam {
                 (bytes as f64 * 0.7) as u64
             } else if path.ends_with(".gz") {
                 (bytes as f64 * 3.2) as u64
             } else {
                 bytes
             };
+            predicted_size = predicted_size.saturating_add(estimate);
         }
     }
     Ok((total_size, predicted_size))
@@ -13422,6 +12695,7 @@ fn ckmer_bin_sorter_find_first_symb_occur<K: bin_kmer>(
 
 #[doc = "Original function: CKmerBinSorter<SIZE>::InitKXMerSet (KMC/kmc_core/kb_sorter.h:802)"]
 #[doc = "Original function: CKmerBinSorter<SIZE>::InitKXMerSetMultithreaded (KMC/kmc_core/kb_sorter.h:823)"]
+#[allow(clippy::too_many_arguments)] // Preserve the translated KMC parameter list.
 fn ckmer_bin_sorter_init_kxmer_set<K: bin_kmer>(
     buffer: &[K],
     ranges: &mut Vec<sub_array_desc>,
@@ -13812,7 +13086,7 @@ fn ckxmer_set_multi_threaded_process_into<K: bin_kmer>(
         (packs, totals)
     };
     let (mut packs, [unique, below, above, total]) = std::thread::scope(|scope| {
-        let workers: Vec<_> = (1..workers).map(|_| scope.spawn(&merge)).collect();
+        let workers: Vec<_> = (1..workers).map(|_| scope.spawn(merge)).collect();
         let (mut packs, mut totals) = merge();
         for worker in workers {
             let (part_packs, part_totals) = worker.join().unwrap();
@@ -13864,6 +13138,9 @@ pub fn ckmc_process_small_k_optimization_stage1(
     params: &stage1_params,
     layout: ckmc_small_k_layout,
 ) -> Result<stage1_results, String> {
+    if !(MIN_K..=MAX_DENSE_K).contains(&params.kmer_len) {
+        return Err("Invalid dense counter width".into());
+    }
     ckmc_show_settings_small_k_opt(params, &layout);
     if params.estimate_histogram_cfg != EstimateHistogramCfg::DontEstimate {
         return Err(
@@ -13897,6 +13174,9 @@ pub fn ckmc_process_small_k_optimization_stage1(
         },
     )?;
 
+    if workers.iter().any(|worker| !worker.completed) {
+        return Err("Dense counter failed".into());
+    }
     ckmc_check_and_report_missing_eols(missing);
     let n_seqences = workers
         .iter()
@@ -13917,6 +13197,7 @@ pub fn ckmc_process_small_k_optimization_stage2(
     kmc: &ckmc,
     params: &stage2_params,
 ) -> Result<stage2_results, String> {
+    let cutoff_min = checked_cutoff_min(params)?;
     let start = Instant::now();
     let kmer_len = kmc.selected_kmer_len.unwrap_or(MIN_K);
     let empty = csmall_kbuf::default();
@@ -13945,15 +13226,14 @@ pub fn ckmc_process_small_k_optimization_stage2(
     };
     let cutoff_max = params.cutoff_max.min(max_count);
     let counter_max = params.counter_max.min(max_count);
-    let cutoff_min = params.cutoff_min.min(u64::from(u32::MAX)) as u32;
     let n_kmers = counts.buf.iter().filter(|&&count| count != 0).count() as u64;
     let mut lut_prefix_len = 0;
     if params.output_file_type == OutputFileType::Kmc {
         let counter_size = u64::from(calc_counter_size(cutoff_max, counter_max));
         let mut best_mem_amount = 1u64 << 62;
-        for prefix in 1..16 {
-            let suffix_len = kmer_len.saturating_sub(prefix);
-            if suffix_len % 4 != 0 {
+        for prefix in 1..=kmer_len.min(15) {
+            let suffix_len = kmer_len - prefix;
+            if !suffix_len.is_multiple_of(4) {
                 continue;
             }
             let suffix_memory = n_kmers * (u64::from(suffix_len / 4) + counter_size);
@@ -14013,6 +13293,9 @@ fn ckmc_set_params_stage1(kmc: &mut ckmc, params: &stage1_params) -> Result<(), 
     kmc.verbose = params.verbose_logger_set;
     if !(MIN_K..=MAX_K).contains(&params.kmer_len) {
         return Err("Running stage 1 failed".to_string());
+    }
+    if !(MIN_SL..=MAX_SL).contains(&params.signature_len) {
+        return Err("Invalid signature length".into());
     }
     if params.estimate_histogram_cfg != EstimateHistogramCfg::DontEstimate
         && !params.canonical_kmers
@@ -14403,7 +13686,7 @@ fn ckmc_adjust_memory_limits_strict_memory_mode(
 fn ckmc_stage2_sort_function() -> Result<radix_sort_function, String> {
     #[cfg(target_arch = "aarch64")]
     {
-        Ok(radix_sort_function::Neon)
+        Ok(radix_sort_function::Raduls)
     }
     #[cfg(all(target_arch = "x86_64", not(target_vendor = "apple")))]
     {
@@ -14411,17 +13694,7 @@ fn ckmc_stage2_sort_function() -> Result<radix_sort_function, String> {
         let is_intel = ccpu_info_get_vendor() == "GenuineIntel";
         let avx = ccpu_info_avx_enabled() && std::arch::is_x86_feature_detected!("avx");
         if is_xeon || (is_intel && avx) {
-            if ccpu_info_avx2_enabled() && std::arch::is_x86_feature_detected!("avx2") {
-                Ok(radix_sort_function::Avx2)
-            } else if avx {
-                Ok(radix_sort_function::Avx)
-            } else if ccpu_info_sse41_enabled() {
-                Ok(radix_sort_function::Sse41)
-            } else if ccpu_info_sse2_enabled() {
-                Ok(radix_sort_function::Sse2)
-            } else {
-                Err("At least SSE2 must be supported".to_string())
-            }
+            Ok(radix_sort_function::Raduls)
         } else {
             Ok(radix_sort_function::Portable)
         }
@@ -14443,6 +13716,17 @@ pub fn ckmc_process_stage2_impl(
     if !kmc.stage1_was_called {
         return Err("Cannot run stage 2 when stage 1 was not run".to_string());
     }
+    if [
+        stage2_params.n_threads,
+        stage2_params.strict_memory_nsorting_threads_per_sorters,
+        stage2_params.strict_memory_nuncompactors,
+        stage2_params.strict_memory_nmergers,
+    ]
+    .into_iter()
+    .any(|n| n > MAX_WORKERS)
+    {
+        return Err("Too many stage 2 workers".into());
+    }
     let kmer_len = kmc.selected_kmer_len.unwrap_or(MIN_K);
     let params = ckmc_set_params_stage2(kmer_len, stage2_params);
     let stage2_params = &params;
@@ -14452,11 +13736,11 @@ pub fn ckmc_process_stage2_impl(
     if kmc.last_stage1_results.was_small_kopt_used {
         return ckmc_process_small_k_optimization_stage2(kmc, stage2_params);
     }
+    let cutoff_min = checked_cutoff_min(stage2_params)?;
     let storage = kmc.bin_storage.as_ref().ok_or("Missing k-mer bins")?;
     let start = Instant::now();
     let cutoff_max = stage2_params.cutoff_max.min(u64::from(u32::MAX));
     let counter_max = stage2_params.counter_max.min(u64::from(u32::MAX));
-    let cutoff_min = stage2_params.cutoff_min.min(u64::from(u32::MAX)) as u32;
     let mut lut_prefix_len = 0;
     if stage2_params.output_file_type == OutputFileType::Kmc {
         let histogram = &kmc.last_stage1_results.estimated_histogram;
@@ -14469,7 +13753,7 @@ pub fn ckmc_process_stage2_impl(
         };
         let mut best_memory = 1u64 << 62;
         for prefix in 2..16 {
-            if prefix > kmer_len || (kmer_len - prefix) % 4 != 0 {
+            if prefix > kmer_len || !(kmer_len - prefix).is_multiple_of(4) {
                 continue;
             }
             let suffix_memory = estimated_unique * u64::from(kmer_len - prefix) / 4;
@@ -14504,7 +13788,7 @@ pub fn ckmc_process_stage2_impl(
     let sort_function = ckmc_stage2_sort_function()?;
     if matches!(
         sort_function,
-        radix_sort_function::Portable | radix_sort_function::Neon
+        radix_sort_function::Portable | radix_sort_function::Raduls
     ) {
         csmall_sort_adjust_stage2(words);
     }
@@ -14613,7 +13897,6 @@ pub fn ckmc_process_stage2_impl(
         n_below_cutoff_min,
         n_above_cutoff_max,
         n_total_kmers,
-        ..Default::default()
     })
 }
 
@@ -14649,7 +13932,7 @@ impl cmemory_bins_layout {
             align(counters),
             align(suffixes) + align(lut),
         );
-        let even_passes = passes % 2 == 0;
+        let even_passes = passes.is_multiple_of(2);
         let first = keys_bytes + counter_bytes;
         let second = if even_passes {
             first
@@ -14769,12 +14052,12 @@ impl cmemory_bins_allocation {
             layout,
             bytes,
         };
-        allocation.parallel_memory_init(threads);
+        allocation.parallel_memory_init(threads)?;
         Ok(allocation)
     }
 
     #[doc = "Original function: CMemoryBins::parallel_memory_init (KMC/kmc_core/queues.h:1104)"]
-    fn parallel_memory_init(&mut self, threads: u32) {
+    fn parallel_memory_init(&mut self, threads: u32) -> Result<(), String> {
         let bytes = unsafe { std::slice::from_raw_parts_mut(self.ptr.as_ptr(), self.bytes) };
         let stride = 1 << 20;
         let parts = bytes.len().div_ceil(stride).min(threads.max(1) as usize);
@@ -14788,9 +14071,12 @@ impl cmemory_bins_allocation {
                 }
             };
             for chunk in chunks {
-                scope.spawn(move || touch(chunk));
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, move || touch(chunk))
+                    .map_err(|error| format!("Cannot start bin initialization worker: {error}"))?;
             }
-        });
+            Ok(())
+        })
     }
 }
 
@@ -15306,7 +14592,7 @@ fn ckmer_bin_sorter_sort<const WORDS: usize>(
         .sort(kmers, &mut scratch[..n], byte, sorter.n_sorting_threads);
     // Keep ownership of the buffer containing the last pass, and preserve
     // the other allocation for the next bin on this worker.
-    if byte % 2 == 0 {
+    if byte.is_multiple_of(2) {
         scratch.truncate(n);
         std::mem::swap(kmers, scratch);
     }
@@ -15758,7 +15044,7 @@ fn cbig_kmer_bin_sorter_choose_lut_prefix(k: u32, estimated_kmers: u64) -> u32 {
     let mut lut_prefix_len = 0;
     let mut best = 1u64 << 62;
     for prefix in 2..13 {
-        if prefix > k || (k - prefix) % 4 != 0 {
+        if prefix > k || !(k - prefix).is_multiple_of(4) {
             continue;
         }
         let suffix_memory = u64::from((k - prefix) / 4 + 4) * estimated_kmers;
@@ -16003,7 +15289,7 @@ fn cbig_kmer_bin_sorter_sort<K: bin_kmer>(
 ) -> bool {
     let last_byte = (k + max_x + u32::from(max_x != 0)).div_ceil(4) - 1;
     sort_function.sort(kmers, scratch, last_byte, sorting_threads);
-    last_byte % 2 == 0
+    last_byte.is_multiple_of(2)
 }
 
 #[doc = "Original function: CBigKmerBinSorter<SIZE>::PostProcessSort (KMC/kmc_core/bkb_sorter.h:464)"]
@@ -16023,6 +15309,7 @@ fn cbig_kmer_bin_sorter_post_process_sort<K: bin_kmer>(
 }
 
 #[doc = "Original function: CBigKmerBinSorter<SIZE>::Process (KMC/kmc_core/bkb_sorter.h:79)"]
+#[allow(clippy::too_many_arguments)] // Preserve the translated KMC parameter list.
 fn cbig_kmer_bin_sorter_process<K: bin_kmer>(
     input: std::sync::mpsc::Receiver<Vec<K>>,
     output: std::sync::mpsc::SyncSender<strict_sub_bin_part>,
@@ -16133,6 +15420,7 @@ fn cbig_kmer_bin_writer_process_stream(
     Ok(sub_bins)
 }
 
+#[allow(clippy::too_many_arguments)] // Preserve the translated KMC parameter list.
 fn ckmc_stream_oversized_bin<K: bin_kmer>(
     source: File,
     source_bytes: u64,
@@ -16464,6 +15752,7 @@ fn cbig_kmer_bin_merger_process_final_bin(
     })
 }
 
+#[allow(clippy::too_many_arguments)] // Preserve the translated KMC parameter list.
 fn ckmc_process_oversized_bins(
     storage: &ckmc_bin_storage,
     mut bins: ctoo_large_bins_queue,
@@ -16628,6 +15917,7 @@ fn cbig_kmer_bin_merger_process(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)] // Preserve the translated KMC parameter list.
 fn ckmc_process_oversized_bin(
     storage: &ckmc_bin_storage,
     id: usize,
@@ -16793,8 +16083,7 @@ pub fn ckffwriter_ckffwriter(
         .map_err(|e| e.to_string())?;
     cur_file_size = cur_file_size.wrapping_add(std::mem::size_of_val(&free_size) as u64);
 
-    let mut index = Vec::new();
-    index.push(cur_file_size as i64);
+    let index = vec![cur_file_size as i64];
 
     file.write_all(b"v").map_err(|e| e.to_string())?;
     cur_file_size = cur_file_size.wrapping_add(1);
@@ -16832,56 +16121,64 @@ pub fn ckffwriter_ckffwriter(
     })
 }
 
+fn kff_section_bytes<'a>(
+    writer: &ckffwriter,
+    data: &'a [u8],
+    n_recs: u64,
+) -> Result<&'a [u8], String> {
+    let len = writer
+        .k
+        .div_ceil(4)
+        .checked_add(writer.counter_size)
+        .and_then(|width| width.checked_mul(n_recs))
+        .and_then(|bytes| usize::try_from(bytes).ok())
+        .ok_or("KFF section size overflow")?;
+    data.get(..len)
+        .ok_or_else(|| "not enough section data".to_string())
+}
+
+fn kff_begin_section(writer: &mut ckffwriter, n_recs: u64) -> Result<(), String> {
+    if writer.section_part_state.where_to_store_nb_recs != 0 {
+        return Err("KFF section already open".into());
+    }
+    let offset = i64::try_from(writer.cur_file_size).map_err(|_| "KFF section offset overflow")?;
+    let file = writer.file.as_mut().ok_or("KFF writer is closed")?;
+    file.write_all(b"r")
+        .and_then(|_| file.write_all(&n_recs.to_be_bytes()))
+        .map_err(|e| e.to_string())?;
+    writer.index.push(offset);
+    writer.cur_file_size += 9;
+    Ok(())
+}
+
 #[doc = "Original function: CKFFWriter::StoreWholeSection (KMC/kmc_core/kff_writer.cpp:72)"]
 pub fn ckffwriter_store_whole_section(
     writer: &mut ckffwriter,
     data: &[u8],
     n_recs: u64,
 ) -> Result<(), String> {
-    writer.index.push(writer.cur_file_size as i64);
-
-    let file = writer
+    let bytes = kff_section_bytes(writer, data, n_recs)?;
+    let end = writer
+        .cur_file_size
+        .checked_add(9)
+        .and_then(|offset| offset.checked_add(bytes.len() as u64))
+        .ok_or("KFF section size overflow")?;
+    kff_begin_section(writer, n_recs)?;
+    writer
         .file
         .as_mut()
-        .ok_or_else(|| "KFF writer is closed".to_string())?;
-    file.write_all(b"r").map_err(|e| e.to_string())?;
-    writer.cur_file_size = writer.cur_file_size.wrapping_add(1);
-
-    file.write_all(&n_recs.to_be_bytes())
+        .ok_or("KFF writer is closed")?
+        .write_all(bytes)
         .map_err(|e| e.to_string())?;
-    writer.cur_file_size = writer
-        .cur_file_size
-        .wrapping_add(std::mem::size_of_val(&n_recs) as u64);
-
-    let kmer_bytes = (writer.k + 3) / 4;
-    let counter_bytes = writer.counter_size;
-    let to_write = kmer_bytes.wrapping_add(counter_bytes).wrapping_mul(n_recs) as usize;
-    if data.len() < to_write {
-        return Err("not enough section data".to_string());
-    }
-    file.write_all(&data[..to_write])
-        .map_err(|e| e.to_string())?;
-    writer.cur_file_size = writer.cur_file_size.wrapping_add(to_write as u64);
+    writer.cur_file_size = end;
     Ok(())
 }
 
 #[doc = "Original function: CKFFWriter::InitSection (KMC/kmc_core/kff_writer.cpp:92)"]
 pub fn ckffwriter_init_section(writer: &mut ckffwriter) -> Result<(), String> {
-    writer.index.push(writer.cur_file_size as i64);
-
-    let file = writer
-        .file
-        .as_mut()
-        .ok_or_else(|| "KFF writer is closed".to_string())?;
-    file.write_all(b"r").map_err(|e| e.to_string())?;
-    writer.cur_file_size = writer.cur_file_size.wrapping_add(1);
-
+    kff_begin_section(writer, 0)?;
     writer.section_part_state.nb_recs = 0;
-    writer.section_part_state.where_to_store_nb_recs = writer.cur_file_size;
-
-    let tmp = [0u8; std::mem::size_of::<u64>()];
-    file.write_all(&tmp).map_err(|e| e.to_string())?;
-    writer.cur_file_size = writer.cur_file_size.wrapping_add(tmp.len() as u64);
+    writer.section_part_state.where_to_store_nb_recs = writer.cur_file_size - 8;
     Ok(())
 }
 
@@ -16891,26 +16188,35 @@ pub fn ckffwriter_store_section_part(
     data: &[u8],
     n_recs: u64,
 ) -> Result<(), String> {
-    let file = writer
+    if writer.section_part_state.where_to_store_nb_recs == 0 {
+        return Err("No open KFF section".into());
+    }
+    let bytes = kff_section_bytes(writer, data, n_recs)?;
+    let end = writer
+        .cur_file_size
+        .checked_add(bytes.len() as u64)
+        .ok_or("KFF section size overflow")?;
+    let count = writer
+        .section_part_state
+        .nb_recs
+        .checked_add(n_recs)
+        .ok_or("KFF record count overflow")?;
+    writer
         .file
         .as_mut()
-        .ok_or_else(|| "KFF writer is closed".to_string())?;
-    let kmer_bytes = (writer.k + 3) / 4;
-    let counter_bytes = writer.counter_size;
-    let to_write = kmer_bytes.wrapping_add(counter_bytes).wrapping_mul(n_recs) as usize;
-    if data.len() < to_write {
-        return Err("not enough section data".to_string());
-    }
-
-    writer.section_part_state.nb_recs = writer.section_part_state.nb_recs.wrapping_add(n_recs);
-    file.write_all(&data[..to_write])
+        .ok_or("KFF writer is closed")?
+        .write_all(bytes)
         .map_err(|e| e.to_string())?;
-    writer.cur_file_size = writer.cur_file_size.wrapping_add(to_write as u64);
+    writer.cur_file_size = end;
+    writer.section_part_state.nb_recs = count;
     Ok(())
 }
 
 #[doc = "Original function: CKFFWriter::FinishSection (KMC/kmc_core/kff_writer.cpp:120)"]
 pub fn ckffwriter_finish_section(writer: &mut ckffwriter) -> Result<(), String> {
+    if writer.section_part_state.where_to_store_nb_recs == 0 {
+        return Err("No open KFF section".into());
+    }
     let file = writer
         .file
         .as_mut()
@@ -16922,6 +16228,7 @@ pub fn ckffwriter_finish_section(writer: &mut ckffwriter) -> Result<(), String> 
     file.write_all(&writer.section_part_state.nb_recs.to_be_bytes())
         .map_err(|e| e.to_string())?;
     file.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
+    writer.section_part_state.where_to_store_nb_recs = 0;
     Ok(())
 }
 
@@ -16954,6 +16261,9 @@ pub fn ckffwriter_store_index_pair(
 
 #[doc = "Original function: CKFFWriter::~CKFFWriter (KMC/kmc_core/kff_writer.cpp:138)"]
 pub fn ckffwriter_destructor_ckffwriter(writer: &mut ckffwriter) -> Result<(), String> {
+    if writer.section_part_state.where_to_store_nb_recs != 0 {
+        return Err("Unfinished KFF section".into());
+    }
     if writer.file.is_none() {
         return Ok(());
     }
@@ -17040,6 +16350,7 @@ pub fn ckffwriter_destructor_ckffwriter(writer: &mut ckffwriter) -> Result<(), S
 }
 
 #[doc = "Original function: CKmerBinCompleter::CKmerBinCompleter (KMC/kmc_core/kb_completer.cpp:28)"]
+#[allow(clippy::too_many_arguments)] // Preserve the translated KMC parameter list.
 pub fn ckmer_bin_completer_ckmer_bin_completer(
     file_name: String,
     kmer_len: i32,
@@ -17126,8 +16437,10 @@ fn ckmer_bin_completer_complete_arena_bin(
     let data = &bytes[geometry.second..geometry.second + geometry.suffixes];
     let lut_start = geometry.lut_offset();
     let lut = bytes[lut_start..lut_start + geometry.lut]
-        .chunks_exact(8)
-        .map(|entry| u64::from_ne_bytes(entry.try_into().unwrap()));
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|entry| u64::from_ne_bytes(*entry));
     ckmer_bin_completer_complete_bin_parts(completer, bin.id, data, bin.packs, lut, bin.totals)
 }
 
@@ -17210,8 +16523,10 @@ fn ckmer_bin_completer_complete_bin(
 ) -> Result<(), String> {
     let (bin_id, data, data_packs, lut, n_unique, n_cutoff_min, n_cutoff_max, n_total) = bin;
     let lut = lut
-        .chunks_exact(8)
-        .map(|entry| u64::from_le_bytes(entry.try_into().unwrap()));
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|entry| u64::from_le_bytes(*entry));
     ckmer_bin_completer_complete_bin_parts(
         completer,
         bin_id,
@@ -17254,8 +16569,9 @@ fn ckmer_bin_completer_complete_bin_parts(
                 }
             }
             OutputType::KFF => {
-                let rec_size =
-                    ((completer.kmer_len as u64 + 3) / 4).wrapping_add(completer.counter_size);
+                let rec_size = (completer.kmer_len as u64)
+                    .div_ceil(4)
+                    .wrapping_add(completer.counter_size);
                 let writer = completer
                     .kff_writer
                     .as_mut()
@@ -17366,8 +16682,8 @@ fn ckmer_bin_completer_process_bins_second_stage_from_queue(
                 completer.out_kmer.extend_from_slice(&part.suffix);
             }
         }
-        for chunk in part.lut.chunks_exact(8) {
-            let count = u64::from_le_bytes(chunk.try_into().unwrap());
+        for chunk in part.lut.as_chunks::<8>().0 {
+            let count = u64::from_le_bytes(*chunk);
             if !completer.without_output {
                 completer
                     .out_lut
@@ -17503,6 +16819,7 @@ pub fn ckmer_bin_completer_init_stage2(completer: &mut ckmer_bin_completer) {
 }
 
 #[doc = "Original function: CSmallKCompleter::CSmallKCompleter (KMC/kmc_core/kb_completer.h:123)"]
+#[allow(clippy::too_many_arguments)] // Preserve the translated KMC parameter list.
 pub fn csmall_kcompleter_csmall_kcompleter(
     lut_prefix_len: u32,
     cutoff_max: u64,
@@ -17543,6 +16860,12 @@ pub fn csmall_kcompleter_complete_kmcformat(
     completer: &mut csmall_kcompleter,
     result: &csmall_kbuf,
 ) -> bool {
+    if !(MIN_K..=MAX_DENSE_K).contains(&completer.kmer_len)
+        || completer.lut_prefix_len > completer.kmer_len
+        || !(completer.kmer_len - completer.lut_prefix_len).is_multiple_of(4)
+    {
+        return false;
+    }
     let counter_size = if completer.counter_max == 1 {
         0
     } else {
@@ -17699,6 +17022,9 @@ pub fn csmall_kcompleter_complete_kffformat(
     completer: &mut csmall_kcompleter,
     result: &csmall_kbuf,
 ) -> Result<bool, String> {
+    if !(MIN_K..=MAX_DENSE_K).contains(&completer.kmer_len) {
+        return Err("Invalid dense counter width".into());
+    }
     let counter_size = if completer.counter_max == 1 {
         0
     } else {
@@ -17742,14 +17068,13 @@ pub fn csmall_kcompleter_complete_kffformat(
         None
     };
 
-    let kmer_bytes = (completer.kmer_len + 3) / 4;
+    let kmer_bytes = completer.kmer_len.div_ceil(4);
     let rec_bytes = kmer_bytes as u64 + counter_size;
     let mut buff = Vec::new();
-    let buff_size = if rec_bytes == 0 {
-        0
-    } else {
-        (completer.mem_tot_small_k_completer.max(0) as u64 / rec_bytes) * rec_bytes
-    };
+    let buff_size = (completer.mem_tot_small_k_completer.max(0) as u64)
+        .checked_div(rec_bytes)
+        .unwrap_or(0)
+        * rec_bytes;
     let limit = if completer.kmer_len >= 32 {
         result.buf.len() as u64
     } else {
@@ -17874,7 +17199,7 @@ pub fn ckmer_bin_collector_ckmer_bin_collector(
         buffer_size,
         max_x,
         both_strands,
-        kmer_bytes: (kmer_len + 3) / 4,
+        kmer_bytes: kmer_len.div_ceil(4),
         ..Default::default()
     }
 }
@@ -17916,17 +17241,17 @@ pub fn ckmer_bin_collector_put_extended_kmer(
     let output = &mut collector.buffer[begin..end];
     output[0] = n.wrapping_sub(collector.kmer_len) as u8;
     let symbols = &seq[..n as usize];
-    let groups = symbols.chunks_exact(4);
-    let tail = match groups.remainder() {
-        &[a] => a << 6,
-        &[a, b] => (a << 6) | (b << 4),
-        &[a, b, c] => (a << 6) | (b << 4) | (c << 2),
+    let (groups, remainder) = symbols.as_chunks::<4>();
+    let tail = match *remainder {
+        [a] => a << 6,
+        [a, b] => (a << 6) | (b << 4),
+        [a, b, c] => (a << 6) | (b << 4) | (c << 2),
         _ => 0,
     };
     for (byte, group) in output[1..].iter_mut().zip(groups) {
         *byte = (group[0] << 6) | (group[1] << 4) | (group[2] << 2) | group[3];
     }
-    if n % 4 != 0 {
+    if !n.is_multiple_of(4) {
         *output.last_mut().unwrap() = tail;
     }
     collector.buffer_pos += bytes;
@@ -18261,6 +17586,9 @@ mod tests {
 
         let mut stage1 = stage1_params::default();
         stage1_params_set_kmer_len(&mut stage1, 31).unwrap();
+        // This checks stage ordering on empty input. Use the smallest supported bin and signature settings.
+        stage1_params_set_signature_len(&mut stage1, MIN_SL).unwrap();
+        stage1_params_set_nbins(&mut stage1, MIN_N_BINS).unwrap();
         let stage1_result = runner_run_stage1(&mut runner, &stage1).unwrap();
         assert_eq!(stage1_result.n_total_super_kmers, 0);
         assert!(runner.p_impl.stage1_was_called);
@@ -18994,7 +18322,7 @@ mod tests {
                 std::fs::remove_file(dir.join("out.kmc_suf")).unwrap();
             } else {
                 let mut writer = completer.kff_writer.take().unwrap();
-                let record_count_pos = writer.section_part_state.where_to_store_nb_recs as usize;
+                let record_count_pos = *writer.index.last().unwrap() as usize + 1;
                 let raw_path = dir.join("out.kff");
                 ckffwriter_destructor_ckffwriter(&mut writer).unwrap();
                 let bytes = std::fs::read(&raw_path).unwrap();
@@ -19355,6 +18683,45 @@ mod tests {
     }
 
     #[test]
+    fn stage2_rejects_unrepresentable_minimum_instead_of_clamping() {
+        let mut kmc = ckmc {
+            stage1_was_called: true,
+            selected_kmer_len: Some(1),
+            last_stage1_results: stage1_results {
+                was_small_kopt_used: true,
+                ..Default::default()
+            },
+            small_k: vec![cwsmall_ksplitter {
+                small_k_buf: csmall_kbuf {
+                    buf: vec![4_500_000_000, 0, 0, 0],
+                },
+                total_kmers: 4_500_000_000,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut params = stage2_params {
+            cutoff_max: 6_000_000_000,
+            without_output: true,
+            ..Default::default()
+        };
+        stage2_params_set_cutoff_min(&mut params, u64::from(u32::MAX));
+        let stats = ckmc_process_stage2_impl(&kmc, &params).unwrap();
+        assert_eq!(stats.n_unique_kmers, 1);
+        assert_eq!(stats.n_below_cutoff_min, 0);
+
+        stage2_params_set_cutoff_min(&mut params, 5_000_000_000);
+        assert!(ckmc_process_stage2_impl(&kmc, &params)
+            .unwrap_err()
+            .contains("cutoff_min"));
+        kmc.last_stage1_results.was_small_kopt_used = false;
+        kmc.selected_kmer_len = Some(31);
+        assert!(ckmc_process_stage2_impl(&kmc, &params)
+            .unwrap_err()
+            .contains("cutoff_min"));
+    }
+
+    #[test]
     fn mem_disk_file_matches_memory_and_disk_mode_contracts() {
         let mut mem = cmem_disk_file_cmem_disk_file(true);
         cmem_disk_file_open(&mut mem, "ignored").unwrap();
@@ -19385,10 +18752,12 @@ mod tests {
         assert_eq!(cmem_disk_file_write(&mut mem, b"abcdefgh", 2, 3), 6);
         assert_eq!(cmem_disk_file_write(&mut mem, b"ijk", 1, 3), 3);
         let mut short = [0u8; 4];
-        assert_eq!(cmem_disk_file_read(&mut mem, &mut short, 1, 4), 9);
+        assert_eq!(cmem_disk_file_read(&mut mem, &mut short, 1, 4), 4);
         assert_eq!(&short, b"abcd");
         let mut after_drain = [0u8; 8];
-        assert_eq!(cmem_disk_file_read(&mut mem, &mut after_drain, 1, 8), 0);
+        assert_eq!(cmem_disk_file_read(&mut mem, &mut after_drain, 1, 8), 5);
+        assert_eq!(&after_drain[..5], b"efijk");
+        assert!(mem.container.is_empty());
 
         let path =
             std::env::temp_dir().join(format!("kmc_rs_mem_disk_items_{}.bin", std::process::id()));
@@ -19439,22 +18808,20 @@ mod tests {
         let mut app = capplication_a2f83d74(33, 2);
         assert!(app.is_selected);
         assert_eq!(
-            process_stage2(&mut app, &stage2).unwrap_err(),
+            process_stage2(&app, &stage2).unwrap_err(),
             "Cannot run stage 2 when stage 1 was not run"
         );
         let selected_results = process_stage1(&mut app, &stage1).unwrap();
         assert_eq!(selected_results.n_seqences, 2);
         assert_eq!(selected_results.n_total_super_kmers, 0);
-        assert_eq!(process_stage2(&mut app, &stage2).unwrap().n_total_kmers, 5);
+        assert_eq!(process_stage2(&app, &stage2).unwrap().n_total_kmers, 5);
 
         let mut delegated = capplication_a2f83d74(17, 2);
         assert!(!delegated.is_selected);
         let delegated_results = process_stage1(&mut delegated, &stage1).unwrap();
         assert_eq!(delegated_results.n_total_super_kmers, 0);
         assert_eq!(
-            process_stage2(&mut delegated, &stage2)
-                .unwrap()
-                .n_total_kmers,
+            process_stage2(&delegated, &stage2).unwrap().n_total_kmers,
             5
         );
 
@@ -19467,7 +18834,7 @@ mod tests {
             0
         );
         assert_eq!(
-            process_stage2_d6a97e92(&mut base, &stage2)
+            process_stage2_d6a97e92(&base, &stage2)
                 .unwrap()
                 .n_total_kmers,
             5
@@ -19702,33 +19069,71 @@ mod tests {
     }
 
     #[test]
+    fn compressed_overlap_tracks_runs_and_resets_at_headers() {
+        let mut carry = Vec::new();
+        for (raw, expected) in [
+            (b">id\nACAAA".as_slice(), b">id\nACAAA".as_slice()),
+            (b"aaa", b"ACAaaa"),
+            (b"ACGT", b"ACaACGT"),
+            (b">next\nT", b">next\nT"),
+        ] {
+            let mut chunk = raw.to_vec();
+            homopolymer_overlap(&mut chunk, &mut carry, 5);
+            assert_eq!(chunk, expected);
+        }
+        let mut repeated = b"tttc".to_vec();
+        homopolymer_overlap(&mut repeated, &mut carry, 1);
+        assert_eq!(repeated, b"c");
+    }
+
+    #[test]
+    fn compressed_estimates_ignore_raw_window_boundaries() {
+        let mut spl = csplitter_csplitter(InputType::Fasta, false, 5, 5, true, 6);
+        assert!(csplitter_process_reads_only_estimate(
+            &mut spl,
+            b">r\nACAAAAAAAAAAACGT\n",
+            ReadType::NormalRead
+        ));
+        assert_eq!(spl.estimated_reads, [vec![0, 1, 0, 1, 2, 3]]);
+    }
+
+    #[test]
+    fn reader_resize_keeps_space_for_saved_input_and_terminator() {
+        let mut reader = cfastq_reader {
+            part_filled: 1 << 20,
+            part_size: 1 << 22,
+            ..Default::default()
+        };
+        assert!(!cfastq_reader_set_part_size(&mut reader, 1 << 20));
+        assert_eq!(reader.part_size, 1 << 22);
+        assert!(cfastq_reader_set_part_size(&mut reader, 1 << 21));
+    }
+
+    #[test]
     fn bam_prepare_skips_header_and_carries_split_records() {
         let mut reader = cfastq_reader::default();
         let mut bam = Vec::new();
         bam.extend_from_slice(b"BAM\x01");
         bam.extend_from_slice(&0i32.to_le_bytes());
         bam.extend_from_slice(&0i32.to_le_bytes());
-        bam.extend_from_slice(&3i32.to_le_bytes());
-        bam.extend_from_slice(b"abc");
-        bam.extend_from_slice(&5i32.to_le_bytes());
-        bam.extend_from_slice(b"xy");
+        let first = [32i32.to_le_bytes().as_slice(), &[0u8; 32]].concat();
+        let second = [33i32.to_le_bytes().as_slice(), &[1u8; 33]].concat();
+        bam.extend_from_slice(&first);
+        bam.extend_from_slice(&second[..6]);
 
         cfastq_reader_prepare_part_for_splitter(&mut reader, &bam, 0, 11).unwrap();
         assert_eq!(reader.bam_current_file_no, Some(11));
-        assert_eq!(
-            reader.pushed_parts,
-            vec![(b"\x03\0\0\0abc".to_vec(), ReadType::Na)]
-        );
+        assert_eq!(reader.pushed_parts, vec![(first.clone(), ReadType::Na)]);
         assert_eq!(reader.bam_prev_part_size, 6);
-        assert_eq!(reader.bam_prev_part_data, b"\x05\0\0\0xy");
+        assert_eq!(reader.bam_prev_part_data, second[..6]);
 
-        cfastq_reader_prepare_part_for_splitter(&mut reader, b"z12", 1, 11).unwrap();
+        cfastq_reader_prepare_part_for_splitter(&mut reader, &second[6..], 1, 11).unwrap();
         assert_eq!(
             reader.pushed_parts,
             vec![
-                (b"\x03\0\0\0abc".to_vec(), ReadType::Na),
-                (b"\x05\0\0\0xyz12".to_vec(), ReadType::Na),
-                (Vec::new(), ReadType::Na),
+                (first, ReadType::Na),
+                (second, ReadType::Na),
+                (Vec::new(), ReadType::Na)
             ]
         );
         assert_eq!(reader.bam_prev_part_size, 0);
@@ -19752,8 +19157,8 @@ mod tests {
         bam.extend_from_slice(b"BAM\x01");
         bam.extend_from_slice(&0i32.to_le_bytes());
         bam.extend_from_slice(&0i32.to_le_bytes());
-        bam.extend_from_slice(&3i32.to_le_bytes());
-        bam.extend_from_slice(b"abc");
+        bam.extend_from_slice(&32i32.to_le_bytes());
+        bam.extend_from_slice(&[0; 32]);
 
         let mut deflate = Vec::new();
         deflate.push(0x01);
@@ -19778,7 +19183,7 @@ mod tests {
         assert_eq!(reader.part_filled, reader.part.len() as u64);
         assert_eq!(
             reader.pushed_parts,
-            vec![(b"\x03\0\0\0abc".to_vec(), ReadType::Na)]
+            vec![(bam[12..].to_vec(), ReadType::Na)]
         );
     }
 
@@ -19797,12 +19202,29 @@ mod tests {
             std::env::temp_dir().join(format!("kmc_kff_writer_wrap_{}.kff", std::process::id()));
         let mut wrap_writer =
             ckffwriter_ckffwriter(wrap_path.to_str().unwrap(), 1, 5, 1, 2, 9, 0).unwrap();
+        assert!(ckffwriter_store_whole_section(&mut wrap_writer, &[0], 1).is_err());
+        assert_eq!(wrap_writer.index, [12]);
+        assert_eq!(
+            wrap_writer
+                .file
+                .as_mut()
+                .unwrap()
+                .stream_position()
+                .unwrap(),
+            77
+        );
         wrap_writer.cur_file_size = u64::MAX;
-        ckffwriter_store_whole_section(&mut wrap_writer, &[0, 1, 2], 1).unwrap();
-        assert_eq!(wrap_writer.cur_file_size, 11);
+        assert!(ckffwriter_store_whole_section(&mut wrap_writer, &[0, 1, 2], 1).is_err());
+        wrap_writer.cur_file_size = 77;
+        assert!(ckffwriter_finish_section(&mut wrap_writer).is_err());
+        assert!(ckffwriter_store_section_part(&mut wrap_writer, &[3, 4, 5], 1).is_err());
+        ckffwriter_init_section(&mut wrap_writer).unwrap();
+        assert!(ckffwriter_init_section(&mut wrap_writer).is_err());
         wrap_writer.section_part_state.nb_recs = u64::MAX;
-        ckffwriter_store_section_part(&mut wrap_writer, &[3, 4, 5], 1).unwrap();
-        assert_eq!(wrap_writer.section_part_state.nb_recs, 0);
+        assert!(ckffwriter_store_section_part(&mut wrap_writer, &[3, 4, 5], 1).is_err());
+        assert_eq!(wrap_writer.section_part_state.nb_recs, u64::MAX);
+        wrap_writer.section_part_state.nb_recs = 0;
+        ckffwriter_finish_section(&mut wrap_writer).unwrap();
         ckffwriter_destructor_ckffwriter(&mut wrap_writer).unwrap();
 
         ckffwriter_init_section(&mut writer).unwrap();
@@ -20033,6 +19455,8 @@ mod tests {
             small_prefix.to_string_lossy().into_owned(),
             OutputType::KMC,
         );
+        assert!(!csmall_kcompleter_complete(&mut small, &small_buf).unwrap());
+        small.lut_prefix_len = 2;
         assert!(csmall_kcompleter_complete(&mut small, &small_buf).unwrap());
         assert_eq!(csmall_kcompleter_get_total(&small), (5, 1, 1));
         assert_eq!(&small.out_pre[..4], b"KMCP");
@@ -20995,10 +20419,7 @@ mod tests {
         );
         assert!(cv.registered);
         assert_eq!(handler.observed_condition_variables.len(), 1);
-        assert_eq!(
-            cthrowing_on_cancel_condition_variable_wait(&cv, true).unwrap(),
-            true
-        );
+        assert!(cthrowing_on_cancel_condition_variable_wait(&cv, true).unwrap());
         cthrowing_on_cancel_condition_variable_notify_one(&mut cv);
         assert_eq!(cv.notify_one_count, 1);
         cv.notify_one_count = u64::MAX;
@@ -21193,9 +20614,9 @@ mod tests {
 
     #[test]
     fn core_queue_primitives_preserve_fifo_completion_and_move_contracts() {
-        let mut binary = cbinary_pack_queue::default();
+        let binary = cbinary_pack_queue::default();
         assert!(cbinary_pack_queue_push(
-            &mut binary,
+            &binary,
             b"abc".to_vec(),
             FilePart::Begin,
             CompressionType::Plain
@@ -21206,14 +20627,14 @@ mod tests {
         );
         assert!(!cbinary_pack_queue_is_next_last(&binary));
         assert_eq!(
-            cbinary_pack_queue_pop(&mut binary),
+            cbinary_pack_queue_pop(&binary),
             Some((b"abc".to_vec(), 3, FilePart::Begin, CompressionType::Plain))
         );
-        cbinary_pack_queue_mark_completed(&mut binary);
-        assert!(cbinary_pack_queue_pop(&mut binary).is_none());
-        cbinary_pack_queue_ignore_rest(&mut binary);
+        cbinary_pack_queue_mark_completed(&binary);
+        assert!(cbinary_pack_queue_pop(&binary).is_none());
+        cbinary_pack_queue_ignore_rest(&binary);
         assert!(!cbinary_pack_queue_push(
-            &mut binary,
+            &binary,
             b"x".to_vec(),
             FilePart::End,
             CompressionType::Gzip

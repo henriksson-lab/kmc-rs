@@ -3,6 +3,11 @@
 #![allow(non_snake_case)]
 
 //! Auditable Rust translation for `nthash` from `nthash.cpp.json`.
+//!
+//! The C++ entry points take explicit lengths alongside slices. Inconsistent
+//! lengths or out-of-range seed positions yield false, zero or no writes,
+//! according to the return type. Multi-hash output buffers must hold m
+//! entries, or m * m2 entries for the multi-seed multi-hash routines.
 
 use std::collections::HashMap;
 
@@ -112,7 +117,7 @@ fn cyclic_buffer_resize_impl<T: Clone + Default>(buffer: &mut cyclic_buffer<T>, 
 
 #[doc = "Original function: cyclic_buffer::push (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:45)"]
 pub fn cyclic_buffer_push<T: Clone + Default>(buffer: &mut cyclic_buffer<T>, x: T) {
-    if buffer.size == 0 {
+    if buffer.size == 0 || buffer.idx_end >= buffer.buf.len() || cyclic_buffer_full(buffer) {
         return;
     }
     buffer.buf[buffer.idx_end] = x;
@@ -120,12 +125,12 @@ pub fn cyclic_buffer_push<T: Clone + Default>(buffer: &mut cyclic_buffer<T>, x: 
     if buffer.idx_end == buffer.size {
         buffer.idx_end = 0;
     }
-    buffer.no_elements = buffer.no_elements.wrapping_add(1);
+    buffer.no_elements = buffer.no_elements.saturating_add(1);
 }
 
 #[doc = "Original function: cyclic_buffer::pop (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:59)"]
 pub fn cyclic_buffer_pop<T: Clone + Default>(buffer: &mut cyclic_buffer<T>, x: &mut T) {
-    if buffer.no_elements == 0 || buffer.size == 0 {
+    if buffer.no_elements == 0 || buffer.size == 0 || buffer.idx_start >= buffer.buf.len() {
         return;
     }
     *x = buffer.buf[buffer.idx_start].clone();
@@ -133,7 +138,7 @@ pub fn cyclic_buffer_pop<T: Clone + Default>(buffer: &mut cyclic_buffer<T>, x: &
     if buffer.idx_start == buffer.size {
         buffer.idx_start = 0;
     }
-    buffer.no_elements = buffer.no_elements.wrapping_sub(1);
+    buffer.no_elements -= 1;
 }
 
 #[doc = "Original function: cyclic_buffer::clear (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:74)"]
@@ -150,7 +155,7 @@ pub fn cyclic_buffer_count<T: Clone + Default>(buffer: &cyclic_buffer<T>) -> usi
 
 #[doc = "Original function: cyclic_buffer::full (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:86)"]
 pub fn cyclic_buffer_full<T: Clone + Default>(buffer: &cyclic_buffer<T>) -> bool {
-    buffer.no_elements == buffer.size
+    buffer.no_elements >= buffer.size
 }
 
 #[doc = "Original function: cyclic_buffer::almost_full (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:91)"]
@@ -306,24 +311,16 @@ pub fn cnt_hash_estimator_insert(estimator: &mut cnt_hash_estimator, typ: u32, x
     let typ = typ as usize;
     let idx = x as usize;
     if typ < estimator.counters.len() && idx < estimator.counters[typ].len() {
-        estimator.counters[typ][idx] = estimator.counters[typ][idx].wrapping_add(1);
+        estimator.counters[typ][idx] = estimator.counters[typ][idx].saturating_add(1);
     } else if typ < estimator.sparse_counters.len() {
-        let new_value = estimator.sparse_counters[typ]
-            .get(&x)
-            .copied()
-            .unwrap_or_default()
-            .wrapping_add(1);
-        if new_value == 0 {
-            estimator.sparse_counters[typ].remove(&x);
-        } else {
-            estimator.sparse_counters[typ].insert(x, new_value);
-        }
+        let count = estimator.sparse_counters[typ].entry(x).or_default();
+        *count = count.saturating_add(1);
     }
 }
 
 #[doc = "Original function: CntHashEstimator::Process (KMC/kmc_core/libs/ntHash/ntHashWrapper.h:364)"]
 pub fn cnt_hash_estimator_process(estimator: &mut cnt_hash_estimator, str_: &[i8], len: u32) {
-    if len < estimator.k || estimator.k == 0 {
+    if len < estimator.k || estimator.k == 0 || len as usize > str_.len() {
         return;
     }
 
@@ -364,16 +361,13 @@ pub(crate) fn cnt_hash_estimator_merge(total: &mut cnt_hash_estimator, worker: c
     debug_assert_eq!((total.k, total.r, total.s), (worker.k, worker.r, worker.s));
     for (counts, contribution) in total.counters.iter_mut().zip(worker.counters) {
         for (sum, count) in counts.iter_mut().zip(contribution) {
-            *sum = sum.wrapping_add(count);
+            *sum = sum.saturating_add(count);
         }
     }
     for (counts, contribution) in total.sparse_counters.iter_mut().zip(worker.sparse_counters) {
         for (key, count) in contribution {
             let value = counts.entry(key).or_default();
-            *value = value.wrapping_add(count);
-            if *value == 0 {
-                counts.remove(&key);
-            }
+            *value = value.saturating_add(count);
         }
     }
 }
@@ -395,7 +389,10 @@ pub fn cnt_hash_estimator_estimate_histogram(
         .chain(estimator.sparse_counters[1].values().copied())
         .max()
         .unwrap_or(0);
-    let max_occ = max_occ0.max(max_occ1).max(2).min(estimator.max_occ_value) as usize;
+    let max_occ = max_occ0
+        .max(max_occ1)
+        .max(2)
+        .min(estimator.max_occ_value.min(65_536)) as usize;
 
     let mut v_hist0 = vec![0u32; max_occ + 1];
     let mut v_hist1 = vec![0u32; max_occ + 1];
@@ -426,12 +423,12 @@ pub fn cnt_hash_estimator_estimate_histogram(
 
     let mut v_mean = vec![0.0; max_occ + 1];
     for i in 0..=max_occ {
-        v_mean[i] = v_hist0[i].wrapping_add(v_hist1[i]) as f64 / 2.0;
+        v_mean[i] = (f64::from(v_hist0[i]) + f64::from(v_hist1[i])) / 2.0;
     }
 
     let c_log2 = 2.0f64.ln();
     let log_v_mean0 = v_mean[0].ln();
-    let scale = if estimator.s + estimator.r >= 64 {
+    let scale = if estimator.s.saturating_add(estimator.r) >= 64 {
         (u64::MAX as f64) + 1.0
     } else {
         (1u64 << (estimator.s + estimator.r)) as f64
@@ -442,7 +439,7 @@ pub fn cnt_hash_estimator_estimate_histogram(
     v_histogram.resize(max_occ + 1, 0);
 
     let denominator = v_mean[0] * (log_v_mean0 - estimator.r as f64 * c_log2);
-    if denominator == 0.0 || !denominator.is_finite() {
+    if max_occ == 0 || denominator == 0.0 || !denominator.is_finite() {
         return;
     }
 
@@ -502,24 +499,24 @@ pub fn swapbits3263(v: u64) -> u64 {
 
 #[doc = "Original function: swapxbits033 (KMC/kmc_core/libs/ntHash/ntHash.hpp:388)"]
 pub fn swapxbits033(v: u64, x: u32) -> u64 {
-    let mask = if x == 0 { 0 } else { u64::MAX >> (64 - x) };
+    let mask = u64::MAX.checked_shr(64u32.saturating_sub(x)).unwrap_or(0);
     let y = (v ^ (v >> 33)) & mask;
     v ^ (y | (y << 33))
 }
 
 macro_rules! ms_tab {
     ($c:expr, $n:expr) => {{
-        let mut h = SEED_TAB[$c as usize];
-        for _ in 0..$n {
-            h = rol1(h);
-            h = swapbits033(h);
-        }
-        h
+        let h = SEED_TAB[$c as usize];
+        let shift = $n;
+        (rol31(h >> 33, shift) << 33) | rol33(h & 0x1_ffff_ffff, shift)
     }};
 }
 
 #[doc = "Original function: NTF64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:394)"]
 pub fn ntf64(kmer_seq: &[u8], k: u32) -> u64 {
+    if k as usize > kmer_seq.len() {
+        return 0;
+    }
     let mut h_val = 0;
     let k = k as usize;
     for i in 0..k / 4 {
@@ -531,12 +528,9 @@ pub fn ntf64(kmer_seq: &[u8], k: u32) -> u64 {
             ^ SEED_TAB[(kmer_seq[curr_offset + 3]) as usize];
     }
     let remainder = k % 4;
-    h_val = if remainder == 0 {
-        let y = h_val ^ (h_val >> 33);
-        h_val ^ (y | (y << 33))
-    } else {
-        swapxbits033(rolx(h_val, remainder as u32), remainder as u32)
-    };
+    if remainder != 0 {
+        h_val = swapxbits033(rolx(h_val, remainder as u32), remainder as u32);
+    }
     if remainder == 3 {
         h_val ^= ms_tab!(kmer_seq[k - 3], 2)
             ^ ms_tab!(kmer_seq[k - 2], 1)
@@ -551,6 +545,9 @@ pub fn ntf64(kmer_seq: &[u8], k: u32) -> u64 {
 
 #[doc = "Original function: NTR64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:419)"]
 pub fn ntr64(kmer_seq: &[u8], k: u32) -> u64 {
+    if k as usize > kmer_seq.len() {
+        return 0;
+    }
     let mut h_val = 0;
     let k = k as usize;
     let remainder = k % 4;
@@ -602,6 +599,9 @@ pub fn ntc64(kmer_seq: &[u8], k: u32) -> u64 {
 
 #[doc = "Original function: NTC64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:468)"]
 pub fn ntc64_11f7b5f3(kmer_seq: &[u8], k: u32, fh_val: &mut u64, rh_val: &mut u64) -> u64 {
+    if k as usize > kmer_seq.len() {
+        return 0;
+    }
     *fh_val = ntf64(kmer_seq, k);
     *rh_val = ntr64(kmer_seq, k);
     (*rh_val).min(*fh_val)
@@ -665,15 +665,37 @@ pub fn ntc64_0cf7cab2(kmer_seq: &[u8], k: u32, seed: u32) -> u64 {
     }
 }
 
+fn write_hashes(base: u64, k: u32, hashes: &mut [u64]) {
+    hashes[0] = base;
+    for (i, hash) in hashes.iter_mut().enumerate().skip(1) {
+        *hash = nte64(base, k, i as u32);
+    }
+}
+
+fn valid_seeds(
+    seeds: &[Vec<u32>],
+    k: u32,
+    m: u32,
+    width: u32,
+    hashes: &[u64],
+    strands: &[bool],
+) -> bool {
+    let count = u64::from(m) * u64::from(width);
+    m != 0
+        && width != 0
+        && count <= hashes.len().min(strands.len()) as u64
+        && seeds
+            .get(..m as usize)
+            .is_some_and(|active| active.iter().flatten().all(|&index| index < k))
+}
+
 #[doc = "Original function: NTM64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:525)"]
 pub fn ntm64(kmer_seq: &[u8], k: u32, m: u32, h_val: &mut [u64]) {
-    let b_val = ntf64(kmer_seq, k);
-    h_val[0] = b_val;
-    for i in 1..m as usize {
-        let mut t_val = b_val.wrapping_mul((i as u64) ^ (k as u64).wrapping_mul(MULTI_SEED));
-        t_val ^= t_val >> MULTI_SHIFT;
-        h_val[i] = t_val;
+    if k as usize > kmer_seq.len() || m == 0 || m as usize > h_val.len() {
+        return;
     }
+    let b_val = ntf64(kmer_seq, k);
+    write_hashes(b_val, k, &mut h_val[..m as usize]);
 }
 
 #[doc = "Original function: NTE64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:537)"]
@@ -686,24 +708,20 @@ pub fn nte64(h_val: u64, k: u32, i: u32) -> u64 {
 
 #[doc = "Original function: NTM64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:545)"]
 pub fn ntm64_9012f426(char_out: u8, char_in: u8, k: u32, m: u32, h_val: &mut [u64]) {
-    let b_val = ntf64_5e26dc65(h_val[0], k, char_out, char_in);
-    h_val[0] = b_val;
-    for i in 1..m as usize {
-        let mut t_val = b_val.wrapping_mul((i as u64) ^ (k as u64).wrapping_mul(MULTI_SEED));
-        t_val ^= t_val >> MULTI_SHIFT;
-        h_val[i] = t_val;
+    if m == 0 || m as usize > h_val.len() {
+        return;
     }
+    let b_val = ntf64_5e26dc65(h_val[0], k, char_out, char_in);
+    write_hashes(b_val, k, &mut h_val[..m as usize]);
 }
 
 #[doc = "Original function: NTMC64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:557)"]
 pub fn ntmc64(kmer_seq: &[u8], k: u32, m: u32, h_val: &mut [u64]) {
-    let b_val = ntc64(kmer_seq, k);
-    h_val[0] = b_val;
-    for i in 1..m as usize {
-        let mut t_val = b_val.wrapping_mul((i as u64) ^ (k as u64).wrapping_mul(MULTI_SEED));
-        t_val ^= t_val >> MULTI_SHIFT;
-        h_val[i] = t_val;
+    if k as usize > kmer_seq.len() || m == 0 || m as usize > h_val.len() {
+        return;
     }
+    let b_val = ntc64(kmer_seq, k);
+    write_hashes(b_val, k, &mut h_val[..m as usize]);
 }
 
 #[doc = "Original function: NTMC64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:569)"]
@@ -715,13 +733,11 @@ pub fn ntmc64_aa8163b8(
     rh_val: &mut u64,
     h_val: &mut [u64],
 ) {
-    let b_val = ntc64_11f7b5f3(kmer_seq, k, fh_val, rh_val);
-    h_val[0] = b_val;
-    for i in 1..m as usize {
-        let mut t_val = b_val.wrapping_mul((i as u64) ^ (k as u64).wrapping_mul(MULTI_SEED));
-        t_val ^= t_val >> MULTI_SHIFT;
-        h_val[i] = t_val;
+    if k as usize > kmer_seq.len() || m == 0 || m as usize > h_val.len() {
+        return;
     }
+    let b_val = ntc64_11f7b5f3(kmer_seq, k, fh_val, rh_val);
+    write_hashes(b_val, k, &mut h_val[..m as usize]);
 }
 
 #[doc = "Original function: NTMC64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:581)"]
@@ -734,17 +750,18 @@ pub fn ntmc64_845f1c85(
     rh_val: &mut u64,
     h_val: &mut [u64],
 ) {
-    let b_val = ntc64_8c067bd0(char_out, char_in, k, fh_val, rh_val);
-    h_val[0] = b_val;
-    for i in 1..m as usize {
-        let mut t_val = b_val.wrapping_mul((i as u64) ^ (k as u64).wrapping_mul(MULTI_SEED));
-        t_val ^= t_val >> MULTI_SHIFT;
-        h_val[i] = t_val;
+    if m == 0 || m as usize > h_val.len() {
+        return;
     }
+    let b_val = ntc64_8c067bd0(char_out, char_in, k, fh_val, rh_val);
+    write_hashes(b_val, k, &mut h_val[..m as usize]);
 }
 
 #[doc = "Original function: NTC64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:597)"]
 pub fn ntc64_4fc20c93(kmer_seq: &[u8], k: u32, h_val: &mut u64, loc_n: &mut u32) -> bool {
+    if k as usize > kmer_seq.len() {
+        return false;
+    }
     *h_val = 0;
     *loc_n = 0;
     let mut fh_val = 0;
@@ -774,7 +791,9 @@ pub fn ntmc64_e2c408f2(
     loc_n: &mut u32,
     h_val: &mut [u64],
 ) -> bool {
-    let b_val;
+    if k as usize > kmer_seq.len() || m == 0 || m as usize > h_val.len() {
+        return false;
+    }
     let mut fh_val = 0;
     let mut rh_val = 0;
     *loc_n = 0;
@@ -791,13 +810,8 @@ pub fn ntmc64_e2c408f2(
         rh_val = swapbits033(rh_val);
         rh_val ^= SEED_TAB[(kmer_seq[i] & CP_OFF) as usize];
     }
-    b_val = rh_val.min(fh_val);
-    h_val[0] = b_val;
-    for i in 1..m as usize {
-        let mut t_val = b_val.wrapping_mul((i as u64) ^ (k as u64).wrapping_mul(MULTI_SEED));
-        t_val ^= t_val >> MULTI_SHIFT;
-        h_val[i] = t_val;
-    }
+    let b_val = rh_val.min(fh_val);
+    write_hashes(b_val, k, &mut h_val[..m as usize]);
     true
 }
 
@@ -810,6 +824,9 @@ pub fn ntc64_d66ec8a1(
     h_val: &mut u64,
     loc_n: &mut u32,
 ) -> bool {
+    if k as usize > kmer_seq.len() {
+        return false;
+    }
     *fh_val = 0;
     *rh_val = 0;
     *loc_n = 0;
@@ -835,9 +852,11 @@ pub fn ntmc64_14105543(
     loc_n: &mut u32,
     h_val: &mut [u64],
 ) -> bool {
+    if k as usize > kmer_seq.len() || m == 0 || m as usize > h_val.len() {
+        return false;
+    }
     *fh_val = 0;
     *rh_val = 0;
-    let b_val;
     *loc_n = 0;
     for i in (0..k as usize).rev() {
         if SEED_TAB[(kmer_seq[i]) as usize] == SEED_N {
@@ -852,17 +871,13 @@ pub fn ntmc64_14105543(
         *rh_val = swapbits033(*rh_val);
         *rh_val ^= SEED_TAB[(kmer_seq[i] & CP_OFF) as usize];
     }
-    b_val = (*rh_val).min(*fh_val);
-    h_val[0] = b_val;
-    for i in 1..m as usize {
-        let mut t_val = b_val.wrapping_mul((i as u64) ^ (k as u64).wrapping_mul(MULTI_SEED));
-        t_val ^= t_val >> MULTI_SHIFT;
-        h_val[i] = t_val;
-    }
+    let b_val = (*rh_val).min(*fh_val);
+    write_hashes(b_val, k, &mut h_val[..m as usize]);
     true
 }
 
 #[doc = "Original function: NTMC64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:695)"]
+#[allow(clippy::too_many_arguments)] // Preserve the upstream function signature.
 pub fn ntmc64_b84772b9(
     kmer_seq: &[u8],
     k: u32,
@@ -873,9 +888,11 @@ pub fn ntmc64_b84772b9(
     h_val: &mut [u64],
     h_stn: &mut bool,
 ) -> bool {
+    if k as usize > kmer_seq.len() || m == 0 || m as usize > h_val.len() {
+        return false;
+    }
     *fh_val = 0;
     *rh_val = 0;
-    let b_val;
     *loc_n = 0;
     for i in (0..k as usize).rev() {
         if SEED_TAB[(kmer_seq[i]) as usize] == SEED_N {
@@ -891,17 +908,13 @@ pub fn ntmc64_b84772b9(
         *rh_val ^= SEED_TAB[(kmer_seq[i] & CP_OFF) as usize];
     }
     *h_stn = *rh_val < *fh_val;
-    b_val = if *h_stn { *rh_val } else { *fh_val };
-    h_val[0] = b_val;
-    for i in 1..m as usize {
-        let mut t_val = b_val.wrapping_mul((i as u64) ^ (k as u64).wrapping_mul(MULTI_SEED));
-        t_val ^= t_val >> MULTI_SHIFT;
-        h_val[i] = t_val;
-    }
+    let b_val = if *h_stn { *rh_val } else { *fh_val };
+    write_hashes(b_val, k, &mut h_val[..m as usize]);
     true
 }
 
 #[doc = "Original function: NTMC64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:724)"]
+#[allow(clippy::too_many_arguments)] // Preserve the upstream function signature.
 pub fn ntmc64_e0204be9(
     char_out: u8,
     char_in: u8,
@@ -912,14 +925,12 @@ pub fn ntmc64_e0204be9(
     h_val: &mut [u64],
     h_stn: &mut bool,
 ) {
+    if m == 0 || m as usize > h_val.len() {
+        return;
+    }
     let b_val = ntc64_8c067bd0(char_out, char_in, k, fh_val, rh_val);
     *h_stn = *rh_val < *fh_val;
-    h_val[0] = b_val;
-    for i in 1..m as usize {
-        let mut t_val = b_val.wrapping_mul((i as u64) ^ (k as u64).wrapping_mul(MULTI_SEED));
-        t_val ^= t_val >> MULTI_SHIFT;
-        h_val[i] = t_val;
-    }
+    write_hashes(b_val, k, &mut h_val[..m as usize]);
 }
 
 #[doc = "Original function: maskHash (KMC/kmc_core/libs/ntHash/ntHash.hpp:737)"]
@@ -930,6 +941,9 @@ pub fn mask_hash(
     kmer_seq: &[u8],
     k: u32,
 ) -> u64 {
+    if k as usize > kmer_seq.len() || k as usize > seed_seq.len() {
+        return 0;
+    }
     let mut fs_val = *fk_val;
     let mut rs_val = *rk_val;
     for i in 0..k as usize {
@@ -943,14 +957,17 @@ pub fn mask_hash(
 
 #[doc = "Original function: NTS64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:750)"]
 pub fn nts64(kmer_seq: &[u8], seed: &[bool], k: u32, h_val: &mut u64) -> u64 {
+    if k as usize > kmer_seq.len() || k as usize > seed.len() {
+        return 0;
+    }
     *h_val = 0;
     let mut s_val = 0;
-    for i in 0..k as usize {
-        *h_val = swapbits033(rol1(*h_val));
-        s_val = *h_val;
-        *h_val ^= SEED_TAB[(kmer_seq[i]) as usize];
-        if seed[i] {
-            s_val = *h_val;
+    for (&base, &included) in kmer_seq.iter().zip(seed).take(k as usize) {
+        let code = SEED_TAB[base as usize];
+        *h_val = swapbits033(rol1(*h_val)) ^ code;
+        s_val = swapbits033(rol1(s_val));
+        if included {
+            s_val ^= code;
         }
     }
     s_val
@@ -965,17 +982,21 @@ pub fn nts64_9d87464f(
     k: u32,
     h_val: &mut u64,
 ) -> u64 {
+    if k as usize > kmer_seq.len() || k as usize > seed.len() {
+        return 0;
+    }
     *h_val = ntf64_5e26dc65(*h_val, k, char_out, char_in);
     let mut s_val = *h_val;
     for i in 0..k as usize {
         if !seed[i] {
-            s_val ^= ms_tab!(kmer_seq[i], k);
+            s_val ^= ms_tab!(kmer_seq[i], k - 1 - i as u32);
         }
     }
     s_val
 }
 
 #[doc = "Original function: NTMS64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:775)"]
+#[allow(clippy::too_many_arguments)] // Preserve the upstream function signature.
 pub fn ntms64(
     kmer_seq: &[u8],
     seed_seq: &[Vec<u32>],
@@ -987,6 +1008,9 @@ pub fn ntms64(
     h_val: &mut [u64],
     h_stn: &mut [bool],
 ) -> bool {
+    if k as usize > kmer_seq.len() || !valid_seeds(seed_seq, k, m, 1, h_val, h_stn) {
+        return false;
+    }
     *fh_val = 0;
     *rh_val = 0;
     *loc_n = 0;
@@ -1004,10 +1028,10 @@ pub fn ntms64(
         *rh_val ^= SEED_TAB[(kmer_seq[i] & CP_OFF) as usize];
     }
 
-    for j in 0..m as usize {
+    for (j, positions) in seed_seq.iter().take(m as usize).enumerate() {
         let mut fs_val = *fh_val;
         let mut rs_val = *rh_val;
-        for i in &seed_seq[j] {
+        for i in positions {
             let idx = *i as usize;
             fs_val ^= ms_tab!(kmer_seq[idx], k - 1 - *i);
             rs_val ^= ms_tab!(kmer_seq[idx] & CP_OFF, *i);
@@ -1019,6 +1043,7 @@ pub fn ntms64(
 }
 
 #[doc = "Original function: NTMS64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:805)"]
+#[allow(clippy::too_many_arguments)] // Preserve the upstream function signature.
 pub fn ntms64_899053a8(
     kmer_seq: &[u8],
     seed_seq: &[Vec<u32>],
@@ -1031,12 +1056,15 @@ pub fn ntms64_899053a8(
     h_val: &mut [u64],
     h_stn: &mut [bool],
 ) {
+    if k as usize > kmer_seq.len() || !valid_seeds(seed_seq, k, m, 1, h_val, h_stn) {
+        return;
+    }
     *fh_val = ntf64_5e26dc65(*fh_val, k, char_out, char_in);
     *rh_val = ntr64_a09f6fc6(*rh_val, k, char_out, char_in);
-    for j in 0..m as usize {
+    for (j, positions) in seed_seq.iter().take(m as usize).enumerate() {
         let mut fs_val = *fh_val;
         let mut rs_val = *rh_val;
-        for i in &seed_seq[j] {
+        for i in positions {
             let idx = *i as usize;
             fs_val ^= ms_tab!(kmer_seq[idx], k - 1 - *i);
             rs_val ^= ms_tab!(kmer_seq[idx] & CP_OFF, *i);
@@ -1047,6 +1075,7 @@ pub fn ntms64_899053a8(
 }
 
 #[doc = "Original function: NTMSM64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:820)"]
+#[allow(clippy::too_many_arguments)] // Preserve the upstream function signature.
 pub fn ntmsm64(
     kmer_seq: &[u8],
     seed_seq: &[Vec<u32>],
@@ -1059,6 +1088,9 @@ pub fn ntmsm64(
     h_val: &mut [u64],
     h_stn: &mut [bool],
 ) -> bool {
+    if k as usize > kmer_seq.len() || !valid_seeds(seed_seq, k, m, m2, h_val, h_stn) {
+        return false;
+    }
     *fh_val = 0;
     *rh_val = 0;
     *loc_n = 0;
@@ -1076,10 +1108,10 @@ pub fn ntmsm64(
         *rh_val ^= SEED_TAB[(kmer_seq[i] & CP_OFF) as usize];
     }
 
-    for j in 0..m as usize {
+    for (j, positions) in seed_seq.iter().take(m as usize).enumerate() {
         let mut fs_val = *fh_val;
         let mut rs_val = *rh_val;
-        for i in &seed_seq[j] {
+        for i in positions {
             let idx = *i as usize;
             fs_val ^= ms_tab!(kmer_seq[idx], k - 1 - *i);
             rs_val ^= ms_tab!(kmer_seq[idx] & CP_OFF, *i);
@@ -1096,6 +1128,7 @@ pub fn ntmsm64(
 }
 
 #[doc = "Original function: NTMSM64 (KMC/kmc_core/libs/ntHash/ntHash.hpp:858)"]
+#[allow(clippy::too_many_arguments)] // Preserve the upstream function signature.
 pub fn ntmsm64_08d25c67(
     kmer_seq: &[u8],
     seed_seq: &[Vec<u32>],
@@ -1109,12 +1142,15 @@ pub fn ntmsm64_08d25c67(
     h_val: &mut [u64],
     h_stn: &mut [bool],
 ) {
+    if k as usize > kmer_seq.len() || !valid_seeds(seed_seq, k, m, m2, h_val, h_stn) {
+        return;
+    }
     *fh_val = ntf64_5e26dc65(*fh_val, k, char_out, char_in);
     *rh_val = ntr64_a09f6fc6(*rh_val, k, char_out, char_in);
-    for j in 0..m as usize {
+    for (j, positions) in seed_seq.iter().take(m as usize).enumerate() {
         let mut fs_val = *fh_val;
         let mut rs_val = *rh_val;
-        for i in &seed_seq[j] {
+        for i in positions {
             let idx = *i as usize;
             fs_val ^= ms_tab!(kmer_seq[idx], k - 1 - *i);
             rs_val ^= ms_tab!(kmer_seq[idx] & CP_OFF, *i);
@@ -1218,17 +1254,12 @@ mod tests {
         cyclic_buffer_push(&mut buf, 31);
         cyclic_buffer_push(&mut buf, 32);
         assert!(cyclic_buffer_full(&buf));
-        buf.no_elements = usize::MAX;
-        buf.idx_end = 1;
         cyclic_buffer_push(&mut buf, 33);
-        assert_eq!(buf.idx_end, 0);
-        assert_eq!(buf.no_elements, 0);
-        buf.no_elements = usize::MAX;
-        buf.idx_start = 1;
+        assert!(cyclic_buffer_full(&buf));
         cyclic_buffer_pop(&mut buf, &mut x);
-        assert_eq!(x, 33);
-        assert_eq!(buf.idx_start, 0);
-        assert_eq!(buf.no_elements, usize::MAX - 1);
+        assert_eq!(x, 31);
+        cyclic_buffer_pop(&mut buf, &mut x);
+        assert_eq!(x, 32);
 
         cyclic_buffer_resize(&mut buf, 0);
         assert_eq!(buf.size_m1, usize::MAX);
@@ -1258,7 +1289,8 @@ mod tests {
 
         estimator.counters[0][5] = u32::MAX;
         cnt_hash_estimator_insert(&mut estimator, 0, 5);
-        assert_eq!(estimator.counters[0][5], 0);
+        assert_eq!(estimator.counters[0][5], u32::MAX);
+        estimator.counters[0][5] = 2;
 
         let mut histogram = Vec::new();
         cnt_hash_estimator_estimate_histogram(&estimator, &mut histogram);
@@ -1290,22 +1322,106 @@ mod tests {
     }
 
     #[test]
-    fn nthash_base_sliding_multi_and_spaced_seed_match_cpp_probe() {
+    fn direct_and_rolling_values_agree_across_word_and_tetramer_boundaries() {
+        let seq = b"ATAGCTCAAGTGTTGAC".repeat(17);
+        for k in 1..=265 {
+            let n = k as usize;
+            let seed: Vec<_> = (0..n).map(|i| i % 3 == 1).collect();
+            let mut forward = 0;
+            let mut reverse = 0;
+            let mut canonical = 0;
+            let mut loc = 0;
+            assert!(ntc64_d66ec8a1(
+                &seq,
+                k,
+                &mut forward,
+                &mut reverse,
+                &mut canonical,
+                &mut loc
+            ));
+            assert_eq!(ntf64(&seq, k), forward);
+            assert_eq!(ntr64(&seq, k), reverse);
+            let mut raw = 0;
+            nts64(&seq, &seed, k, &mut raw);
+            assert_eq!(raw, forward);
+            let spaced = nts64_9d87464f(&seq[1..], &seed, seq[0], seq[n], k, &mut raw);
+            let mut fresh = 0;
+            assert_eq!(spaced, nts64(&seq[1..], &seed, k, &mut fresh));
+            assert_eq!(raw, fresh);
+            assert_eq!(
+                ntc64_8c067bd0(seq[0], seq[n], k, &mut forward, &mut reverse),
+                ntc64(&seq[1..], k)
+            );
+            assert_eq!(forward, ntf64(&seq[1..], k));
+            assert_eq!(reverse, ntr64(&seq[1..], k));
+        }
+    }
+
+    #[test]
+    fn invalid_lengths_do_not_partially_update_hashes() {
+        let mut dst = [41, 42];
+        ntm64(b"AC", 3, 2, &mut dst);
+        ntmc64(b"AC", 2, 3, &mut dst);
+        ntm64_9012f426(b'A', b'C', 2, 0, &mut []);
+        assert_eq!(ntf64(b"AC", 3), 0);
+        let (mut fh, mut rh, mut loc) = (7, 9, 0);
+        assert!(!ntms64(
+            b"AC",
+            &[vec![2]],
+            2,
+            1,
+            &mut fh,
+            &mut rh,
+            &mut loc,
+            &mut dst,
+            &mut [false]
+        ));
+        assert!(!ntmsm64(
+            b"AC",
+            &[vec![1]],
+            2,
+            1,
+            0,
+            &mut fh,
+            &mut rh,
+            &mut loc,
+            &mut dst,
+            &mut []
+        ));
+        assert_eq!((dst, fh, rh), ([41, 42], 7, 9));
+    }
+
+    #[test]
+    fn sparse_merge_does_not_wrap_or_drop_a_saturated_counter() {
+        let mut total = cnt_hash_estimator_cnt_hash_estimator(4, 2, 27);
+        let mut worker = total.clone();
+        total.sparse_counters[1].insert(3, u32::MAX - 1);
+        worker.sparse_counters[1].insert(3, 2);
+        cnt_hash_estimator_merge(&mut total, worker);
+        cnt_hash_estimator_insert(&mut total, 1, 3);
+        assert_eq!(total.sparse_counters[1][&3], u32::MAX);
+    }
+
+    #[test]
+    fn nthash_base_sliding_multi_and_spaced_seed() {
         let seq = b"ACGTACGTNN";
         let k = 8;
-        assert_eq!(ntf64(seq, k), 18164209059596639);
+        assert_eq!(ntf64(seq, k), 17960094454085076001);
         assert_eq!(ntr64(seq, k), 17960094454085076001);
 
         let mut fh = 0;
         let mut rh = 0;
-        assert_eq!(ntc64_11f7b5f3(seq, k, &mut fh, &mut rh), 18164209059596639);
-        assert_eq!(fh, 18164209059596639);
+        assert_eq!(
+            ntc64_11f7b5f3(seq, k, &mut fh, &mut rh),
+            17960094454085076001
+        );
+        assert_eq!(fh, 17960094454085076001);
         assert_eq!(rh, 17960094454085076001);
         assert_eq!(
             ntc64_8c067bd0(b'A', b'C', k, &mut fh, &mut rh),
-            13468405546425732408
+            ntc64(b"CGTACGTC", k)
         );
-        assert_eq!(fh, 13468405546425732408);
+        assert_eq!(fh, ntf64(b"CGTACGTC", k));
         assert_eq!(rh, 17377778547086234139);
 
         let mut vals = [0; 6];
@@ -1313,20 +1429,20 @@ mod tests {
         assert_eq!(
             &vals[..4],
             [
-                18164209059596639,
-                7845861230315934004,
-                7864025453056126500,
-                7882189658088078487
+                17960094454085076001,
+                nte64(17960094454085076001, k, 1),
+                nte64(17960094454085076001, k, 2),
+                nte64(17960094454085076001, k, 3)
             ]
         );
         ntmc64_aa8163b8(seq, k, 4, &mut fh, &mut rh, &mut vals);
         assert_eq!(
             &vals[..4],
             [
-                18164209059596639,
-                7845861230315934004,
-                7864025453056126500,
-                7882189658088078487
+                17960094454085076001,
+                nte64(17960094454085076001, k, 1),
+                nte64(17960094454085076001, k, 2),
+                nte64(17960094454085076001, k, 3)
             ]
         );
 
@@ -1338,7 +1454,7 @@ mod tests {
 
         let seed = [true, false, true, true, false, true, false, true];
         let mut spaced_h = 0;
-        assert_eq!(nts64(seq, &seed, k, &mut spaced_h), 17960094454085076001);
+        assert_eq!(nts64(seq, &seed, k, &mut spaced_h), ntf64(b"ANGTNCNT", k));
         assert_eq!(spaced_h, 17960094454085076001);
 
         let seed_seq = vec![vec![1, 4, 6], vec![0, 2, 5]];

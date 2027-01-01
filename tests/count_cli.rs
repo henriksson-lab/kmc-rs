@@ -276,3 +276,93 @@ fn tools_merges_sorted_kmc2_and_kff_inputs_across_workers() {
         assert!(String::from_utf8_lossy(&malformed.stderr).contains("inconsistent offsets"));
     }
 }
+
+#[test]
+fn rejected_jobs_leave_existing_files_intact() {
+    let directory = TestDirectory::new();
+    let dir = &directory.0;
+    let kmc = env!("CARGO_BIN_EXE_kmc");
+    for name in ["db.kmc_pre", "db.kmc_suf", "kmc_test.bin", "input.fa"] {
+        fs::write(dir.join(name), ">example\nACGT\n").unwrap();
+    }
+    for args in [
+        vec!["-fa", "missing.fa", "db", "."],
+        vec!["-fa", "@missing.list", "db", "."],
+        vec!["-fa", "-jinput.fa", "input.fa", "db", "."],
+        vec!["-fa", "-e", "input.fa", "input.fa", "."],
+        vec!["-fa", "-jdb.kmc_pre", "input.fa", "db", "."],
+    ] {
+        let result = Command::new(kmc)
+            .args(&args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(!result.status.success(), "{args:?}");
+    }
+    for name in ["db.kmc_pre", "db.kmc_suf", "kmc_test.bin", "input.fa"] {
+        assert_eq!(fs::read(dir.join(name)).unwrap(), b">example\nACGT\n");
+    }
+}
+
+#[test]
+fn tools_reject_output_collisions_and_incompatible_databases() {
+    let directory = TestDirectory::new();
+    let dir = &directory.0;
+    fs::write(dir.join("in.fa"), ">example\nACGTACGT\n").unwrap();
+    for (length, db) in [("-k4", "db4"), ("-k5", "db5")] {
+        run(
+            env!("CARGO_BIN_EXE_kmc"),
+            &[length, "-ci1", "-t1", "-fa", "in.fa", db, "."],
+            dir,
+        );
+    }
+    fs::write(dir.join("reads.lst"), "in.fa\n").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_kmc_tools"))
+        .args(["filter", "db4", "@reads.lst", "-fa", "reads.lst", "-fa"])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("conflicting output path"));
+    assert_eq!(fs::read(dir.join("reads.lst")).unwrap(), b"in.fa\n");
+    #[cfg(unix)]
+    run(
+        env!("CARGO_BIN_EXE_kmc_tools"),
+        &["-hp", "transform", "db4", "dump", "/dev/null"],
+        dir,
+    );
+    let before = fs::read(dir.join("db4.kmc_suf")).unwrap();
+    for args in [
+        vec!["transform", "db4", "dump", "db4.kmc_suf"],
+        vec!["transform", "db4", "dump", "out", "histogram", "./out"],
+        vec!["compare", "db4", "db5"],
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_kmc_tools"))
+            .args(&args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1), "{args:?}");
+    }
+    assert_eq!(fs::read(dir.join("db4.kmc_suf")).unwrap(), before);
+    assert!(!dir.join("out").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn invalid_os_arguments_are_reported_without_panicking() {
+    use std::os::unix::ffi::OsStrExt;
+    for binary in [
+        env!("CARGO_BIN_EXE_kmc"),
+        env!("CARGO_BIN_EXE_kmc_tools"),
+        env!("CARGO_BIN_EXE_kmc_dump"),
+        env!("CARGO_BIN_EXE_kmc_dump_sample"),
+    ] {
+        let result = Command::new(binary)
+            .arg(std::ffi::OsStr::from_bytes(&[0xff]))
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&result.stderr).contains("UTF-8"));
+    }
+}

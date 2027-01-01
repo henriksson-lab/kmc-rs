@@ -1,6 +1,8 @@
 # kmc-rs
 
-Rust port of [KMC](https://github.com/refresh-bio/KMC), a disk-based k-mer counter and database toolkit. Based on KMC 3.2.4 at [commit `00f1264`](https://github.com/refresh-bio/KMC/tree/00f126469e43762632edd33b9235be1777c8b1d2).
+Rust port of [KMC](https://github.com/refresh-bio/KMC), a disk-based k-mer counter and database toolkit. Based on KMC 3.2.4 at [commit `142b343`](https://github.com/refresh-bio/KMC/tree/142b343d0d9e73802c971390cb76c04c4722780f).
+
+* 2027-01-01 — 0.2.0 tracks KMC `142b343`, fixes chunked homopolymer counting and filter boundaries, and adds fallible listing and count APIs. Database and output errors now propagate to callers.
 
 ## This is an LLM-mediated faithful translation, not the original code
 
@@ -24,11 +26,13 @@ The counter accepts FASTA, FASTQ, gzip-compressed text inputs, BAM, and KMC data
 
 - The [counting pipeline function map](analysis/ccc/counting-pipeline.md) tracks which translations the counter executes. It records the remaining differences in strict-mode worker lifetime and BAM input handling.
 - The [tools function map](analysis/ccc/tools-pipeline.md) records how the `kmc_tools` workers and operations map to KMC, including differences in bundle representation and queue scheduling.
+- Most `kmc_tools` operations require counters of at most four bytes. KMC1 info and filtering accept up to eight bytes. Use the listing API for exact wide counts.
 - KMC2 bin order can vary between implementations. Compare k-mers and their counts when verifying database equivalence.
 
-### Known upstream bug
+### Differences from upstream
 
-The experimental homopolymer compression mode (`-hc`) can miss k-mers when a homopolymer spans a reader chunk. We reproduced the bug in both the Rust port and pinned C++ KMC 3.2.4. The [counting pipeline notes](analysis/ccc/counting-pipeline.md) describe the input and flags.
+Rust preserves compressed runs across reader chunks in experimental `-hc` mode.
+See the [upstream findings](UPSTREAM_BUGS.md) and [intentional differences](DEVIATIONS.md).
 
 ## Building
 
@@ -67,18 +71,23 @@ List the k-mers and counts in a database through the translated KMC API.
 ```rust,no_run
 use kmc_rs::kmc_api::{
     ckmer_api_ckmer_api, ckmer_api_to_string, ckmcfile_ckmcfile, ckmcfile_close,
-    ckmcfile_kmer_length, ckmcfile_open_for_listing, ckmcfile_read_next_kmer,
+    ckmcfile_kmer_length, ckmcfile_open_for_listing, ckmcfile_try_read_next_kmer,
 };
 
 let mut db = ckmcfile_ckmcfile();
 assert!(ckmcfile_open_for_listing(&mut db, "counts"));
 let mut kmer = ckmer_api_ckmer_api(ckmcfile_kmer_length(&db));
 let mut count = 0;
-while ckmcfile_read_next_kmer(&mut db, &mut kmer, &mut count) {
+while ckmcfile_try_read_next_kmer(&mut db, &mut kmer, &mut count)? {
     println!("{}\t{count}", ckmer_api_to_string(&kmer));
 }
 ckmcfile_close(&mut db);
+# Ok::<(), std::io::Error>(())
 ```
+
+For exact wide counts use the 64-bit listing API above. Lookup functions
+that return 32-bit counts saturate at `u32::MAX`. Use `ckmcfile_try_kmer_count`
+to distinguish an interrupted scan from an empty result.
 
 ## Verification
 
@@ -86,66 +95,66 @@ ckmcfile_close(&mut db);
 
 ## Benchmarking
 
-Benchmark results describe a particular input and machine. The runs below used
-release builds on a shared Linux host with a 20-core Intel Xeon Gold 6138 and
-40 logical CPUs.
+On 2027-01-01 we compared release builds on a shared Xeon Gold 6138 Linux
+host with eight workers. CPU time includes user and system time. Ranges
+show the fastest and slowest runs, and RSS is the maximum across runs.
+
+We regenerated the synthetic fixtures because the original generator and
+files were unavailable. The new generator uses MT19937-64 seeded with
+`20261213` to sample 150-base reads in either orientation, attempting one
+random substitution on 20% of reads and inserting an ambiguous base on 1%.
+The 5M and 10M inputs use the same 64 MiB template. The 20M and 50M inputs
+use 256 MiB and 640 MiB templates respectively. Record counts differ from
+the [earlier measurements](https://github.com/henriksson-lab/kmc-rs/blob/8ffcbdb/README.md#benchmarking).
 
 ### Counting
 
-Measure the complete count, including database writes.
-
-A local scale test uses 10 million synthetic 150-base reads in four FASTQ files
-(3.17 GB total), sampled in both orientations from a seeded 64 MiB DNA template
-with simulated substitutions and ambiguous bases. Use the first two files for
-5-million-read development runs and all four for scale checks. Both counters use
-`-t8 -m8 -ci2 -cs255 -fq` and write KMC databases.
+We timed the complete count including writes on 10 million reads in four
+FASTQ files (3.16 GB). Each pair used the same CPU affinity. Both databases
+matched their C++ counterparts with `kmc_tools compare`.
 
 ```sh
 workdir=$(mktemp -d)
 /usr/bin/time -v target/release/kmc -k31 -t8 -m8 -ci2 -cs255 -hp -fq @inputs.list counts "$workdir"
 ```
 
-The `k=21` and `k=31` database comparisons exercise roughly 1.30 billion and
-1.20 billion k-mer occurrences respectively. Use full database comparisons to
-validate results alongside the timing measurements.
+| k | Build | Wall (s) | CPU (s) | Peak RSS (GiB) |
+| --- | --- | ---: | ---: | ---: |
+| 21 | Rust | 18.60 | 117.39 | 7.49 |
+| 21 | C++ | 14.64 | 98.10 | 6.78 |
+| 31 | Rust | 14.71 | 90.28 | 8.48 |
+| 31 | C++ | 11.85 | 78.93 | 7.48 |
 
 ### KMC2 sorted dump
 
-These runs compare release builds of Rust and pinned C++ on the same KMC2
-database. Timings include sorting and formatting every row. The timed commands
-write to `/dev/null`, and the complete output is compared separately.
+Both tools sorted and formatted every row in the same C++ k=31 database.
+Timed output went to `/dev/null`. Separate byte comparisons of the complete
+sorted streams matched at all four sizes.
 
 ```sh
 /usr/bin/time -v target/release/kmc_tools -t8 -hp transform counts dump -s /dev/null
 ```
 
-The inputs are synthetic 150-base reads sampled in both orientations, with
-simulated substitutions and ambiguous bases. The generator uses seed
-`20261213`. The 5- and 10-million-read fixtures share a 64 MiB DNA template. The
-20-million-read fixture uses a 256 MiB template and the 50-million-read fixture
-uses a 640 MiB template. Pinned KMC counts the fixtures with
-`-k31 -ci2 -cs255 -t8 -m8 -fq`.
+| Reads / records | Build | Wall (s) | CPU (s) | Peak RSS (GiB) |
+| --- | --- | ---: | ---: | ---: |
+| 5M / 67,022,661 | Rust | 2.84–2.96 | 11.65–12.07 | 0.77 |
+| 5M / 67,022,661 | C++ | 2.95–3.18 | 8.12–8.60 | 1.23 |
+| 10M / 67,222,424 | Rust | 3.08 | 11.97 | 0.76 |
+| 10M / 67,222,424 | C++ | 2.85 | 7.96 | 1.24 |
+| 20M / 268,089,229 | Rust | 9.54–9.56 | 47.56–47.57 | 1.20 |
+| 20M / 268,089,229 | C++ | 8.71–8.82 | 28.02–28.05 | 1.67 |
+| 50M / 670,225,439 | Rust | 21.82–23.89 | 114.37–123.66 | 1.24 |
+| 50M / 670,225,439 | C++ | 19.74–22.26 | 67.23–72.48 | 1.72 |
 
-| Reads | Distinct k-mers in the database | Rust wall time | C++ wall time | Rust peak RSS | C++ peak RSS |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 5 million | 67,164,165 | 11.19–11.70 s | 17.37–20.38 s | 0.76 GiB | 1.24 GiB |
-| 10 million | 68,087,459 | 17.10 s | 12.25 s | 0.77 GiB | 1.25 GiB |
-| 20 million | 268,672,029 | 52.15–54.71 s | 62.93–63.55 s | 1.19 GiB | 1.67 GiB |
-| 50 million | 671,691,608 | 31.44–59.92 s | 37.52–74.13 s | 1.23 GiB | 1.72 GiB |
+The 5M and 20M tests used two alternating pairs each, 10M used one pair and
+50M used three. Rust used less peak memory for every dump and more CPU time.
+Wall times for the largest input varied by run order.
 
-The 5- and 20-million-read workloads each used two alternating runs on a shared
-host. The 10-million-read workload used one paired run. All three complete
-sorted dumps matched by SHA-256.
-
-The 50-million-read runs used a database with a 4.70 GB suffix file. Wall times
-varied across the three pairs on the shared host. The complete sorted dumps
-matched byte for byte.
-
-| 50-million-read pair | First implementation | Rust wall time | C++ wall time |
+| 50M pair | First build | Rust wall (s) | C++ wall (s) |
 | ---: | --- | ---: | ---: |
-| 1 | C++ | 59.92 s | 74.13 s |
-| 2 | Rust | 55.60 s | 37.52 s |
-| 3 | C++ | 31.44 s | 48.71 s |
+| 1 | C++ | 23.89 | 19.74 |
+| 2 | Rust | 21.82 | 20.94 |
+| 3 | C++ | 23.49 | 22.26 |
 
 Earlier six-thread runs measured the packed merge before the bin groups were
 balanced by record count.

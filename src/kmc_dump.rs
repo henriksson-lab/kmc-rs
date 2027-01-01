@@ -150,7 +150,7 @@ pub(crate) fn parse_dump_args(argv: &[String]) -> Option<DumpArguments> {
     let matches = parse_compact_args("kmc_dump", argv, OPTIONS, &["input", "output"]).ok()?;
     let count = |name| match matches
         .get_many::<CompactValue>(name)
-        .and_then(|values| values.last())
+        .and_then(|mut values| values.next_back())
     {
         Some(CompactValue::Int(value)) => *value as u32,
         _ => 0,
@@ -167,8 +167,12 @@ pub(crate) fn parse_dump_args(argv: &[String]) -> Option<DumpArguments> {
 #[cfg(feature = "cli")]
 pub fn main(argv: &[String]) -> i32 {
     if argv.len() == 1 || help_or_version(argv) {
-        print!("{}", print_info());
-        return 0;
+        return i32::from(
+            std::io::stdout()
+                .lock()
+                .write_all(print_info().as_bytes())
+                .is_err(),
+        );
     }
 
     let Some(DumpArguments {
@@ -178,21 +182,13 @@ pub fn main(argv: &[String]) -> i32 {
         max_count_to_set,
     }) = parse_dump_args(argv)
     else {
-        print!("{}", print_info());
+        let _ = std::io::stdout().lock().write_all(print_info().as_bytes());
         return 1;
-    };
-
-    let mut out = match std::fs::File::create(output_file_name) {
-        Ok(file) => BufWriter::with_capacity(1 << 24, file),
-        Err(_) => {
-            print!("{}", print_info());
-            return 1;
-        }
     };
 
     let mut kmer_data_base = kmc_api::ckmcfile_ckmcfile();
     if !kmc_api::ckmcfile_open_for_listing(&mut kmer_data_base, &input_file_name) {
-        print!("{}", print_info());
+        let _ = std::io::stdout().lock().write_all(print_info().as_bytes());
         return 1;
     }
     let Some((kmer_length, _, _, _, _, _, _, _)) = kmc_api::ckmcfile_info_c766f25d(&kmer_data_base)
@@ -210,15 +206,40 @@ pub fn main(argv: &[String]) -> i32 {
         return 1;
     }
 
+    use std::path::Path;
+    if kmc_api::check_output_paths(
+        &[
+            Path::new(&kmer_data_base.pre_path),
+            Path::new(&kmer_data_base.suf_path),
+        ],
+        &[Path::new(&output_file_name)],
+    )
+    .is_err()
+    {
+        return 1;
+    }
+    let mut out = match std::fs::File::create(output_file_name) {
+        Ok(file) => BufWriter::with_capacity(1 << 24, file),
+        Err(_) => {
+            let _ = std::io::stdout().lock().write_all(print_info().as_bytes());
+            return 1;
+        }
+    };
+
     let mut kmer_object = kmc_api::ckmer_api_ckmer_api(kmer_length);
     let mut line = [0u8; 1024];
     let mut counter = 0u64;
     let kmer_length = kmer_length as usize;
-    while kmc_api::ckmcfile_read_next_listing_record::<false>(
-        &mut kmer_data_base,
-        &mut kmer_object,
-        &mut counter,
-    ) {
+    loop {
+        match kmc_api::ckmcfile_read_next_listing_record::<false>(
+            &mut kmer_data_base,
+            &mut kmer_object,
+            &mut counter,
+        ) {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(_) => return 1,
+        }
         kmc_api::ckmer_api_to_string_2d1564fd(&kmer_object, &mut line);
         line[kmer_length] = b'\t';
         let count_pos = kmer_length + 1;
@@ -331,6 +352,7 @@ Options:\n\
         assert_eq!(main(&["kmc_dump".to_string(), "--version".to_string()]), 0);
         assert_eq!(main(&["kmc_dump".to_string(), "-ci2".to_string()]), 1);
         let out = std::env::temp_dir().join(format!("kmc_dump_invalid_{}", std::process::id()));
+        std::fs::write(&out, b"sentinel").unwrap();
         assert_eq!(
             main(&[
                 "kmc_dump".to_string(),
@@ -341,6 +363,7 @@ Options:\n\
             ]),
             1
         );
+        assert_eq!(std::fs::read(&out).unwrap(), b"sentinel");
         std::fs::remove_file(out).unwrap();
     }
 
@@ -391,6 +414,20 @@ Options:\n\
         );
         assert_eq!(std::fs::read_to_string(&out).unwrap(), "ACGTA\t7\n");
 
+        let alias = dir.join("alias");
+        let suffix = prefix.with_extension("kmc_suf");
+        let original = std::fs::read(&suffix).unwrap();
+        std::fs::hard_link(&suffix, &alias).unwrap();
+        assert_eq!(
+            main(&[
+                "kmc_dump".into(),
+                prefix.display().to_string(),
+                alias.display().to_string()
+            ]),
+            1
+        );
+        assert_eq!(std::fs::read(&suffix).unwrap(), original);
+        std::fs::remove_file(alias).unwrap();
         let out_filtered = dir.join("out_filtered.txt");
         assert_eq!(
             main(&[
