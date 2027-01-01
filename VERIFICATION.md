@@ -49,8 +49,8 @@ a generic reader for seven-byte records, and exact dump formatting across
 the one-byte counter boundary. Clippy and the cross-target checks above
 also passed.
 
-The [benchmark](README.md#benchmarking) uses the same regenerated fixtures
-as `3e4849f`. For reproducibility, reset MT19937-64 to 20261213 for each
+The [benchmark](README.md#benchmarking) uses regenerated synthetic fixtures.
+For reproducibility, reset MT19937-64 to 20261213 for each
 template size. Each template byte is the low two bits of a draw, indexed
 in ACGT order. Use the following draw order for each 150-base record.
 
@@ -76,7 +76,7 @@ We compared release builds against [abeeea0](https://github.com/henriksson-lab/k
 on the shared Linux host using the 10M fixture above. Commands used eight
 threads, CPUs 16–35 and alternating run order. We measured wall time,
 user plus system CPU time and peak RSS with GNU time. The
-[follow-up table](README.md#disk-buffers-and-sorted-merge-workers) gives
+[follow-up table](https://github.com/henriksson-lab/kmc-rs/blob/d21252d/README.md#disk-buffers-and-sorted-merge-workers) gives
 the median of each metric across runs of each build.
 
 For counting, we first isolated the disk buffer change in three pairs
@@ -103,11 +103,46 @@ creations before worker reuse and nine after. At k=21 the pool was faster
 in all four pairs (1.69–1.87 versus 1.97–2.03 seconds). At k=31 we
 extended four pairs to twelve because wall times varied widely. The pool
 was faster in six pairs and the median paired difference was zero
-(2.08–4.88 versus 2.14–4.40 seconds). These tests leave the CPU cost
-on the larger 20M and 50M fixtures open.
+(2.08–4.88 versus 2.14–4.40 seconds).
+The [direct C++ comparison](#direct-comparison-with-kmc-324) below
+includes the larger 20M and 50M fixtures.
 
 The release CLI suite passed 200 unit and nine integration tests. The
 debug library suite passed 166 tests. New cases cover small disk budgets,
 RAM-only mode, repeated merge batches and synchronous fallback. Formatting,
 Clippy with all targets and features and the cross-target checks above
 passed. A separate Shovill checkout compiled with the updated library.
+
+## Direct comparison with KMC 3.2.4
+
+The [README tables](README.md#benchmarking) summarize these wall times
+in seconds for Rust `d21252d` and C++ `142b343` on 2027-01-01. Read each
+column left to right in pair order. Rust ran first in pairs 1 and 3 of
+the k=21 count and in pair 2 of every other workload.
+
+| Workload | Rust (s) | C++ (s) |
+| --- | --- | --- |
+| count-21 | 12.99, 14.83, 14.92 | 14.65, 15.48, 17.14 |
+| count-31 | 10.00, 13.35, 12.78 | 11.55, 11.74, 11.92 |
+| dump-5 | 2.23, 2.35, 2.32 | 2.86, 2.77, 2.96 |
+| dump-10 | 1.96, 2.63, 2.36 | 3.06, 3.07, 4.63 |
+| dump-20 | 10.90, 9.00, 10.70 | 15.42, 12.87, 11.08 |
+| dump-50 | 31.39, 28.45, 32.37 | 36.96, 31.21, 33.23 |
+
+We used `cargo build --locked --release --features cli` and the upstream
+Makefile with GCC 11.4. The [fixture generation steps](#2027-01-01-performance-checks)
+above use 64 MiB for the 5M and 10M inputs, 256 MiB for 20M and 640 MiB
+for 50M. The count used the 10M fixture at both k values. Dump labels
+give the number of input reads in millions.
+
+Run these commands for each build with its binary directory in `bin`,
+a separate output prefix in `out` and the same C++ database prefix in
+`db` for both dumps. Set `k` to 21 or 31. The four paths in `list10` are
+one per line. GNU time reports elapsed, user and system seconds followed
+by peak RSS in KiB. Input generation and comparisons are outside timing.
+
+```sh
+work=$(mktemp -d)
+taskset -c 16-35 /usr/bin/time -f '%e %U %S %M' "$bin/kmc" -k"$k" -ci2 -cs255 -t8 -m8 -hp -fq @list10 "$out" "$work"
+taskset -c 16-35 /usr/bin/time -f '%e %U %S %M' "$bin/kmc_tools" -t8 -hp transform "$db" dump -s /dev/null
+```

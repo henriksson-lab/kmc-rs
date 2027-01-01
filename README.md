@@ -2,8 +2,7 @@
 
 Rust port of [KMC](https://github.com/refresh-bio/KMC), a disk-based k-mer counter and database toolkit. Based on KMC 3.2.4 at [commit `142b343`](https://github.com/refresh-bio/KMC/tree/142b343d0d9e73802c971390cb76c04c4722780f).
 
-* 2027-01-01 — Reduced peak memory during disk counting and reused sorted merge workers. See the [paired measurements](#disk-buffers-and-sorted-merge-workers).
-* 2027-01-01 — Restored fixed-width radix buffering and packed merge optimizations. Updated the counting and sorted dump [benchmarks](#benchmarking).
+* 2027-01-01 — [Benchmarked both release builds](#benchmarking) after restoring fixed-width radix buffering, reducing disk buffering and reusing sorted merge workers.
 * 2027-01-01 — 0.2.0 tracks KMC `142b343`, fixes chunked homopolymer counting and filter boundaries, and adds fallible listing and count APIs. Database and output errors now propagate to callers.
 
 ## This is an LLM-mediated faithful translation, not the original code
@@ -97,106 +96,48 @@ to distinguish an interrupted scan from an empty result.
 
 ## Benchmarking
 
-### Disk buffers and sorted merge workers
+On 2027-01-01 we compared [Rust `d21252d`](https://github.com/henriksson-lab/kmc-rs/commit/d21252d)
+with [KMC 3.2.4 C++ `142b343`](https://github.com/refresh-bio/KMC/tree/142b343d0d9e73802c971390cb76c04c4722780f)
+on a shared Intel Xeon Gold 6138 Linux host. Both release builds used eight
+threads and the same CPU affinity. We ran each workload three times per
+build, alternating which ran first.
 
-We compared the changes with [abeeea0](https://github.com/henriksson-lab/kmc-rs/commit/abeeea0)
-on the 10M fixture below. Each cell shows the baseline and updated medians
-on the same shared host with eight threads.
-
-| Operation | k | Pairs | Wall (s) | CPU (s) | Peak RSS (GiB) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Count | 21 | 6 | 17.08 → 15.97 | 112.42 → 114.87 | 7.67 → 7.05 |
-| Count | 31 | 6 | 11.54 → 11.08 | 76.05 → 77.77 | 8.59 → 7.64 |
-| Sorted dump | 21 | 4 | 2.00 → 1.81 | 8.40 → 7.92 | 0.59 → 0.59 |
-| Sorted dump | 31 | 12 | 3.26 → 3.06 | 9.17 → 9.27 | 0.76 → 0.76 |
-
-Disk counting now flushes smaller batches so it can reuse memory earlier.
-RAM-only buffering is unchanged. Sorted readers reuse a private
-`rayon-core` pool. At k=31 thread starts fell from 630 to nine, though
-only six of twelve dumps finished sooner. See the
-[verification notes](VERIFICATION.md#2027-01-01-disk-buffers-and-sorted-merge-workers)
-for variability and output checks.
-
-### Earlier comparison with C++
-
-The following measurements cover the Rust build at `abeeea0` before the
-buffer and worker changes. On 2027-01-01 we compared release builds on a shared Xeon Gold 6138 Linux
-host with eight workers. CPU time includes user and system time. Ranges
-show the fastest and slowest runs, and RSS is the maximum across runs.
-
-We regenerated the synthetic fixtures because the original generator and
-files were unavailable. The new generator uses MT19937-64 seeded with
-`20261213` to sample 150-base reads in either orientation, attempting one
-random substitution on 20% of reads and inserting an ambiguous base on 1%.
-The 5M and 10M inputs use the same 64 MiB template. The 20M and 50M inputs
-use 256 MiB and 640 MiB templates respectively. Record counts differ from
-the [earlier measurements](https://github.com/henriksson-lab/kmc-rs/blob/8ffcbdb/README.md#benchmarking).
+Tables show medians. **Speedup** is C++ wall time divided by Rust wall
+time, so values above 1× favor Rust. CPU time sums user and system time
+across threads. RSS is the median of each run’s peak resident memory.
+See [individual timings and commands](VERIFICATION.md#direct-comparison-with-kmc-324).
 
 ### Counting
 
-We timed the complete count including writes on 10 million reads in four
-FASTQ files (3.16 GB). Each k used three paired runs with the same CPU
-affinity and alternating run order. All six Rust databases matched their
-C++ counterparts with `kmc_tools compare`. The [previous Rust build](https://github.com/henriksson-lab/kmc-rs/blob/3e4849f/README.md#counting)
-took 18.60 s at k=21 and 14.71 s at k=31 in single runs. Shared host
-load varies, so compare implementations within each set of runs.
+Both builds counted 10 million synthetic 150-base reads from four FASTQ
+files (3.16 GB), including database writes. All six database pairs
+matched with `kmc_tools compare`.
 
-```sh
-workdir=$(mktemp -d)
-/usr/bin/time -v target/release/kmc -k31 -t8 -m8 -ci2 -cs255 -hp -fq @inputs.list counts "$workdir"
-```
+| k | Rust wall (s) | C++ wall (s) | Speedup | CPU (s), Rust / C++ | RSS (GiB), Rust / C++ |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 21 | 14.83 | 15.48 | 1.04× | 103.15 / 103.19 | 7.08 / 6.81 |
+| 31 | 12.78 | 11.74 | 0.92× | 74.83 / 78.59 | 7.70 / 7.45 |
 
-| k | Build | Median wall (s) | Wall range (s) | Median CPU (s) | Peak RSS (GiB) |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 21 | Rust | 16.93 | 16.42–20.56 | 110.43 | 7.84 |
-| 21 | C++ | 16.62 | 16.20–19.42 | 109.34 | 6.79 |
-| 31 | Rust | 12.50 | 11.98–12.50 | 81.18 | 8.64 |
-| 31 | C++ | 12.77 | 12.57–13.54 | 83.16 | 7.48 |
-
-The median wall times were within 2.2% at both k values. Rust used
-1.05–1.16 GiB more peak memory. See the [counting pipeline notes](analysis/ccc/counting-pipeline.md#performance-review-against-kmc-142b343-2027-01-01)
-for the radix and small-sort changes.
+Rust finished sooner in all three k=21 pairs and one of three k=31 pairs.
+It used about 0.25 GiB more peak memory at both k values. With three
+pairs on a shared host, small timing differences may vary between runs.
 
 ### KMC2 sorted dump
 
-Both tools sorted and formatted every row in the same C++ k=31 database.
-Timed output went to `/dev/null`. Separate byte comparisons of the complete
-sorted streams matched at all four sizes.
+Both tools read the same C++ k=31 database at each size, sorted and
+formatted every record, and wrote to `/dev/null`. We separately compared
+the complete output streams with `cmp`. All four matched byte for byte.
 
-```sh
-/usr/bin/time -v target/release/kmc_tools -t8 -hp transform counts dump -s /dev/null
-```
+| Reads | Records | Rust wall (s) | C++ wall (s) | Speedup | CPU (s), Rust / C++ | RSS (GiB), Rust / C++ |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5M | 67,022,661 | 2.32 | 2.86 | 1.23× | 9.06 / 7.92 | 0.76 / 1.23 |
+| 10M | 67,222,424 | 2.36 | 3.07 | 1.30× | 8.36 / 8.21 | 0.76 / 1.23 |
+| 20M | 268,089,229 | 10.70 | 12.87 | 1.20× | 32.84 / 35.45 | 1.19 / 1.67 |
+| 50M | 670,225,439 | 31.39 | 33.23 | 1.06× | 83.80 / 86.42 | 1.23 / 1.72 |
 
-| Reads / records | Build | Wall (s) | CPU (s) | Peak RSS (GiB) |
-| --- | --- | ---: | ---: | ---: |
-| 5M / 67,022,661 | Rust | 2.48–2.50 | 8.44–8.90 | 0.76 |
-| 5M / 67,022,661 | C++ | 3.20–3.24 | 8.52–8.58 | 1.23 |
-| 10M / 67,222,424 | Rust | 2.30 | 9.02 | 0.77 |
-| 10M / 67,222,424 | C++ | 3.15 | 8.45 | 1.24 |
-| 20M / 268,089,229 | Rust | 8.43–9.18 | 35.59–36.68 | 1.20 |
-| 20M / 268,089,229 | C++ | 9.51–10.19 | 30.33–31.37 | 1.67 |
-| 50M / 670,225,439 | Rust | 18.92–19.81 | 84.36–86.65 | 1.24 |
-| 50M / 670,225,439 | C++ | 22.39–23.33 | 73.58–76.34 | 1.72 |
-
-The 5M and 20M tests used two alternating pairs each, 10M used one pair and
-50M used three. The larger fixtures use seven-byte records. The smaller
-ones use eight-byte records. Rust finished sooner and used less peak
-memory at every size. At 50M it used more CPU time across workers.
-See the [merge implementation notes](analysis/ccc/tools-pipeline.md).
-
-| 50M pair | First build | Rust wall (s) | C++ wall (s) |
-| ---: | --- | ---: | ---: |
-| 1 | C++ | 19.81 | 22.39 |
-| 2 | Rust | 18.92 | 23.33 |
-| 3 | C++ | 19.28 | 22.39 |
-
-Earlier six-thread runs measured the packed merge before the bin groups were
-balanced by record count.
-
-| KMC2 database | Rust wall time | C++ wall time | Rust peak RSS | C++ peak RSS |
-| --- | ---: | ---: | ---: | ---: |
-| 4,702,688 records, k=17 | 0.33–0.37 s | 0.52–0.59 s | 59 MiB | 203 MiB |
-| 67,164,165 records from 5 million reads, k=31 | 4.49–4.75 s | 3.83–4.54 s | 673 MiB | 1,235 MiB |
+Rust finished sooner in all 12 pairs and used less peak memory at every
+size. Its median CPU time was higher on the two smaller databases and
+lower on the two larger ones.
 
 ## Citation
 
